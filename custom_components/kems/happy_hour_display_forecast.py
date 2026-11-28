@@ -59,6 +59,8 @@ def overlay_booked_happy_hour_flow(
         "hardware_writes": "none",
         "scope": "flow_presentation_only",
         "slots_overlaid": 0,
+        "post_event_soc_slots_rebased": 0,
+        "post_event_soc_rebase_stops": 0,
         "modelled_charge_input_kwh": 0.0,
         "modelled_stored_charge_kwh": 0.0,
         "modelled_grid_import_kwh": 0.0,
@@ -99,6 +101,7 @@ def overlay_booked_happy_hour_flow(
         bookings.append((start, end, str(item["event_id"])))
     if not bookings:
         return result
+    bookings.sort()
 
     capacity = float(capacity_kwh)
     charge_kw = float(max_charge_kw)
@@ -113,8 +116,14 @@ def overlay_booked_happy_hour_flow(
             (slot for slot in slots if isinstance(slot, dict)),
             key=lambda item: str(item.get("valid_from") or ""),
         )
-        for begin, end, event_id in bookings:
+        # Preserve the original model SOC trajectory for downstream deltas.
+        original_soc = {
+            id(slot): _number(slot.get("flow_estimated_soc_percent"))
+            for slot in slots_sorted
+        }
+        for index, (begin, end, event_id) in enumerate(bookings):
             remaining_hour_kwh = 16.0
+            final_slot = None
             # Take the prior simulated slot SOC as a *forecast* baseline only.
             model_soc: float | None = None
             for slot in slots_sorted:
@@ -184,10 +193,53 @@ def overlay_booked_happy_hour_flow(
                 slot["flow_happy_hour_authority"] = (
                     "display only; live meter guards independent"
                 )
+                final_slot = slot
                 result["slots_overlaid"] += 1
                 result["modelled_charge_input_kwh"] += charge_input
                 result["modelled_stored_charge_kwh"] += stored
                 result["modelled_grid_import_kwh"] += grid_import
+            # Carry the new event-exit SOC through contiguous future display
+            # slots using the original model's net SOC changes. Do not change
+            # their energy routes or pretend to re-optimise physical dispatch.
+            if final_slot is None or _time(final_slot.get("valid_to")) != end:
+                continue
+            previous_original = original_soc[id(final_slot)]
+            previous_end = end
+            next_booking = bookings[index + 1][0] if index + 1 < len(bookings) else None
+            for slot in slots_sorted:
+                start = _time(slot.get("valid_from"))
+                finish = _time(slot.get("valid_to"))
+                if start is None or start < end:
+                    continue
+                if next_booking is not None and start >= next_booking:
+                    break
+                original = original_soc[id(slot)]
+                if (
+                    start != previous_end
+                    or finish is None
+                    or finish <= start
+                    or model_soc is None
+                    or previous_original is None
+                    or original is None
+                    or not 0.0 <= previous_original <= 100.0
+                    or not 0.0 <= original <= 100.0
+                ):
+                    result["post_event_soc_rebase_stops"] += 1
+                    break
+                projected = model_soc + original - previous_original
+                if not 0.0 <= projected <= 100.0:
+                    # The unchanged forecast routes cannot be reconciled at
+                    # the capacity boundary without rerunning optimisation.
+                    result["post_event_soc_rebase_stops"] += 1
+                    break
+                model_soc = projected
+                slot["flow_estimated_soc_percent"] = round(model_soc, 1)
+                slot["flow_soc_forecast_basis"] = (
+                    "booked Happy Hour exit SOC plus original model net change"
+                )
+                result["post_event_soc_slots_rebased"] += 1
+                previous_original = original
+                previous_end = finish
     if result["slots_overlaid"]:
         result["status"] = "booked_happy_hour_flow_projected"
     for key in (
