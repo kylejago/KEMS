@@ -164,3 +164,55 @@ def test_import_site_limit_is_not_exceeded_by_modelled_battery_grid_charge():
     _run(state, site_limit=2.0)
     for slot in state["tomorrow_slots"][1:]:
         assert slot["flow_grid_import_kwh"] <= 1.001
+
+
+def test_booked_hour_exit_soc_carries_into_following_forecast_only():
+    state = _state(entry_soc=82.4)
+    slots = state["tomorrow_slots"]
+    end = START + timedelta(hours=2)
+    for i, soc in enumerate((80.9, 79.4, 77.9)):
+        slots.append(
+            {
+                "valid_from": (end + timedelta(minutes=30 * i)).isoformat(),
+                "valid_to": (end + timedelta(minutes=30 * (i + 1))).isoformat(),
+                "flow_estimated_soc_percent": soc,
+                "flow_battery_to_home_kwh": 0.8,
+                "battery_to_home_kwh": 0.8,
+            }
+        )
+    original = deepcopy(slots)
+    report = _run(
+        state,
+        bookings=[_booking(START + timedelta(hours=1), "8307"), _booking()],
+    )
+    assert slots[4]["flow_estimated_soc_percent"] == 100.0
+    assert report["post_event_soc_slots_rebased"] == 3
+    assert report["post_event_soc_rebase_stops"] == 0
+    assert [s["flow_estimated_soc_percent"] for s in slots[5:]] == [
+        98.5,
+        97.0,
+        95.5,
+    ]
+    for slot, before in zip(slots[5:], original[5:], strict=True):
+        assert slot["flow_battery_to_home_kwh"] == before["flow_battery_to_home_kwh"]
+        assert slot["battery_to_home_kwh"] == before["battery_to_home_kwh"]
+        assert "flow_soc_forecast_basis" in slot
+
+
+def test_post_event_rebase_stops_at_gap_or_capacity_conflict():
+    for gap, soc in ((30, 80.9), (0, 90.0)):
+        state = _state(entry_soc=82.4)
+        slots = state["tomorrow_slots"]
+        start = START + timedelta(hours=2, minutes=gap)
+        slots.append(
+            {
+                "valid_from": start.isoformat(),
+                "valid_to": (start + timedelta(minutes=30)).isoformat(),
+                "flow_estimated_soc_percent": soc,
+            }
+        )
+        original = deepcopy(slots[-1])
+        report = _run(state)
+        assert report["post_event_soc_slots_rebased"] == 0
+        assert report["post_event_soc_rebase_stops"] == 1
+        assert slots[-1] == original
