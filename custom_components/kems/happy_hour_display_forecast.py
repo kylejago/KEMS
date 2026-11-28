@@ -205,9 +205,7 @@ def overlay_booked_happy_hour_flow(
                 continue
             previous_original = original_soc[id(final_slot)]
             previous_end = end
-            next_booking = (
-                bookings[index + 1][0] if index + 1 < len(bookings) else None
-            )
+            next_booking = bookings[index + 1][0] if index + 1 < len(bookings) else None
             for slot in slots_sorted:
                 start = _time(slot.get("valid_from"))
                 finish = _time(slot.get("valid_to"))
