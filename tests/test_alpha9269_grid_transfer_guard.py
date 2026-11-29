@@ -116,12 +116,8 @@ def test_repeated_cached_on_grid_proof_cannot_advance_recovery():
 
 
 def test_shutdown_never_resumes_owned_idle_bridge_during_latched_grid_loss():
-    path = (
-        Path(__file__).parents[1]
-        / "custom_components"
-        / "kems"
-        / "foxess_control_backend.py"
-    )
+    root = Path(__file__).parents[1]
+    path = root / "custom_components" / "kems" / "foxess_control_backend.py"
     backend = next(
         node
         for node in ast.parse(path.read_text()).body
@@ -188,6 +184,5 @@ def test_resume_requires_current_native_grid_proof_not_just_absence_of_veto():
     evidence = guard.observe(_proof(recovered, 3, recovering), recovered, 30)
     snapshot = Snapshot(timestamp=recovered, physical_grid_transfer=evidence)
     assert native_grid_recovery_verified(snapshot, now=recovered)
-    assert not native_grid_recovery_verified(
-        snapshot, now=recovered + timedelta(seconds=51)
-    )
+    expired = recovered + timedelta(seconds=51)
+    assert not native_grid_recovery_verified(snapshot, now=expired)
