@@ -10,6 +10,7 @@ subscription, network read, integration monkeypatch or hardware write.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
@@ -56,11 +57,9 @@ class FoxESSNativePollWitness:
         self._device_id = None
         self._entry_id = None
         if controller is not None:
-            try:
+            # External integration may already have unloaded.
+            with suppress(Exception):
                 controller.remove_modbus_entity(self)
-            except Exception:
-                # External integration may already have unloaded.
-                pass
 
     def _binding(self, registry: Any) -> tuple[Any, str, str] | None:
         if self._version != _VERSION:
@@ -142,7 +141,7 @@ class FoxESSNativePollWitness:
     def update_callback(self, changed_addresses: set[int]) -> None:
         """Never let an optional witness interfere with upstream polling."""
         try:
-            if self._controller is None or not _REQUIRED_REGISTERS <= changed_addresses:
+            if self._controller is None or not changed_addresses >= _REQUIRED_REGISTERS:
                 return
             read = self._controller.read
             soc = read(31024, signed=False)
