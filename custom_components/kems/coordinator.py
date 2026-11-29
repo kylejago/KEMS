@@ -2110,6 +2110,15 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 happy_hour_charge_authorised=happy_hour_live_charge_kw > 0.001,
                 happy_hour_house_grid_hold_authorised=happy_hour_house_grid_hold,
             )
+            if foxess_control.get("regular_cheap_window_expired") is True:
+                control = replace(
+                    control,
+                    desired_ev_charging_allowed=False,
+                    desired_charge_power_kw=0.0,
+                    desired_work_mode="No change",
+                    plan_safe=False,
+                )
+                self.hass.async_create_task(self.async_request_refresh())
             # Never start Ohme Max Charge before the *physical* FoxESS
             # command is applied and reported. Safe order: battery/grid first,
             # discretionary EV load second.
