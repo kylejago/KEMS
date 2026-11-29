@@ -108,3 +108,22 @@ def physical_grid_dispatch_blocked(snapshot: Any) -> bool:
         and evidence.get("status")
         in {"off_grid_eps", "grid_recovery_hold", "unverified_after_off_grid"}
     )
+
+
+def native_grid_recovery_verified(snapshot: Any) -> bool:
+    """Positive fresh native on-grid evidence, only for outage pause release."""
+    evidence = getattr(snapshot, "physical_grid_transfer", None)
+    now = getattr(snapshot, "timestamp", None)
+    if (
+        not isinstance(evidence, dict)
+        or evidence.get("status") != "on_grid"
+        or evidence.get("blocks_grid_dispatch") is not False
+        or not isinstance(now, datetime)
+    ):
+        return False
+    physical = evidence.get("physical_evidence")
+    return bool(
+        isinstance(physical, dict)
+        and physical.get("state_code") == 3
+        and _proof_time(physical, now) is not None
+    )
