@@ -8,7 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from kems_core import ControlState
 from kems_core.control_write_authority import (
     assess_foxess_control_write_authority,
