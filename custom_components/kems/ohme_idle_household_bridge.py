@@ -115,6 +115,7 @@ class OhmeIdleHouseholdBridge:
         self._owned = False
         self._outage_owned = False
         self._outage_zero_report: datetime | None = None
+        self._outage_resume_requested_at: datetime | None = None
         self._previous_mode: str | None = None
         self._first_paused_at: datetime | None = None
         self._first_power_report_at: datetime | None = None
@@ -140,6 +141,7 @@ class OhmeIdleHouseholdBridge:
             ),
             "owned": self._owned,
             "outage_owned": self._outage_owned,
+            "outage_resume_pending": self._outage_resume_requested_at is not None,
             "previous_mode": self._previous_mode,
             "last_result": self._last_result,
             **self._status,
@@ -150,6 +152,12 @@ class OhmeIdleHouseholdBridge:
         if isinstance(data, dict):
             self._owned = bool(data.get("owned"))
             self._outage_owned = self._owned and data.get("outage_owned") is True
+            try:
+                requested = datetime.fromisoformat(data.get("outage_resume_at") or "")
+                if self._outage_owned and requested.tzinfo is not None:
+                    self._outage_resume_requested_at = requested
+            except (TypeError, ValueError):
+                self._outage_resume_requested_at = None
             previous = data.get("previous_mode")
             self._previous_mode = (
                 str(previous)
@@ -168,6 +176,11 @@ class OhmeIdleHouseholdBridge:
                 "owned": self._owned,
                 "previous_mode": self._previous_mode,
                 "outage_owned": self._outage_owned,
+                "outage_resume_at": (
+                    self._outage_resume_requested_at.isoformat()
+                    if self._outage_resume_requested_at is not None
+                    else None
+                ),
             }
         )
 
@@ -213,6 +226,7 @@ class OhmeIdleHouseholdBridge:
         ev_status_entity: str | None,
         ev_power_entity: str | None,
         happy_hour_previous_mode: str | None,
+        resume_window_open: bool = False,
         now: datetime | None = None,
     ) -> None:
         """Stop the reviewed ePod on a latched native grid transfer.
@@ -230,6 +244,14 @@ class OhmeIdleHouseholdBridge:
             self._last_result = "Outage pause: fresh mode unavailable"
             return
         current = _normalise(mode.state)
+        if self._outage_resume_requested_at is not None:
+            target = _normalise(self._previous_mode or "smart charge")
+            if resume_window_open and current in {"paused", target}:
+                # Do not undo a delayed safe resume on the next scan. The
+                # backend still has to re-prove the physical protection.
+                return
+            await self._cancel_outage_resume(now=now)
+            return
         if not self._owned:
             if current == "paused":
                 # An external pause is not ours to resume.
@@ -387,6 +409,17 @@ class OhmeIdleHouseholdBridge:
         self._last_result = "Two fresh paused/zero-power observations verified"
         return True
 
+    async def _cancel_outage_resume(self, *, now: datetime) -> None:
+        """Revoke a pending resume without releasing the pause obligation."""
+        self._outage_resume_requested_at = None
+        self._outage_zero_report = None
+        self._status["outage_pause_verified"] = False
+        self._pause_requested_at = now
+        await self._save()
+        mode = self._valid_mode_state(now)
+        if mode is not None and _normalise(mode.state) != "paused":
+            await self._set_mode("paused", mode)
+
     async def async_restore_if_safe(
         self,
         *,
@@ -397,12 +430,16 @@ class OhmeIdleHouseholdBridge:
         outage_resume_allowed: bool = False,
     ) -> None:
         """Never unpause KEMS-owned Ohme while the physical floor is below SOC."""
-        if not self._owned or keep_paused:
-            return
-        if self._outage_owned and not outage_resume_allowed:
-            self._last_result = "Outage pause retained until verified cheap grid hold"
+        if not self._owned:
             return
         now = now or datetime.now(UTC)
+        if self._outage_owned and (keep_paused or not outage_resume_allowed):
+            if self._outage_resume_requested_at is not None:
+                await self._cancel_outage_resume(now=now)
+            self._last_result = "Outage pause retained until verified cheap grid hold"
+            return
+        if keep_paused:
+            return
         mode = self._valid_mode_state(now)
         floor_state = self._hass.states.get(min_soc_entity) if min_soc_entity else None
         floor = _real_number(floor_state.state if floor_state else None)
@@ -416,13 +453,40 @@ class OhmeIdleHouseholdBridge:
             or floor + 0.05 < soc
             or not _fresh(floor_state, now=now)
         ):
+            if self._outage_resume_requested_at is not None:
+                await self._cancel_outage_resume(now=now)
             self._last_result = (
                 "Ohme remains paused: restored physical MinSOC not yet proven"
             )
             return
-        if _normalise(mode.state) == "paused" and _normalise(
-            self._previous_mode or "smart charge"
-        ) != "paused":
+        if self._outage_owned:
+            target = _normalise(self._previous_mode or "smart charge")
+            current = _normalise(mode.state)
+            requested = self._outage_resume_requested_at
+            if requested is not None:
+                if current == target and mode.last_reported > requested:
+                    pass  # Fresh matching readback; release below.
+                elif current == "paused" and (now - requested).total_seconds() >= 20:
+                    self._outage_resume_requested_at = now
+                    await self._save()
+                    await self._set_mode(target, mode)
+                    return
+                elif current not in {"paused", target}:
+                    await self._cancel_outage_resume(now=now)
+                    return
+                else:
+                    return
+            elif current != "paused":
+                return
+            elif target != "paused":
+                self._outage_resume_requested_at = now
+                await self._save()
+                await self._set_mode(target, mode)
+                return
+            # A pre-existing paused baseline requires no resume command.
+        elif _normalise(mode.state) == "paused" and (
+            _normalise(self._previous_mode or "smart charge") != "paused"
+        ):
             if not await self._set_mode(self._previous_mode or "smart charge", mode):
                 return
             observed = self._valid_mode_state(now)
@@ -434,6 +498,8 @@ class OhmeIdleHouseholdBridge:
         self._owned = False
         self._outage_owned = False
         self._outage_zero_report = None
+        self._outage_resume_requested_at = None
+        self._status["outage_pause_verified"] = False
         self._previous_mode = None
         self._first_paused_at = None
         self._first_power_report_at = None
