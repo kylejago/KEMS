@@ -245,9 +245,7 @@ class HappyHourImportLedgerRecorder:
         old_sources = dict(self._confirmation_sources)
         old_samples = list(self._samples)
         old_archive = {key: dict(value) for key, value in self._replay_archive.items()}
-        self._archive_joined(
-            [*confirmed_windows, *(historical_windows or [])], now_utc
-        )
+        self._archive_joined([*confirmed_windows, *(historical_windows or [])], now_utc)
         archive_changed = old_archive != self._replay_archive
         newly_confirmed = False
         for item in confirmed_windows:
