@@ -170,9 +170,12 @@ def test_prospective_ev_import_checks_incremental_ct_and_full_load_sum():
         maximum_ev_kw=7.6,
         projected_home_kw=2.0,
     ) == pytest.approx(10.35)
-    assert prospective_ev_site_import_kw(
-        replace(active, ev_power_age_seconds=31.0),
-        battery_charge_target_kw=0.0,
-        maximum_ev_kw=7.6,
-        projected_home_kw=2.0,
-    ) is None
+    assert (
+        prospective_ev_site_import_kw(
+            replace(active, ev_power_age_seconds=31.0),
+            battery_charge_target_kw=0.0,
+            maximum_ev_kw=7.6,
+            projected_home_kw=2.0,
+        )
+        is None
+    )

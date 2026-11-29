@@ -228,20 +228,26 @@ def prospective_ev_site_import_kw(
     house_age = physical_source_age(snapshot, "house_load_kw")
     grid_age = physical_source_age(snapshot, "grid_import_kw")
     battery = observed_battery_power(snapshot, max_age_seconds=30.0)
-    values = (house, grid, ev, battery_charge_target_kw, maximum_ev_kw, projected_home_kw)
+    values = (
+        house,
+        grid,
+        ev,
+        battery_charge_target_kw,
+        maximum_ev_kw,
+        projected_home_kw,
+    )
     if (
         any(v is None or not isfinite(v) or v < 0.0 for v in values)
-        or any(
-            a is None or not 0 <= a <= 30.0
-            for a in (house_age, grid_age, ev_age)
-        )
+        or any(a is None or not 0 <= a <= 30.0 for a in (house_age, grid_age, ev_age))
         or battery is None
         or battery[0] > 0.15
     ):
         return None
-    if max(house_age, grid_age, ev_age, battery[1]) - min(
-        house_age, grid_age, ev_age, battery[1]
-    ) > 15.0:
+    if (
+        max(house_age, grid_age, ev_age, battery[1])
+        - min(house_age, grid_age, ev_age, battery[1])
+        > 15.0
+    ):
         return None
     if getattr(snapshot, "ev_load_in_house_load", None) is True:
         if ev > house + 0.05:
@@ -249,7 +255,10 @@ def prospective_ev_site_import_kw(
         house = max(house - ev, 0.0)
     ev_max = max(maximum_ev_kw, ev)
     charge = max(battery_charge_target_kw, -battery[0], 0.0)
-    return max(
-        grid + max(ev_max - ev, 0.0),
-        max(house, projected_home_kw) + charge + ev_max,
-    ) + EV_CHEAP_GRID_IMPORT_RESERVE_KW
+    return (
+        max(
+            grid + max(ev_max - ev, 0.0),
+            max(house, projected_home_kw) + charge + ev_max,
+        )
+        + EV_CHEAP_GRID_IMPORT_RESERVE_KW
+    )
