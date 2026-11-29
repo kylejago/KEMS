@@ -257,6 +257,15 @@ def test_canonical_day_replay_keeps_reward_energy_in_subsequent_soc():
     assert all(slot["battery_to_home_kwh"] == 0 for slot in slots[:4])
     assert all("joined reward hour model" in slot["actions"] for slot in slots[:4])
     assert slots[4]["battery_to_home_kwh"] == pytest.approx(0.2)
+    assert slots[0]["reward_model_routing"] == {
+        "house_load_kwh": 1.0,
+        "solar_generation_kwh": 0.8,
+        "solar_to_home_kwh": 0.8,
+        "grid_to_battery_kwh": 3.325,
+        "covered_seconds": 1800.0,
+        "reward_seconds": 1800.0,
+    }
+    assert "reward_model_routing" not in slots[4]
     # Remove joined evidence; the same physical readings are NOT free import.
     manager._kems_reward_replay_windows = ()
     normal, _ = replay(manager, records, rates, config, None, 71.0)
