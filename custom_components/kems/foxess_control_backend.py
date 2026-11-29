@@ -38,7 +38,10 @@ from .kems_core.control_write_authority import (
     should_freeze_owned_ev_hold,
 )
 from .kems_core.foxess_ac_balance import paid_export_stage_ct_conflict
-from .kems_core.grid_transfer_guard import physical_grid_dispatch_blocked
+from .kems_core.grid_transfer_guard import (
+    native_grid_recovery_verified,
+    physical_grid_dispatch_blocked,
+)
 from .ohme_idle_household_bridge import (
     OhmeIdleHouseholdBridge,
     household_bridge_eligible,
@@ -2416,7 +2419,7 @@ class FoxESSControlBackend:
             cheap_period_confirmed
             and control.grid_available
             and not control.island_mode_active
-            and not physical_grid_dispatch_blocked(snapshot)
+            and native_grid_recovery_verified(snapshot)
             and control.data_fresh
             and control.plan_safe
             and control.desired_ev_charging_allowed
