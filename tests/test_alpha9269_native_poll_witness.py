@@ -112,6 +112,7 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
         31016: 2000,
         31022: -7000,
         31024: 86,
+        31027: 4,
         37002: 1,
         (39169, 39168): -9000,
     }
@@ -171,7 +172,15 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
     proof = witness.observe(next_poll, registry)
     assert proof["oldest_observation_age_seconds"] == 10.0
     assert proof["values"]["battery_power_kw"] == -7.0
+    # Independent grid proof does not need an available battery BMS.
+    raw[37002] = 2
+    witness.update_callback(set(module._GRID_REGISTERS))
+    clock.now = lambda tz: next_poll + timedelta(seconds=10)
+    witness.update_callback(set(module._GRID_REGISTERS))
+    grid_at = next_poll + timedelta(seconds=10)
+    assert witness.observe_grid_state(grid_at, registry)["state_code"] == 4
     native._num_failed_poll_attempts = 1
+    assert not witness.observe_grid_state(grid_at, registry)
     assert not witness.observe(next_poll, registry)
     native._num_failed_poll_attempts = 0
     states[entities.battery_power_kw].state = "7"

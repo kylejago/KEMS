@@ -33,6 +33,7 @@ class FoxESSState:
     source_age_seconds: dict[str, float] = field(default_factory=dict)
     battery_power_corroboration: dict[str, float] = field(default_factory=dict)
     native_poll_evidence: dict[str, Any] = field(default_factory=dict)
+    native_grid_state: dict[str, Any] = field(default_factory=dict)
     stale_fields: tuple[str, ...] = ()
     source_data_age_seconds: float | None = None
 
@@ -78,6 +79,11 @@ class FoxESSProvider(HomeAssistantStateReader):
         registry = er.async_get(self._hass)
         native_poll = (
             self._poll_witness.observe(reference, registry)
+            if self._poll_witness is not None
+            else {}
+        )
+        native_grid = (
+            self._poll_witness.observe_grid_state(reference, registry)
             if self._poll_witness is not None
             else {}
         )
@@ -298,6 +304,7 @@ class FoxESSProvider(HomeAssistantStateReader):
             source_age_seconds=ages,
             battery_power_corroboration=corroboration,
             native_poll_evidence=native_poll,
+            native_grid_state=native_grid,
             stale_fields=tuple(sorted(stale)),
             source_data_age_seconds=max_age,
         )

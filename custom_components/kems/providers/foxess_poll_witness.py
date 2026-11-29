@@ -18,6 +18,8 @@ from typing import Any
 _VERSION = "1.16.0"
 _SOURCE = "foxess_modbus_1.16.0_KH_133"
 _REQUIRED_REGISTERS = frozenset({31016, 31022, 31024, 37002, 39168, 39169})
+# Independent read-only cohort; battery/BMS availability is not required.
+_GRID_REGISTERS = frozenset({31016, 31027, 39168, 39169})
 _NATIVE_KEYS = {
     "house_load_kw": "load_power",
     "battery_power_kw": "invbatpower",
@@ -44,6 +46,16 @@ class FoxESSNativePollWitness:
         self._oldest_at: datetime | None = None
         self._completed_at: datetime | None = None
         self._values: dict[str, float] = {}
+        self._grid_previous_at: datetime | None = None
+        self._grid_oldest_at: datetime | None = None
+        self._grid_completed_at: datetime | None = None
+        self._grid_state_code: int | None = None
+
+    def _clear_grid(self) -> None:
+        self._grid_previous_at = None
+        self._grid_oldest_at = None
+        self._grid_completed_at = None
+        self._grid_state_code = None
 
     def _clear(self) -> None:
         self._previous_at = None
@@ -54,6 +66,7 @@ class FoxESSNativePollWitness:
     def close(self) -> None:
         controller, self._controller = self._controller, None
         self._clear()
+        self._clear_grid()
         self._device_id = None
         self._entry_id = None
         if controller is not None:
@@ -137,9 +150,58 @@ class FoxESSNativePollWitness:
 
     def is_connected_changed_callback(self) -> None:
         self._clear()
+        self._clear_grid()
+
+    def _observe_grid_callback(self, changed_addresses: set[int]) -> None:
+        try:
+            if self._controller is None or not changed_addresses >= _GRID_REGISTERS:
+                return
+            code = self._controller.read(31027, signed=False)
+            if code not in range(7):
+                self._clear_grid()
+                return
+            now = datetime.now(UTC)
+            previous = self._grid_previous_at
+            self._grid_previous_at = now
+            self._grid_oldest_at = None
+            self._grid_completed_at = None
+            self._grid_state_code = None
+            if previous is None or not 0 < (now - previous).total_seconds() <= 30:
+                return
+            self._grid_oldest_at = previous
+            self._grid_completed_at = now
+            self._grid_state_code = code
+        except Exception:
+            self._clear_grid()
+
+    def observe_grid_state(self, now: datetime, registry: Any) -> dict[str, Any]:
+        """Bound the native enum register separately from battery telemetry."""
+        if not self._bind(registry):
+            return {}
+        try:
+            if (
+                self._grid_oldest_at is None
+                or self._grid_completed_at is None
+                or self._grid_state_code is None
+                or not self._controller.is_connected
+                or self._controller._num_failed_poll_attempts != 0
+            ):
+                return {}
+            age = (now - self._grid_oldest_at).total_seconds()
+            if not 0 <= age <= 60 or now < self._grid_completed_at:
+                return {}
+            return {
+                "source": "foxess_modbus_1.16.0_KH_133_inverter_state",
+                "state_code": self._grid_state_code,
+                "completed_at": self._grid_completed_at.isoformat(),
+                "oldest_observation_age_seconds": round(age, 3),
+            }
+        except Exception:
+            return {}
 
     def update_callback(self, changed_addresses: set[int]) -> None:
         """Never let an optional witness interfere with upstream polling."""
+        self._observe_grid_callback(changed_addresses)
         try:
             if self._controller is None or not changed_addresses >= _REQUIRED_REGISTERS:
                 return

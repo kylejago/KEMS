@@ -99,6 +99,7 @@ from .kems_core.ev_grid_guard import (
     measured_ohme_ev_charge_active,
     protect_fixed_overnight_grid_supply,
 )
+from .kems_core.grid_transfer_guard import physical_grid_dispatch_blocked
 from .kems_core.happy_hour_financial import estimate_happy_hour_credit
 from .kems_core.historical_reward_backfill import (
     estimate_historical_happy_hour_credits,
@@ -1365,6 +1366,11 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 now,
                 self.settings.control,
             )
+            physical_grid_veto = bool(
+                control.operating_mode == "control"
+                and physical_grid_dispatch_blocked(snapshot)
+            )
+            physical_grid_veto_plan = control
             alpha969_shadow_plan: dict[str, object] = {}
             if (
                 control.operating_mode == "control"
@@ -1653,6 +1659,31 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 self._agile_live_reserve_status["house_only_min_soc_ten_applied"] = (
                     house_floor_applied
                 )
+            if physical_grid_veto:
+                # Final independent veto after all tariff, event and EV
+                # overlays: no discretionary grid dispatch can reappear.
+                control = replace(
+                    physical_grid_veto_plan,
+                    desired_charge_power_kw=0.0,
+                    desired_battery_export_power_kw=0.0,
+                    desired_total_discharge_power_kw=(
+                        physical_grid_veto_plan.desired_battery_to_home_power_kw
+                    ),
+                    desired_grid_export_allowed=False,
+                    desired_ev_charging_allowed=False,
+                    grid_available=False,
+                    island_mode_active=True,
+                )
+                happy_hour_live_charge_kw = 0.0
+                happy_hour_house_grid_hold = False
+                happy_hour_plan.update(
+                    happy_hour_import_authority_active=False,
+                    physical_charge_authorised=False,
+                    physical_charge_target_kw=0.0,
+                    physical_house_grid_hold_authorised=False,
+                    ev_happy_hour_allowed=False,
+                )
+                power_down_export_authorised = False
             detail_seconds["ev_hold_and_export_commissioning"] = round(
                 perf_counter() - ev_hold_started, 3
             )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.util import dt as dt_util
 
 from .kems_core import Snapshot
+from .kems_core.grid_transfer_guard import GridTransferGuard
 from .kems_core.no_export_cheap import infer_ev_load_in_house_load
 from .kems_core.simulation_fallback import apply_simulation_demand_fallback
 from .providers.foxess import FoxESSProvider
@@ -35,6 +36,7 @@ class Collector:
         self._foxess = foxess
         self._octoplus = octoplus
         self._settings = settings
+        self._grid_transfer_guard = GridTransferGuard()
         # Simulation-only provenance: require three consecutive physical balances.
         # This does not prove the KH7 can isolate EV demand for live control.
         self._ev_load_candidate: bool | None = None
@@ -48,6 +50,11 @@ class Collector:
         ohme = self._ohme.get_state(now)
         foxess = self._foxess.get_state(now)
         octoplus = self._octoplus.get_state(now)
+        physical_grid_transfer = self._grid_transfer_guard.observe(
+            getattr(foxess, "native_grid_state", {}),
+            now,
+            self._settings.control.grid_stability_seconds,
+        )
         tariff = resolve_tariff(
             settings=self._settings.tariff,
             now=now,
@@ -178,6 +185,7 @@ class Collector:
                 foxess, "battery_power_corroboration", {}
             ),
             native_poll_evidence=getattr(foxess, "native_poll_evidence", {}),
+            physical_grid_transfer=physical_grid_transfer,
             stale_fields=demand.stale_fields,
             source_data_age_seconds=foxess.source_data_age_seconds,
             tariff_source_age_seconds=octopus.source_age_seconds,

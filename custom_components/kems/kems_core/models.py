@@ -99,6 +99,8 @@ class Snapshot:
     battery_power_corroboration: dict[str, float] = field(default_factory=dict)
     # Native KH_133 read-only register witness, not a refreshed HA timestamp.
     native_poll_evidence: dict[str, Any] = field(default_factory=dict)
+    # Independent native inverter transfer indication and restart-local latch.
+    physical_grid_transfer: dict[str, Any] = field(default_factory=dict)
     stale_fields: tuple[str, ...] = ()
     source_data_age_seconds: float | None = None
 
