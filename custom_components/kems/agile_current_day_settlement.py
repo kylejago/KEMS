@@ -319,6 +319,13 @@ def reconcile_current_day_settlements(
             "settled_shadow_slots": applied,
         }
     )
+    # The reward preview is a counterfactual, never an account credit.
+    # Rebase it on the newly reconciled gross cost, not the old replay cost.
+    reward_preview = _number(agile.get("reward_model_refund_preview_pence"))
+    if reward_preview is not None:
+        agile["reward_model_net_cost_preview_pence"] = round(
+            energy_net - reward_preview, 2
+        )
     _reconcile_comparison(today)
 
     grid_balance = round(solar_export_kwh + accounted_battery_export, 3)
