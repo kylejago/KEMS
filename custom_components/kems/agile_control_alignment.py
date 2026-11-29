@@ -268,40 +268,6 @@ def aligned_agile_control_views(
     )
 
 
-def align_verified_reward_shadow_outcome(
-    simulation: SimulationState,
-    *,
-    context: dict[str, Any],
-    reward_hour_verified: bool,
-) -> SimulationState:
-    """Use the independent reward-budget model for current shadow evidence.
-
-    The existing hour allocator calculates its model charge from the reward
-    ledger and model headroom. Never copy the live physical charge target,
-    physical SOC, or FoxESS readback into the twin. Only replace the current
-    comparison fields; the financial ledger and historical SOC stay untouched.
-    """
-    if not reward_hour_verified or simulation.saving_session_active:
-        return simulation
-    charge = _number(context.get("charge_target_kw"))
-    if charge is None or charge < 0.0:
-        # Unknown model output is not the previous paid-tariff discharge.
-        return replace(
-            simulation,
-            current_simulated_battery_power_kw=None,
-            current_simulated_battery_charge_power_kw=None,
-            current_simulated_battery_to_home_power_kw=None,
-            current_simulated_battery_export_power_kw=None,
-        )
-    return replace(
-        simulation,
-        current_simulated_battery_power_kw=-charge,
-        current_simulated_battery_charge_power_kw=charge,
-        current_simulated_battery_to_home_power_kw=0.0,
-        current_simulated_battery_export_power_kw=0.0,
-    )
-
-
 def align_agile_control_state(
     control: ControlState,
     simulation: SimulationState,
