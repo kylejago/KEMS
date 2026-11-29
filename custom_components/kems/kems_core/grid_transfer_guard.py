@@ -134,4 +134,4 @@ def native_grid_recovery_verified(
         age = float(physical["oldest_observation_age_seconds"])
     except (KeyError, TypeError, ValueError, OverflowError):
         return False
-    return 0 <= elapsed and age + elapsed <= 60.0
+    return elapsed >= 0 and age + elapsed <= 60.0
