@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 from kems_core.control import ControlEngine
 from kems_core.grid_transfer_guard import (
     GridTransferGuard,
+    native_grid_recovery_verified,
     physical_grid_dispatch_blocked,
 )
 from kems_core.models import ControlConfig, SimulationState, Snapshot
@@ -169,3 +170,24 @@ def test_shutdown_never_resumes_owned_idle_bridge_during_latched_grid_loss():
                 min_soc_entity="number.min_soc",
                 battery_soc=10.0,
             )
+
+
+def test_resume_requires_current_native_grid_proof_not_just_absence_of_veto():
+    guard = GridTransferGuard()
+    unknown = guard.observe({}, NOW, 30)
+    assert not native_grid_recovery_verified(
+        Snapshot(timestamp=NOW, physical_grid_transfer=unknown)
+    )
+    guard.observe(_proof(NOW, 4), NOW, 30)
+    recovering = NOW + timedelta(seconds=10)
+    pending = guard.observe(_proof(recovering, 3, recovering), recovering, 30)
+    assert not native_grid_recovery_verified(
+        Snapshot(timestamp=recovering, physical_grid_transfer=pending)
+    )
+    recovered = recovering + timedelta(seconds=30)
+    evidence = guard.observe(_proof(recovered, 3, recovering), recovered, 30)
+    snapshot = Snapshot(timestamp=recovered, physical_grid_transfer=evidence)
+    assert native_grid_recovery_verified(snapshot, now=recovered)
+    assert not native_grid_recovery_verified(
+        snapshot, now=recovered + timedelta(seconds=51)
+    )
