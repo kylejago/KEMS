@@ -1223,3 +1223,82 @@ def test_outage_never_takes_ownership_of_external_pause(monkeypatch):
     )
     assert not bridge.owned
     assert not bridge.outage_owned
+
+
+def test_reward_replay_archive_survives_meter_retention_and_rebinding(monkeypatch):
+    class FakeStore:
+        persisted = None
+        fail = False
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def async_load(self):
+            return self.persisted
+
+        async def async_save(self, data):
+            if self.fail:
+                raise OSError("unavailable")
+            FakeStore.persisted = data
+
+    monkeypatch.setattr(_import_ledger, "Store", FakeStore)
+    now = datetime.now(UTC)
+    start = now - timedelta(days=30)
+    booked = {
+        "start": start.isoformat(),
+        "end": (start + timedelta(hours=1)).isoformat(),
+        "booking_source": "octopus_joined_events",
+    }
+    advertised = {
+        **booked,
+        "start": (start + timedelta(days=1)).isoformat(),
+        "end": (start + timedelta(days=1, hours=1)).isoformat(),
+        "booking_source": "advertised",
+    }
+
+    async def exercise():
+        first = _import_ledger.HappyHourImportLedgerRecorder(
+            None, "test", grid_import_entity="sensor.old_meter"
+        )
+        await first.async_load()
+        assert not await first.async_observe(
+            SimpleNamespace(),
+            now=now,
+            confirmed_windows=[],
+            historical_windows=[booked, advertised],
+        )
+        assert first.replay_bookings == [booked]
+        assert first.samples == []
+        assert first.status["persisted_reward_windows"] == []
+
+        second = _import_ledger.HappyHourImportLedgerRecorder(
+            None, "test", grid_import_entity="sensor.new_meter"
+        )
+        await second.async_load()
+        assert second.replay_bookings == [booked]
+        assert second.samples == []
+        assert second.status["persisted_reward_windows"] == []
+
+        additional = {
+            **booked,
+            "start": (start + timedelta(days=2)).isoformat(),
+            "end": (start + timedelta(days=2, hours=1)).isoformat(),
+        }
+        FakeStore.fail = True
+        assert not await second.async_observe(
+            SimpleNamespace(),
+            now=now,
+            confirmed_windows=[],
+            historical_windows=[additional],
+        )
+        assert second.replay_bookings == [booked]
+        FakeStore.fail = False
+        await second.async_observe(
+            SimpleNamespace(),
+            now=now,
+            confirmed_windows=[],
+            historical_windows=[additional],
+        )
+        assert second.replay_bookings == [booked, additional]
+
+    asyncio.run(exercise())
