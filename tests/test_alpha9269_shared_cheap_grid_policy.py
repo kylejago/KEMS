@@ -1,5 +1,7 @@
 """Shared cheap-rate intent must never equate charge completion with expiry."""
 
+from dataclasses import replace
+
 import pytest
 from kems_core.cheap_grid_policy import (
     apply_verified_cheap_grid_hold,

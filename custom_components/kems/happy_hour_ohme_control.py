@@ -16,15 +16,14 @@ from typing import Any
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
-from .kems_core.cheap_grid_policy import (
-    observed_battery_power,
-    prospective_ev_site_import_kw,
-)
-
 from .const import (
     CONF_HAPPY_HOUR_OHME_CONTROL_ENABLED,
     DOMAIN,
     STORAGE_NAMESPACE,
+)
+from .kems_core.cheap_grid_policy import (
+    observed_battery_power,
+    prospective_ev_site_import_kw,
 )
 
 STORAGE_VERSION = 1
