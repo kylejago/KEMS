@@ -110,7 +110,9 @@ def physical_grid_dispatch_blocked(snapshot: Any) -> bool:
     )
 
 
-def native_grid_recovery_verified(snapshot: Any, *, now: datetime | None = None) -> bool:
+def native_grid_recovery_verified(
+    snapshot: Any, *, now: datetime | None = None
+) -> bool:
     """Positive fresh native on-grid evidence, only for outage pause release."""
     evidence = getattr(snapshot, "physical_grid_transfer", None)
     captured = getattr(snapshot, "timestamp", None)
