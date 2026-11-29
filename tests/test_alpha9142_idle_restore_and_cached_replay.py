@@ -238,3 +238,115 @@ def test_pending_restore_survives_restart_without_changing_original_baseline():
     saved["owned"] = False
     asyncio.run(ns["async_setup"](instance))
     assert instance._commissioning_restore_pending is False
+
+
+def test_reviewed_idle_handoff_preserves_baseline_and_finished_ev_reserve():
+    source = (ROOT / "foxess_control_backend.py").read_text()
+    assignment = next(
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "active_policy_handoff"
+            for target in node.targets
+        )
+    )
+    predicate = compile(ast.Expression(assignment.value), "<handoff>", "eval")
+
+    def allowed(**updates):
+        state = SimpleNamespace(
+            _commissioning_restore_pending=True,
+            _owned=True,
+            _last_applied_action="self_use",
+            _previous_work_mode="Back-up",
+            _previous_min_soc_on_grid=100.0,
+            _previous_export_power_limit_w=6400.0,
+            _previous_force_discharge_power_kw=5.0,
+        )
+        decision = SimpleNamespace(
+            commands_permitted=True,
+            action="self_use",
+            reason="Paid-export idle Self Use is inside the bounded live scope",
+            min_soc_on_grid_percent=15.0,
+        )
+        control = SimpleNamespace(
+            plan_safe=True,
+            data_fresh=True,
+            grid_available=True,
+            island_mode_active=False,
+            eps_critical=False,
+            site_import_limit_exceeded=False,
+            ev_grid_guard_status="inactive",
+            desired_battery_export_power_kw=0.0,
+        )
+        snapshot = SimpleNamespace(
+            saving_session_active=False,
+            ev_connected=False,
+            ev_charging=False,
+            ev_power_kw=0.0,
+            ev_power_age_seconds=5,
+            stale_fields=(),
+        )
+        ns = {
+            "_number": lambda value: (
+                float(value)
+                if value is not None and isfinite(float(value))
+                else None
+            ),
+            "self": state,
+            "decision": decision,
+            "control": control,
+            "snapshot": snapshot,
+            "ev_status_state": SimpleNamespace(state="unplugged"),
+            "ev_connected": False,
+            "no_paid_export_mode": False,
+            "commissioning_export_test": False,
+            "force_restore": False,
+            "cheap_period_confirmed": False,
+            "power_down_export_authorised": False,
+            "happy_hour_charge_authorised": False,
+            "happy_hour_house_grid_hold_authorised": False,
+            "hold_only_ev_active": False,
+            "ev_hold_source_grace_active": False,
+            "ev_hold_floor_percent": None,
+            "minimum_min_soc_on_grid": 10.0,
+            "effective_export_limit_kw": 7.0,
+            "coordinator": SimpleNamespace(
+                settings=SimpleNamespace(
+                    control=SimpleNamespace(max_discharge_kw=7.0)
+                )
+            ),
+        }
+        for field, value in updates.items():
+            if "." in field:
+                name, attr = field.split(".", 1)
+                setattr(ns[name], attr, value)
+            else:
+                ns[field] = value
+        return eval(predicate, ns)
+
+    assert allowed()
+    assert allowed(
+        **{"self._previous_work_mode": "Self Use", "self._previous_min_soc_on_grid": 15}
+    )
+    finished = {
+        "ev_status_state.state": "finished",
+        "snapshot.ev_connected": True,
+        "ev_connected": True,
+    }
+    assert allowed(**finished)
+    assert not allowed(**finished, **{"decision.min_soc_on_grid_percent": 10})
+    for field, value in (
+        ("self._previous_work_mode", "Feed-in First"),
+        ("self._previous_min_soc_on_grid", 5),
+        ("self._previous_export_power_limit_w", 14500),
+        ("snapshot.ev_power_age_seconds", 91),
+        ("snapshot.ev_charging", True),
+        ("ev_status_state.state", "unknown"),
+        ("control.grid_available", False),
+        ("force_restore", True),
+        ("cheap_period_confirmed", True),
+        ("happy_hour_house_grid_hold_authorised", True),
+        ("power_down_export_authorised", True),
+    ):
+        assert not allowed(**{field: value}), field
