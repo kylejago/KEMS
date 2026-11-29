@@ -16,7 +16,7 @@ This branch is not authorised for merge, publication or installation.
 ## Workstream 2: digital twin and Agile planner
 
 - [ ] 29 November physical 98% vs settled twin 72%; impossible 22.3 percentage point completed-flow boundary. Diagnose without rewriting unverified physical history.
-- [ ] Current-day booked Happy Hour forecast overlay missing raw house/PV forecast fields; no overlay applied; post-event SOC rebase unexercised.
+- [x] Current-day booked Happy Hour forecast overlay now receives explicit canonical model house/PV inputs while retaining null settlement fields; incomplete slots remain visible. Regression validation pending.
 - [ ] Two of four completed reward half-hours have incomplete energy balances. Separate reporting from physical dispatch.
 
 ## Workstream 3: autonomous financial reconciliation

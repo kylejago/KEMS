@@ -442,6 +442,7 @@ def _future_today_projection(
             max(battery, capacity * config.battery_reserve_percent / 100.0), capacity
         )
         output[str(slot.get("valid_from") or "")] = {
+            "forecast_house_load_kwh": house,
             "grid_import_kwh": grid_import,
             "solar_generation_kwh": solar_generation,
             "solar_to_home_kwh": solar_home,
@@ -500,7 +501,31 @@ def _attach_flow_contract(
                 values = future_today.get(str(slot.get("valid_from") or ""))
             if values is None:
                 values = _exact_flow_values(slot, completed=completed)
-            slot.update(build_slot_flow(**values))
+            # Today's future slots deliberately have no settled raw kWh.
+            # Preserve forecast inputs, not reconstructed allocated routes.
+            house_forecast = values.get("forecast_house_load_kwh")
+            if house_forecast is not None and values.get("scope") == "full slot":
+                slot["flow_forecast_house_kwh"] = round(house_forecast, 6)
+                slot["flow_forecast_solar_kwh"] = round(
+                    values["solar_generation_kwh"], 6
+                )
+                slot["flow_forecast_input_source"] = "canonical_today_slot_forecast"
+            else:
+                for field in (
+                    "flow_forecast_house_kwh",
+                    "flow_forecast_solar_kwh",
+                    "flow_forecast_input_source",
+                ):
+                    slot.pop(field, None)
+            slot.update(
+                build_slot_flow(
+                    **{
+                        field: value
+                        for field, value in values.items()
+                        if field != "forecast_house_load_kwh"
+                    }
+                )
+            )
 
 
 def _live_replay_solar_accounting(
