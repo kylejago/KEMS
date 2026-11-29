@@ -115,6 +115,7 @@ class OhmeIdleHouseholdBridge:
         )
         self._owned = False
         self._outage_owned = False
+        self._outage_ownership_persisted = False
         self._outage_zero_report: datetime | None = None
         self._outage_resume_requested_at: datetime | None = None
         self._previous_mode: str | None = None
@@ -142,6 +143,7 @@ class OhmeIdleHouseholdBridge:
             ),
             "owned": self._owned,
             "outage_owned": self._outage_owned,
+            "outage_ownership_persisted": self._outage_ownership_persisted,
             "outage_resume_pending": self._outage_resume_requested_at is not None,
             "previous_mode": self._previous_mode,
             "last_result": self._last_result,
@@ -153,6 +155,7 @@ class OhmeIdleHouseholdBridge:
         if isinstance(data, dict):
             self._owned = bool(data.get("owned"))
             self._outage_owned = self._owned and data.get("outage_owned") is True
+            self._outage_ownership_persisted = self._outage_owned
             try:
                 requested = datetime.fromisoformat(data.get("outage_resume_at") or "")
                 if self._outage_owned and requested.tzinfo is not None:
@@ -276,7 +279,16 @@ class OhmeIdleHouseholdBridge:
             # The initial request is not a retry. Discard any prior idle
             # bridge throttle, and persist ownership before the new command.
             self._pause_requested_at = None
-            await self._save()
+            self._outage_ownership_persisted = False
+        if not self._outage_ownership_persisted:
+            try:
+                await self._save()
+            except Exception:
+                # A storage fault must not prevent requesting a safe stop.
+                # Never grant automatic resume without durable ownership.
+                self._last_result = "Outage pause: ownership storage unavailable"
+            else:
+                self._outage_ownership_persisted = True
         if current != "paused":
             self._outage_zero_report = None
             last = self._pause_requested_at
@@ -439,7 +451,11 @@ class OhmeIdleHouseholdBridge:
         if not self._owned:
             return
         now = now or datetime.now(UTC)
-        if self._outage_owned and (keep_paused or not outage_resume_allowed):
+        if self._outage_owned and (
+            keep_paused
+            or not outage_resume_allowed
+            or not self._outage_ownership_persisted
+        ):
             if self._outage_resume_requested_at is not None:
                 await self._cancel_outage_resume(now=now)
             self._last_result = "Outage pause retained until verified cheap grid hold"
@@ -503,6 +519,7 @@ class OhmeIdleHouseholdBridge:
         # ownership after physical FoxESS protection has been verified.
         self._owned = False
         self._outage_owned = False
+        self._outage_ownership_persisted = False
         self._outage_zero_report = None
         self._outage_resume_requested_at = None
         self._status["outage_pause_verified"] = False
