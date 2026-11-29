@@ -1072,3 +1072,154 @@ def test_alpha9115_complete_dense_meter_repairs_incomplete_history(
     )
     assert incomplete["current_reward_hour_ledger_complete"] is False
     assert incomplete["happy_hour_import_authority_active"] is False
+
+
+def test_native_outage_pause_persists_and_waits_for_independent_readback(monkeypatch):
+    bridge_module = _load_kems_module("ohme_idle_household_bridge")
+    saved = {}
+    calls = []
+    start = datetime(2026, 11, 29, 23, 35, tzinfo=UTC)
+    mode_entity = "select.ohme_epod_charge_mode"
+    status_entity = "sensor.ohme_epod_status"
+    power_entity = "sensor.ohme_epod_power"
+    floor_entity = "number.foxess_min_soc"
+    states = {}
+
+    def report(entity, value, at, options=None):
+        states[entity] = SimpleNamespace(
+            state=value,
+            last_reported=at,
+            attributes={"options": options or []},
+        )
+
+    def mode(value, at):
+        report(
+            mode_entity,
+            value,
+            at,
+            ["Smart charge", "Max charge", "Paused"],
+        )
+
+    class MemoryStore:
+        def __init__(self, *args):
+            pass
+
+        async def async_save(self, data):
+            saved.update(data)
+
+        async def async_load(self):
+            return dict(saved)
+
+    async def command(domain, service, data, **kwargs):
+        assert (domain, service) == ("select", "select_option")
+        assert saved["owned"] and saved["outage_owned"]
+        calls.append(data["option"])
+
+    monkeypatch.setattr(bridge_module, "Store", MemoryStore)
+    hass = SimpleNamespace(
+        states=SimpleNamespace(get=states.get),
+        services=SimpleNamespace(async_call=command),
+    )
+    entry = SimpleNamespace(entry_id="test", options={})
+    bridge = bridge_module.OhmeIdleHouseholdBridge(hass, entry)
+
+    async def scan(at, kw, *, resume_window_open=False):
+        await bridge.async_outage_pause(
+            snapshot=Snapshot(
+                timestamp=at,
+                ev_connected=True,
+                ev_power_kw=kw,
+                ev_power_age_seconds=0.0,
+            ),
+            ev_status_entity=status_entity,
+            ev_power_entity=power_entity,
+            happy_hour_previous_mode="Smart charge",
+            resume_window_open=resume_window_open,
+            now=at,
+        )
+
+    async def restore(at, allowed):
+        await bridge.async_restore_if_safe(
+            keep_paused=False,
+            min_soc_entity=floor_entity,
+            battery_soc=70.0,
+            outage_resume_allowed=allowed,
+            now=at,
+        )
+
+    async def exercise():
+        nonlocal bridge
+        mode("Max charge", start)
+        report(status_entity, "Charging", start)
+        report(power_entity, "7.6", start)
+        await scan(start, 7.6)
+        assert calls == ["Paused"]
+        assert not bridge.status["outage_pause_verified"]
+        assert saved["previous_mode"] == "Smart charge"
+
+        first = start + timedelta(seconds=10)
+        mode("Paused", first)
+        report(status_entity, "Paused", first)
+        report(power_entity, "0", first)
+        await scan(first, 0.0)
+        assert not bridge.status["outage_pause_verified"]
+        await scan(first, 0.0)
+        assert not bridge.status["outage_pause_verified"]
+
+        second = first + timedelta(seconds=20)
+        mode("Paused", second)
+        report(status_entity, "Paused", second)
+        report(power_entity, "0", second)
+        report(floor_entity, "100", second)
+        await scan(second, 0.0)
+        assert bridge.status["outage_pause_verified"]
+        await restore(second, False)
+        assert calls == ["Paused"]
+        await restore(second, True)
+        assert calls == ["Paused", "Smart charge"]
+        assert bridge.outage_owned and saved["outage_resume_at"]
+
+        # The command returns before the select readback changes.
+        # Restart during that gap must retain the obligation.
+        bridge = bridge_module.OhmeIdleHouseholdBridge(hass, entry)
+        await bridge.async_setup()
+        third = second + timedelta(seconds=10)
+        mode("Smart charge", third)
+        report(status_entity, "Charging", third)
+        report(power_entity, "7.6", third)
+        report(floor_entity, "100", third)
+        await scan(third, 7.6, resume_window_open=True)
+        assert bridge.status["outage_resume_pending"]
+        assert calls == ["Paused", "Smart charge"]
+        await restore(third, True)
+        assert not bridge.outage_owned
+        assert not saved["owned"]
+        assert calls == ["Paused", "Smart charge"]
+
+    asyncio.run(exercise())
+
+
+def test_outage_never_takes_ownership_of_external_pause(monkeypatch):
+    bridge_module = _load_kems_module("ohme_idle_household_bridge")
+    at = datetime(2026, 11, 29, 23, 35, tzinfo=UTC)
+    state = SimpleNamespace(
+        state="Paused",
+        last_reported=at,
+        attributes={"options": ["Smart charge", "Max charge", "Paused"]},
+    )
+    monkeypatch.setattr(bridge_module, "Store", lambda *args: None)
+    bridge = bridge_module.OhmeIdleHouseholdBridge(
+        SimpleNamespace(states=SimpleNamespace(get=lambda entity: state)),
+        SimpleNamespace(entry_id="test", options={}),
+    )
+    asyncio.run(
+        bridge.async_outage_pause(
+            snapshot=Snapshot(timestamp=at, ev_connected=True),
+            ev_status_entity="sensor.ohme_epod_status",
+            ev_power_entity="sensor.ohme_epod_power",
+            happy_hour_previous_mode=None,
+            now=at,
+        )
+    )
+    assert not bridge.owned
+    assert not bridge.outage_owned
