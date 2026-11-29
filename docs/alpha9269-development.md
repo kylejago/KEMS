@@ -1,6 +1,6 @@
-# Alpha9.269 development — draft only
+# Alpha9.269 development and release qualification
 
-This branch is not authorised for merge, publication or installation.
+This versioned release candidate is prepared for review only. Merge, publication and installation require the user's explicit approval. Physical acceptance is separate from software validation.
 
 ## Workstream 1: shared cheap-rate controller
 
@@ -14,14 +14,15 @@ This branch is not authorised for merge, publication or installation.
 - [ ] Investigate 29 November second-hour taper: requested 7 kW first hour, then 6.371 kW at 11:00 and zero at 99% at 11:56. Physical charging about 7.7 kW first hour. Distinguish AC setpoint, DC power, BMS limits and overly conservative headroom. Never bypass BMS.
 - [x] Prevent the observed Back-up/100% pending rollback from overriding independently authorised, EV-unplugged paid-daytime Self Use. Retain genuine external release baseline, validate paid register limits and require distinct pre-write readback before clearing pending state. Exact-head validation at 1b977d9 passed.
 - [x] Persist pending physical restore across restart, retaining original baseline and requiring reviewed readback. Regression validation pending.
-- [ ] General rollback provenance and true-release paths need further review; do not assume the external baseline was KEMS-owned without evidence.
+- [x] Reviewed active idle-policy handover and genuine release paths; preserve the original external baseline and require separate physical readback. Installed transition qualification remains open.
 - [x] Share the independently verified 100% hardware floor readback path for overnight and authorised Happy Hour holds.
 - [ ] Verify discharge hold persists until cheap authority expires independently of charge completion. At 11:56 request zero, desired discharge zero until 12:00:25, but diagnostic last write 11:56:31 Self Use/10%; physical mode during final minutes unproven.
 - [x] Happy Hour EV boost requires current independent 100% MinSOC hold, including Self Use when battery charge is zero; conservative prospective CT/load/EV cap and persisted pre-write mode ownership. Validation pending.
 - [x] Independent passive KH_133 native inverter-state read-only poll evidence, separate from BMS/charge proof; persistent Off Grid/EPS latch and native continuous on-grid recovery; prompt transition refresh and final physical dispatch veto after all event overlays. Validation pending.
 - [x] Shared native-outage and idle-household Ohme pause ownership, independent zero-power proof, persisted delayed recovery and Happy Hour interlock implemented and unit-tested.
 - [ ] Qualify real native register availability, Ohme stop/readback latency and physical outage/recovery. Preserve existing supplier authority, Power Down priority and site/export/floor limits.
-- [ ] End-to-end regression tests and physical acceptance.
+- [x] Full software regressions passed before release packaging (3,130 tests).
+- [ ] Installed physical acceptance, including native grid transfer and Ohme latency.
 
 ## Workstream 2: digital twin and Agile planner
 
@@ -29,24 +30,25 @@ This branch is not authorised for merge, publication or installation.
 - [x] Identified normal Agile routing being passed into the current reward-hour shadow comparison. Use separate model SOC and model load/PV for forward reward-hour outcome; keep historical model and physical settlement unchanged.
 - [x] Correct canonical Agile day replay for exact independently joined elapsed reward windows; separate model charge/consumption budget, carry model SOC through the next paid slot and include date-specific booking identity in cache keys. Preserve exact model reward routing through slot publication.
 - [x] Preserve exact independently joined booking identity in durable model-only archive, seed from existing ROI booking history, reopen retained historical days on changed identity, and expose separate completed-hour modeled refund preview.
-- [ ] Verify actual 29 November retained replay inputs and subsequent live SOC continuity after installation; preserve original observations. Qualify full historical reanalysis performance and actual supplier settlement/EV discount attribution.
+- [ ] Verify actual 29 November retained replay inputs and subsequent live SOC continuity after installation; preserve original observations. Qualify full historical reanalysis performance. Supplier settlement/EV discount attribution deferred.
 - [x] Current-day booked Happy Hour forecast overlay now receives explicit canonical model house/PV inputs while retaining null settlement fields; incomplete slots remain visible. Exact-head validation at 1b977d9 passed.
 - [ ] Two of four completed reward half-hours have incomplete energy balances. Separate reporting from physical dispatch.
 
 ## Workstream 3: autonomous financial reconciliation
 
-- [ ] Preserve complete retained price coverage, automatic supplier recovery and no recurring manual CSV requirement.
-- [ ] Supplier-settlement verification and safe dated financial correction including reward overlap; do not treat estimates as settlement. 29 November receipts 8.245 + 5.985 kWh, estimated £5.11, complete coverage, included ROI.
-- [ ] Review gas quarantine and remaining autonomous reconciliation.
+- [x] Preserve automatic supplier recovery, retained price coverage and no recurring manual CSV requirement; no changes to the existing recovery implementation.
+- [x] User accepts labelled estimated credits; supplier settlement and unverified financial corrections deferred. 29 November receipts 8.245 + 5.985 kWh, estimated £5.11, complete coverage, included ROI.
+- [x] Review gas quarantine and period-specific provider conversion evidence. Retain CSV-first supported provisional estimates; unverified historical corrections deferred.
 
 ## Workstream 4: cleanup and testing
 
-- [ ] Review active backlog and remove obsolete code only after verifying no live dependencies.
-- [ ] Run full Python/HA validation and document exact results; do not release without explicit approval.
+- [x] Release-scope review: keep shared cheap-rate owner, separate physical and model proof and existing guard paths. Do not remove legacy code or integrations without dependency proof; broader refactor deferred.
+- [x] Prepare versioned manifest, changelog, README, coordinated bundle and exact-version regressions.
+- [ ] Confirm exact candidate CI before approval; do not merge or release without explicit approval.
 
 Validation at 1b977d964102d20d457f22e9f32a0768a8bc836e: Validate, HACS and hassfest passed; 3,078 Python 3.14 tests passed. Further provider provenance and repeat-publication regressions added on the following commit require fresh validation.
 
-Initial shared-policy extraction is an incremental implementation, NOT a completed rewrite. All authority checks and telemetry provenance remain separate until reviewed. The branch retains the installed manifest version until release scope is agreed.
+Initial shared-policy extraction is an incremental implementation, NOT a completed rewrite. All authority checks and telemetry provenance remain separate until reviewed. The historical development entries below record the incremental work; the candidate manifest is now versioned 0.9.0-alpha9.269.
 
 ## 29 November continuation — grid transfer
 
@@ -129,3 +131,9 @@ Initial shared-policy extraction is an incremental implementation, NOT a complet
 - Check resolved regular overnight end using timezone-aware absolute instants at the hardware boundary. A stale regular-window plan cannot initiate Force Charge after its known end, including when the power-number or mode service crosses the boundary. A reviewed owned charging mode may transition to Self Use retaining the protective floor; request a fresh scan rather than invent paid-period control. Existing no-write EV hold on lost readiness remains unchanged. No new write authority is created by expiry. An outage-owned EV cannot resume on an expired regular cheap snapshot. Independent extra Intelligent slots and joined reward windows retain their own gates. Tests cover 05:30 boundary, summer-time comparison, extra-slot exclusion and command order; actual latency/readback remains to be qualified.
 - All workflows passed at `f4b8c0a884e2dfe1be1cb0f04e830ad531c1821e` (idle handover). Subsequent expiry revision had 3,129 tests pass and one pre-existing source-contract assertion fail due to a changed rollback predicate spelling, plus Black whitespace; preserve the original protective-floor predicate and include expiry in its rollback exclusion. Corrected revision awaits exact-head CI.
 - Gas estimates remain separate from raw quarantine and actual settlement. No global calorific value or historical ledger correction. Remaining software work: final expiry validation, review gas provenance/recovery, release-scope cleanup and metadata. Live outage/charger latency, hardware transition and historical replay performance/coverage are explicit installation qualification items, not evidence that has already been obtained. No merge or publication.
+
+## Frozen Alpha9.269 release candidate
+
+Software baseline `28e9c289faac71e4ca9a994ee975a4bbe08aeb3a`: all three workflows succeeded, including 3,130 Python 3.14 tests, Black/Ruff, HA 2026.11.3 import smoke, syntax and ESPHome compilation. Packaging changes bump the manifest to 0.9.0-alpha9.269, add the changelog and operating limitations, update bundle maintenance reason and release identity tests, and test actual manifest-driven bundle rendering. Panel, property web, Pi and public web versions remain unchanged. The main-only publisher still requires exact merged-commit Validate/HACS/hassfest before tagging and attaching the checksummed bundle.
+
+Release scope is frozen. No new financial provider, retrospective ledger rewrite, gas conversion method, unsupported hardware authority or broad legacy deletion. Supplier-confirmed credits and exact historical balance reconstruction are deferred; estimates remain labelled. Native grid witness is optional and reviewed-version-specific; a cloud charger pause is not a hardwired EV isolation mechanism. Do not induce an outage for testing. Use the existing guarded maintenance window (06:00–06:30 local, backup and energy blockers); preserve current settings and original observations. After approved installation, inspect diagnostics for safe regular-window handover, verified 100% protective hold during authorised cheap supply, normal paid reserve, independent reward replay and scan latency. Qualify native register and real Ohme response only from safe actual evidence. These checks are not claimed to have happened on the candidate. Final exact-head software validation and user approval are separate from physical acceptance.
