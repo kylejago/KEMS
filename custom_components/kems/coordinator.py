@@ -988,7 +988,10 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 snapshot,
                 now=now,
                 confirmed_windows=[*independent_hours, *external_hours],
-                historical_windows=historical_reward_bookings,
+                historical_windows=[
+                    *historical_reward_bookings,
+                    *self._roi_rewards.historical_joined_bookings,
+                ],
             )
             # Only independently joined Octopus hours may change the
             # customer-facing Happy Hour forecast. This is reporting-only:
