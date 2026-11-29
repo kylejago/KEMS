@@ -479,6 +479,10 @@ class FoxESSControlBackend:
         return dict(self._status)
 
     @property
+    def ohme_pause_owned(self) -> bool:
+        return self._ohme_idle_bridge.owned
+
+    @property
     def ohme_outage_pause_owned(self) -> bool:
         return self._ohme_idle_bridge.outage_owned
 
