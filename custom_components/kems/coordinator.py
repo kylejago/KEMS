@@ -55,6 +55,7 @@ from .happy_hour_budget import (
     verified_happy_hour_automation_active,
     verified_live_happy_hour_charge_kw,
     verified_live_happy_hour_house_grid_hold,
+    verified_reward_shadow_outcome,
 )
 from .happy_hour_import_ledger import HappyHourImportLedgerRecorder
 from .happy_hour_ohme_control import OhmeHappyHourController
@@ -1708,6 +1709,19 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 perf_counter() - ev_hold_started, 3
             )
             shadow_started = perf_counter()
+            # The ordinary Agile routing is not the reward-hour twin outcome.
+            # Apply the independent model only to this transient shadow view.
+            if control.operating_reason == "happy_hour_reward_hour":
+                shadow_simulation = verified_reward_shadow_outcome(
+                    shadow_simulation,
+                    booking=_controller_for(self).state,
+                    context=happy_hour_plan,
+                    now=now,
+                    config=self.settings.simulation,
+                    power_down_active=bool(
+                        snapshot.saving_session_active or power_down_plan.get("active")
+                    ),
+                )
             await self._shadow_validation.async_update(
                 snapshot=snapshot,
                 simulation=shadow_simulation,
