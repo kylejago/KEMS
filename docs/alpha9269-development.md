@@ -19,13 +19,15 @@ This branch is not authorised for merge, publication or installation.
 - [ ] Verify discharge hold persists until cheap authority expires independently of charge completion. At 11:56 request zero, desired discharge zero until 12:00:25, but diagnostic last write 11:56:31 Self Use/10%; physical mode during final minutes unproven.
 - [x] Happy Hour EV boost requires current independent 100% MinSOC hold, including Self Use when battery charge is zero; conservative prospective CT/load/EV cap and persisted pre-write mode ownership. Validation pending.
 - [x] Independent passive KH_133 native inverter-state read-only poll evidence, separate from BMS/charge proof; persistent Off Grid/EPS latch and native continuous on-grid recovery; prompt transition refresh and final physical dispatch veto after all event overlays. Validation pending.
-- [ ] Common EV permission and immediate outage handling: actual Ohme pause/zero-power proof and shared writer ownership still needed; native register must already be polled by upstream, device qualification remains outstanding; confirm actual Ohme capabilities and preserve supplier authority, separately verified EV-only tariff, Power Down priority, 14.5 kW site and 7 kW DNO limits, 10% household and 15% export floors.
+- [x] Shared native-outage and idle-household Ohme pause ownership, independent zero-power proof, persisted delayed recovery and Happy Hour interlock implemented and unit-tested.
+- [ ] Qualify real native register availability, Ohme stop/readback latency and physical outage/recovery. Preserve existing supplier authority, Power Down priority and site/export/floor limits.
 - [ ] End-to-end regression tests and physical acceptance.
 
 ## Workstream 2: digital twin and Agile planner
 
 - [x] 29 November 22.3-point completed/active display jump traced to mixed 72% settled twin and 96.849% same-scan physical lower-bound anchors. Prevent cross-authority backcast, retain original model history and expose unresolved boundary; clear stale backcast claims from completed physical reward rows. Validation pending.
-- [ ] Investigate actual twin replay divergence independently of display fix. No retroactive physical SOC or settlement correction without evidence.
+- [x] Identified normal Agile routing being passed into the current reward-hour shadow comparison. Use separate model SOC and model load/PV for forward reward-hour outcome; keep historical model and physical settlement unchanged.
+- [ ] Validate forward shadow SOC continuity and investigate historical replay divergence; no retroactive correction without evidence.
 - [x] Current-day booked Happy Hour forecast overlay now receives explicit canonical model house/PV inputs while retaining null settlement fields; incomplete slots remain visible. Exact-head validation at 1b977d9 passed.
 - [ ] Two of four completed reward half-hours have incomplete energy balances. Separate reporting from physical dispatch.
 
@@ -74,3 +76,12 @@ Initial shared-policy extraction is an incremental implementation, NOT a complet
   unit tests, Home Assistant import smoke, source syntax, HACS and hassfest
   passed. Black reported two overlong lines; subsequent formatting fixes
   require exact-head validation. Other workstreams remain open.
+
+## 29 November continuation — reward boundary and evidence
+
+- Recheck independently joined current reward-hour authority immediately before FoxESS and Ohme command stages. Expired authority revokes reward charging/boost and requests a fresh scan; preserve existing rollback. Added exact-hour boundary regression for full-battery grid hold and fresh next-hour ledger.
+- Correct forward shadow reward outcome with separate model SOC and load/PV, not the physically constrained live charge target. Missing model inputs remain unknown. No historical replay or settlement rewrite.
+- Completed physical reward rows now retain source-energy components and signed balance residual without changing the absolute tolerance. Preserve exact independently confirmed code-less windows; missing meter evidence clears previous diagnostics. Two historical incomplete balances remain unresolved; raw diagnostic materialization was unavailable, so no numerical repair was attempted.
+- Financial review: PR #558 is already merged in Alpha9.268; bounded automatic interval recovery remains intact. Supplier account settlement ingestion and safe reward/EV overlap attribution are still outstanding. Do not infer settlement from estimates or require recurring manual CSVs.
+- Gas review: retain quarantine of conflicting automatic gas conversion/volume evidence; historical calorific-value corroboration alone does not qualify current supplier conversion or settlement. No automatic financial rewrite.
+- At code revision `1653a569ef8380daec068acc9874232fcb8b4930`, all three workflows (Validate, HACS, hassfest) completed successfully, including 3,110 Python 3.14 tests, Black/Ruff, HA import smoke, syntax and ESPHome validation. This documentation-only follow-up requires its own exact-head checks. Physical acceptance, general rollback provenance, unresolved reconciliation, cleanup and release metadata remain open. No merge, publication or installation.
