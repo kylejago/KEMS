@@ -1340,6 +1340,11 @@ class AgileSmartExportManager:
                     "battery_export_kwh": plan.get("battery_export_kwh"),
                     "ending_soc_percent": plan.get("ending_soc_percent"),
                     "actions": plan.get("actions", ["future slot"]),
+                    **(
+                        {"reward_model_routing": dict(plan["reward_model_routing"])}
+                        if isinstance(plan.get("reward_model_routing"), dict)
+                        else {}
+                    ),
                 }
             )
         return result_slots
