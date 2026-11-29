@@ -5,9 +5,9 @@ grid electricity, smart tariffs and EV charging. It combines physical energy
 monitoring, forecast-aware optimisation, commissioned FoxESS control and
 long-term financial reporting.
 
-**Release candidate:** `0.9.0-alpha9.268` (28 November 2026). The latest
-reviewed installed baseline is Alpha9.267; overnight live acceptance is
-still pending. A candidate, release tag or successful CI run does not establish
+**Release candidate:** `0.9.0-alpha9.269` (29 November 2026). The latest
+reviewed installed baseline is Alpha9.268; the new control transitions, native
+outage protection and replay changes require installed-system qualification. A candidate, release tag or successful CI run does not establish
 installation or hardware validation. Check current Home Assistant diagnostics.
 
 [Start here / installation and operating guide](START_HERE.md) ·
@@ -24,8 +24,8 @@ installation or hardware validation. Check current Home Assistant diagnostics.
   tariff; whole-home grid supply with battery discharge held, independently
   of EV connection. EV activity constrains battery charging (5 kW cap when
   charging on the reference site); retain the configured 14.5 kW site-import
-  ceiling and all physical safety vetoes. Alpha9.267's new overnight
-  implementation still requires full live-session acceptance.
+  ceiling and all physical safety vetoes. Alpha9.269 shares the verified cheap-period hold and rechecks the exact
+  regular cheap-window end. The new handover timing requires live qualification.
 - **Ohme EV protection:** measured charger activity supports battery hold.
   Ohme charging alone does not confirm a discounted whole-home tariff.
   Alpha9.268 archives legacy parity polling; configured legacy mappings are
@@ -42,7 +42,10 @@ installation or hardware validation. Check current Home Assistant diagnostics.
 **Not yet live:** experimental price-only solar-surplus Self Use ↔ Feed-in
 First switching remains shadow-only. It is separate from live Agile battery
 export. Automatic supplier-confirmed billing/credit retrieval and verified
-historical adjustments to live financial totals are not implemented in 268.
+historical adjustments to live financial totals are not implemented in 269.
+Supplier-confirmed credit retrieval is deferred; labelled estimates are retained.
+The native outage pause is software protection, not a hardwired safety interlock.
+See [Alpha9.269 development and qualification](docs/alpha9269-development.md).
 
 ## Installation and updates
 
