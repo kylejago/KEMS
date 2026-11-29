@@ -68,16 +68,22 @@ def test_exact_joined_hours_deduplicate_and_exclude_future_or_aggregate():
         now=now,
     )
     assert windows == ((START, second), (second, now))
-    assert confirmed_reward_replay_windows(
-        [_booking(), _booking(START + timedelta(minutes=30))], now=now
-    ) == ()
-    assert reward_windows_for_records(
-        windows,
-        [
-            Snapshot(timestamp=START - timedelta(hours=1)),
-            Snapshot(timestamp=START),
-        ],
-    ) == ()
+    assert (
+        confirmed_reward_replay_windows(
+            [_booking(), _booking(START + timedelta(minutes=30))], now=now
+        )
+        == ()
+    )
+    assert (
+        reward_windows_for_records(
+            windows,
+            [
+                Snapshot(timestamp=START - timedelta(hours=1)),
+                Snapshot(timestamp=START),
+            ],
+        )
+        == ()
+    )
     assert reward_windows_for_records(
         windows, [Snapshot(timestamp=START), Snapshot(timestamp=second)]
     ) == ((START, second),)
