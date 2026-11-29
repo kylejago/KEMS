@@ -276,6 +276,14 @@ class OhmeIdleHouseholdBridge:
             self._last_result = "Outage: independent zero-power proof pending"
             return
         report = power.last_reported
+        captured = getattr(snapshot, "timestamp", None)
+        if (
+            not isinstance(captured, datetime)
+            or captured.tzinfo is None
+            or abs((captured - report).total_seconds() - age) > 2.0
+        ):
+            self._outage_zero_report = None
+            return
         if self._pause_requested_at is not None and (
             report <= self._pause_requested_at
             or mode.last_reported <= self._pause_requested_at
@@ -412,7 +420,9 @@ class OhmeIdleHouseholdBridge:
                 "Ohme remains paused: restored physical MinSOC not yet proven"
             )
             return
-        if _normalise(mode.state) == "paused":
+        if _normalise(mode.state) == "paused" and _normalise(
+            self._previous_mode or "smart charge"
+        ) != "paused":
             if not await self._set_mode(self._previous_mode or "smart charge", mode):
                 return
             observed = self._valid_mode_state(now)
