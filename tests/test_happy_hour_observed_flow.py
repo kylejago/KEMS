@@ -199,3 +199,52 @@ def test_two_hour_completed_reward_has_one_unreconciled_half_hour_without_false_
     assert all(row["flow_grid_import_kwh"] == 3.0 for row in later)
     assert all(row["flow_battery_action"] == "CHARGE" for row in later)
     assert sum(row["flow_grid_import_kwh"] for row in [first, *later]) == 12.0
+
+
+def test_reward_balance_audit_exposes_signed_residual_without_relaxing_threshold():
+    data = _case()
+    for row in data["physical_history"]:
+        row.battery_power_kw = -5.4
+    report = _load()(**data)
+    assert report["energy_balance_failed_slots"] == 2
+    first = data["state"]["today_slots"][0]
+    assert first["flow_happy_hour_source_energy_kwh"] == {
+        "import": 3.0,
+        "solar": 0.5,
+        "house": 0.5,
+        "battery_charge": 2.7,
+        "battery_discharge": 0.0,
+        "export": 0.0,
+    }
+    assert first["flow_happy_hour_signed_balance_kwh"] == 0.3
+    assert first["flow_happy_hour_balance_tolerance_kwh"] == 0.2
+    assert first["flow_happy_hour_energy_balance_gap_kwh"] == 0.3
+    assert first["flow_battery_charge_kwh"] is None
+
+    for row in data["physical_history"]:
+        row.battery_power_kw = -6.6
+    _load()(**data)
+    assert first["flow_happy_hour_signed_balance_kwh"] == -0.3
+    assert first["flow_happy_hour_energy_balance_gap_kwh"] == 0.3
+
+    data["meter_samples"] = []
+    _load()(**data)
+    assert first["flow_happy_hour_source_energy_kwh"] == {}
+    assert first["flow_happy_hour_signed_balance_kwh"] is None
+    assert first["flow_happy_hour_balance_tolerance_kwh"] is None
+
+
+def test_completed_confirmed_code_less_reward_uses_exact_window_identity():
+    data = _case()
+    booking = data["completed_booked_hours"][0]
+    booking.pop("event_id")
+    report = _load()(**data)
+    assert report["completed_slots_with_physical_flow"] == 2
+    for slot in data["state"]["today_slots"]:
+        assert slot["flow_happy_hour_booking_id"] is None
+        assert slot["flow_happy_hour_booking_window"] == {
+            "start": booking["start"],
+            "end": booking["end"],
+        }
+        assert slot["flow_happy_hour_signed_balance_kwh"] == 0.0
+        assert slot["flow_battery_charge_kwh"] == 3.0
