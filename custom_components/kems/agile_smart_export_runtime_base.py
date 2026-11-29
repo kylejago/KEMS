@@ -28,6 +28,7 @@ from .kems_core import (
     SolarForecastState,
 )
 from .kems_core.agile_historical_replay_cache import HistoricalReplayCache
+from .kems_core.reward_replay import reward_windows_for_records
 from .tariff import TariffSettings
 
 
@@ -120,6 +121,10 @@ class EfficientAgileSmartExportManager(AgileSmartExportManager):
                 self._day_rates(day),
                 self._product_code,
                 self._tariff_code,
+                # Non-reward dates keep the existing fingerprint inputs.
+                *reward_windows_for_records(
+                    getattr(self, "_kems_reward_replay_windows", ()), records
+                ),
             ),
             calculate=lambda: super(
                 EfficientAgileSmartExportManager, self
@@ -204,6 +209,10 @@ class EfficientAgileSmartExportManager(AgileSmartExportManager):
                 self._day_rates(day),
                 self._product_code,
                 self._tariff_code,
+                # Non-reward dates keep the existing fingerprint inputs.
+                *reward_windows_for_records(
+                    getattr(self, "_kems_reward_replay_windows", ()), records
+                ),
             ),
         )
 
