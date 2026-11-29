@@ -43,3 +43,11 @@ This branch is not authorised for merge, publication or installation.
 Validation at 1b977d964102d20d457f22e9f32a0768a8bc836e: Validate, HACS and hassfest passed; 3,078 Python 3.14 tests passed. Further provider provenance and repeat-publication regressions added on the following commit require fresh validation.
 
 Initial shared-policy extraction is an incremental implementation, NOT a completed rewrite. All authority checks and telemetry provenance remain separate until reviewed. The branch retains the installed manifest version until release scope is agreed.
+
+## 29 November continuation — grid transfer
+
+- All three validation workflows passed on `0c6a9b3ab410eb4eaf74ac294bfc346c4b44cb04` (prior to the changes below).
+- The recovery floor now remains monotonic when a delayed Off Grid/EPS sample follows a later telemetry loss or restart. Added regressions for delayed and repeatedly cached native evidence.
+- The existing idle-household Ohme writer in `ohme_idle_household_bridge.py` is owned by `FoxESSControlBackend`; its normal scan respects grid/island vetoes, but shutdown previously supplied `keep_paused=False`. Both shutdown paths now retain an owned pause during a latched physical grid transfer, with regression coverage.
+- This is not the physical outage pause implementation. Happy Hour Max charge and the idle-household pause still have separate ownership stores; coordinate these before adding a new outage command, and require independent zero-power proof and qualified recovery. Do not interpret service acceptance as physical isolation.
+- New regression tests and exact-head CI remain to be verified; no publication or installation authorised.
