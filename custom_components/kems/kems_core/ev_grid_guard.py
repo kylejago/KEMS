@@ -13,6 +13,9 @@ from dataclasses import replace
 from math import ceil, isfinite
 
 from .cheap_grid_policy import (
+    EV_CHEAP_BATTERY_CHARGE_CAP_KW as _EV_CHEAP_BATTERY_CHARGE_CAP_KW,
+)
+from .cheap_grid_policy import (
     EV_CHEAP_GRID_IMPORT_RESERVE_KW as _EV_CHEAP_GRID_IMPORT_RESERVE_KW,
 )
 from .cheap_grid_policy import (
