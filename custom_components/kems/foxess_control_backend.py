@@ -504,6 +504,7 @@ class FoxESSControlBackend:
             happy_hour_previous_mode=happy_hour_previous_mode,
             resume_window_open=(
                 snapshot.cheap_period_confirmed
+                and not regular_cheap_window_expired(snapshot, now=datetime.now(UTC))
                 and native_grid_recovery_verified(snapshot, now=datetime.now(UTC))
             ),
         )
