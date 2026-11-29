@@ -1,9 +1,9 @@
-"""Opt-in, physically read-back-gated Ohme pause for low-SOC house Self Use.
+"""Physically read-back-gated Ohme pause for house Self Use and grid loss.
 
 The whole-house FoxESS Min SoC is not circuit-specific. A plugged-in EV
 cannot share a 10% household floor unless its charger has been paused and
-verified; 0 kW alone is not sufficient. This feature is separately opt-in
-because it adds an Ohme actuator outside the existing Happy Hour authority.
+verified; 0 kW alone is not sufficient. The household bridge is separately opt-in; the native outage pause is a
+safety veto in live control mode and cannot authorise charging.
 """
 
 from __future__ import annotations
@@ -237,10 +237,12 @@ class OhmeIdleHouseholdBridge:
         now = now or datetime.now(UTC)
         self._status["outage_pause_verified"] = False
         if ev_status_entity != _STATUS_ENTITY or not ev_power_entity:
+            self._outage_zero_report = None
             self._last_result = "Outage pause: unreviewed Ohme binding"
             return
         mode = self._valid_mode_state(now)
         if mode is None:
+            self._outage_zero_report = None
             self._last_result = "Outage pause: fresh mode unavailable"
             return
         current = _normalise(mode.state)
@@ -417,7 +419,8 @@ class OhmeIdleHouseholdBridge:
         self._pause_requested_at = now
         await self._save()
         mode = self._valid_mode_state(now)
-        if mode is not None and _normalise(mode.state) != "paused":
+        if mode is not None:
+            # A cached Paused mode may predate an in-flight resume command.
             await self._set_mode("paused", mode)
 
     async def async_restore_if_safe(
