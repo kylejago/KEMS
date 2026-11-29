@@ -1508,6 +1508,7 @@ class FoxESSControlBackend:
         )
         # A resolved regular tariff snapshot can expire while reporting,
         # commissioning and the charger bridge await I/O.
+
         def regular_window_expired():
             return bool(
                 cheap_period_confirmed
@@ -2490,23 +2491,21 @@ class FoxESSControlBackend:
                         # a 10% readback is pending. This is safe and avoids
                         # erasing an asynchronously accepted 10% command.
                         # Mode verification failures still use safe rollback.
-                        if (
-                            not expired_regular_window
-                            and ev_restart_floor_target is None
-                            and not (
+                        if not expired_regular_window:
+                            if ev_restart_floor_target is None and not (
                                 household_floor_transition and household_mode_verified
-                            )
-                        ):
-                            await self._async_restore(
-                                entities,
-                                writes,
-                                verify_physical_baseline=bool(
-                                    commissioning_export_test
-                                    or force_restore
-                                    or self._commissioning_restore_pending
-                                    or self._last_applied_action == "force_discharge"
-                                ),
-                            )
+                            ):
+                                await self._async_restore(
+                                    entities,
+                                    writes,
+                                    verify_physical_baseline=bool(
+                                        commissioning_export_test
+                                        or force_restore
+                                        or self._commissioning_restore_pending
+                                        or self._last_applied_action
+                                        == "force_discharge"
+                                    ),
+                                )
                         # An unsuccessful connected-EV handover must not undo
                         # its protective floor, even when the MinSOC write
                         # succeeded but the mode write did not. Retain the
