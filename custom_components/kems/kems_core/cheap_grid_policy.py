@@ -16,6 +16,25 @@ EV_CHEAP_BATTERY_CHARGE_CAP_KW = 5.0
 EV_CHEAP_GRID_IMPORT_RESERVE_KW = 0.75
 
 
+def regular_cheap_window_expired(snapshot: Any, *, now: datetime) -> bool:
+    """Reject an elapsed resolved regular window, not an Intelligent extra.
+
+    The resolver supplies the regular schedule's actual end for off_peak=True.
+    A missing legacy boundary is not fabricated and the independent
+    Intelligent/Happy Hour paths keep their own authority checks.
+    """
+    end = getattr(snapshot, "offpeak_end", None)
+    return bool(
+        getattr(snapshot, "off_peak", None) is True
+        and isinstance(end, datetime)
+        and end.tzinfo is not None
+        and end.utcoffset() is not None
+        and now.tzinfo is not None
+        and now.utcoffset() is not None
+        and now.timestamp() >= end.timestamp()
+    )
+
+
 def limited_cheap_charge_kw(
     requested_kw: float,
     max_charge_kw: float,
