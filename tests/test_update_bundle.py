@@ -45,7 +45,7 @@ def test_release_bundle_renders_exact_coordinated_alpha9_targets() -> None:
     history = (ROOT / "docs/archived-release-notes-through-alpha9244.md").read_text(
         encoding="utf-8"
     )
-    assert reason.startswith("Alpha9.268:")
+    assert reason.startswith("Alpha9.269:")
     assert "Alpha9 coordinated parity baseline" in history
     assert "hardware writes remain hard-blocked" in history
 
@@ -80,3 +80,18 @@ def test_bundle_maintenance_only_names_known_components() -> None:
         assert "unknown component" in str(error)
     else:
         raise AssertionError("Unknown maintenance component was accepted")
+
+
+def test_current_manifest_renders_exact_release_candidate_bundle() -> None:
+    manifest = json.loads(
+        (ROOT / "custom_components" / "kems" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    version = manifest["version"]
+    bundle = module.render_bundle(TEMPLATE, version)
+    assert bundle["bundle"] == version
+    assert bundle["components"]["kems_core"]["version"] == version
+    assert bundle["components"]["dashboard"]["version"] == version
+    assert bundle["maintenance"]["home_assistant_restart_required"] is True
+    assert "__RELEASE_VERSION__" not in json.dumps(bundle)
