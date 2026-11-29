@@ -18,6 +18,7 @@ from .cheap_grid_policy import (
 from .cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
     limited_cheap_charge_kw,
+    physical_source_age,
 )
 from .models import ControlConfig, ControlState, Snapshot
 
@@ -359,7 +360,7 @@ def _balanced_overnight_site_demand(
     ):
         return None
     ages = [
-        snapshot.source_age_seconds.get(key)
+        physical_source_age(snapshot, key)
         for key in ("house_load_kw", "battery_power_kw", "grid_import_kw")
     ]
     if any(age is None or not isfinite(age) or not 0 <= age <= 30 for age in ages):
@@ -417,10 +418,9 @@ def _charging_overnight_hold_bound(
         or abs(grid + battery - house) > 0.5
     ):
         return None
-    ages = snapshot.source_age_seconds
-    ct = ages.get("grid_import_kw")
-    load = ages.get("house_load_kw")
-    bat = ages.get("battery_power_kw")
+    ct = physical_source_age(snapshot, "grid_import_kw")
+    load = physical_source_age(snapshot, "house_load_kw")
+    bat = physical_source_age(snapshot, "battery_power_kw")
     if any(
         age is None or not isfinite(age) or not 0 <= age <= 30 for age in (ct, load)
     ):
@@ -518,11 +518,11 @@ def regular_overnight_grid_supply(
     # a new charge target on uncertain scope. For a hold, CT plus the full
     # measured battery discharge conservatively bounds replacement import.
     battery = snapshot.battery_power_kw
-    ages = snapshot.source_age_seconds
-    aligned = all(
-        ages.get(key) is not None and 0 <= ages[key] <= 30
+    ages = {
+        key: physical_source_age(snapshot, key)
         for key in ("grid_import_kw", "battery_power_kw")
-    )
+    }
+    aligned = all(age is not None and 0 <= age <= 30 for age in ages.values())
     physical_bound = None
     if (
         aligned

@@ -97,6 +97,8 @@ class Snapshot:
     # Separate direct voltage/current reports from a same-device FoxESS
     # observation. Never substitute these ages for raw battery power/SOC ages.
     battery_power_corroboration: dict[str, float] = field(default_factory=dict)
+    # Native KH_133 read-only register witness, not a refreshed HA timestamp.
+    native_poll_evidence: dict[str, Any] = field(default_factory=dict)
     stale_fields: tuple[str, ...] = ()
     source_data_age_seconds: float | None = None
 

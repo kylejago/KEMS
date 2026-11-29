@@ -210,15 +210,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     entities = KEMSEntities.from_entry_data(enriched)
     settings = KEMSSettings.from_options(options)
+    foxess_provider = FoxESSProvider(
+        hass, entities, stale_data_seconds=settings.control.stale_data_seconds
+    )
+    await foxess_provider.async_setup_poll_witness()
+    entry.async_on_unload(foxess_provider.close_poll_witness)
     collector = Collector(
         octopus=OctopusProvider(
             hass, entities, stale_data_seconds=settings.control.stale_data_seconds
         ),
         gas=GasProvider(hass, entities, settings.gas_kwh_per_m3),
         ohme=OhmeProvider(hass, entities),
-        foxess=FoxESSProvider(
-            hass, entities, stale_data_seconds=settings.control.stale_data_seconds
-        ),
+        foxess=foxess_provider,
         octoplus=OctoplusProvider(hass, entities),
         settings=settings,
     )

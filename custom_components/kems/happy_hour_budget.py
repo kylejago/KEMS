@@ -24,7 +24,9 @@ from .kems_core.cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
     bounded_reward_charge_kw,
     limited_cheap_charge_kw,
+    native_poll_observation,
     observed_battery_power,
+    physical_source_age,
 )
 from .kems_core.control_write_authority import assess_happy_hour_charge_authority
 
@@ -382,7 +384,7 @@ def _bounded_happy_hour_charge_headroom(
     soc = _number(getattr(snapshot, "battery_soc", None))
     ages = getattr(snapshot, "source_age_seconds", None)
     ages = ages if isinstance(ages, dict) else {}
-    soc_age = _number(ages.get("battery_soc"))
+    soc_age = physical_source_age(snapshot, "battery_soc")
     stale = set(getattr(snapshot, "stale_fields", ()) or ())
     if (
         soc is None
@@ -403,7 +405,7 @@ def _bounded_happy_hour_charge_headroom(
         if observed_battery_power(snapshot) is None:
             return None
         house = _number(getattr(snapshot, "house_load_kw", None))
-        house_age = _number(ages.get("house_load_kw"))
+        house_age = physical_source_age(snapshot, "house_load_kw")
         if (
             house is None
             or house_age is None
@@ -414,7 +416,7 @@ def _bounded_happy_hour_charge_headroom(
         grid_fresh = any(
             field not in stale
             and _number(getattr(snapshot, field, None)) is not None
-            and (age := _number(ages.get(field))) is not None
+            and (age := physical_source_age(snapshot, field)) is not None
             and 0.0 <= age <= _HAPPY_HOUR_CORRELATED_POWER_MAX_AGE_SECONDS
             for field in ("grid_import_kw", "grid_export_kw")
         )
@@ -461,11 +463,8 @@ def verified_happy_hour_physical_headroom(
     control = scan.get("control")
     report = _number(getattr(snapshot, "battery_soc", None))
     capacity = _number(getattr(config, "battery_capacity_kwh", None))
-    soc_age = _number(
-        (getattr(snapshot, "source_age_seconds", None) or {}).get("battery_soc")
-        if snapshot is not None
-        else None
-    )
+    soc_age = physical_source_age(snapshot, "battery_soc")
+    native_soc = native_poll_observation(snapshot, "battery_soc")
     max_charge = _number(getattr(control, "max_charge_kw", None))
     continuity_upper = None
     continuity_status = "not_evaluated"
@@ -498,6 +497,7 @@ def verified_happy_hour_physical_headroom(
     if bounded is None or (
         soc_age is not None
         and soc_age <= 180.0
+        and native_soc is None
         and (physical_lower is None or not evidence.get("available"))
     ):
         return {
@@ -513,7 +513,8 @@ def verified_happy_hour_physical_headroom(
     headroom, headroom_basis = bounded
     return {
         "physical_soc_verified": bool(
-            physical_lower is not None and evidence.get("available")
+            native_soc is not None
+            or (physical_lower is not None and evidence.get("available"))
         ),
         "physical_charge_headroom_verified": True,
         "current_physical_soc_percent": round(report, 2),
@@ -522,7 +523,11 @@ def verified_happy_hour_physical_headroom(
         ),
         "physical_battery_headroom_kwh": round(headroom, 3),
         "physical_headroom_basis": headroom_basis,
-        "physical_soc_report_age_seconds": round(soc_age, 1),
+        "physical_soc_report_age_seconds": _number(
+            (getattr(snapshot, "source_age_seconds", None) or {}).get("battery_soc")
+        ),
+        "physical_soc_evidence_age_seconds": round(soc_age, 1),
+        "physical_soc_native_poll_verified": native_soc is not None,
         "physical_headroom_continuity_status": continuity_status,
         "physical_headroom_continuity_upper_kwh": (
             round(continuity_upper, 3) if continuity_upper is not None else None
@@ -882,8 +887,8 @@ def verified_live_happy_hour_charge_kw(
     if "battery_soc" in (getattr(snapshot, "stale_fields", ()) or ()):
         return 0.0
     ages = getattr(snapshot, "source_age_seconds", None)
-    soc_age = _number(ages.get("battery_soc")) if isinstance(ages, dict) else None
-    house_age = _number(ages.get("house_load_kw")) if isinstance(ages, dict) else None
+    soc_age = physical_source_age(snapshot, "battery_soc")
+    house_age = physical_source_age(snapshot, "house_load_kw")
     ev_age = _number(getattr(snapshot, "ev_power_age_seconds", None))
     if (
         house_age is None
@@ -964,7 +969,7 @@ def verified_live_happy_hour_charge_kw(
     stale = set(getattr(snapshot, "stale_fields", ()) or ())
     battery_evidence = observed_battery_power(snapshot)
     battery_power, battery_age = battery_evidence or (None, None)
-    grid_age = _number(ages.get("grid_import_kw"))
+    grid_age = physical_source_age(snapshot, "grid_import_kw")
     if (
         battery_power is not None
         and battery_age is not None
@@ -1063,7 +1068,7 @@ def verified_live_happy_hour_house_grid_hold(
     # An unchanged zero PV power register may have last changed yesterday;
     # this does not mean the integrated FoxESS telemetry has stopped. Require
     # a fresh house power reading and a valid, non-stale PV value first.
-    house_age = _number(ages.get("house_load_kw"))
+    house_age = physical_source_age(snapshot, "house_load_kw")
     house_kw = _number(getattr(snapshot, "house_load_kw", None))
     pv_age = _number(ages.get("solar_power_kw"))
     pv_kw = _number(getattr(snapshot, "solar_power_kw", None))
@@ -1087,7 +1092,7 @@ def verified_live_happy_hour_house_grid_hold(
         return False
     return any(
         field not in stale
-        and (age := _number(ages.get(field))) is not None
+        and (age := physical_source_age(snapshot, field)) is not None
         and 0.0 <= age <= 90.0
         and (value := _number(getattr(snapshot, field, None))) is not None
         and value >= 0.0

@@ -77,6 +77,44 @@ def _finite_number(value: Any) -> float | None:
     return result if isfinite(result) else None
 
 
+def native_poll_observation(
+    snapshot: Any, field: str
+) -> tuple[float, float] | None:
+    """Use only the explicitly reviewed, matching native telemetry proof."""
+    evidence = getattr(snapshot, "native_poll_evidence", None)
+    if (
+        not isinstance(evidence, dict)
+        or evidence.get("source") != "foxess_modbus_1.16.0_KH_133"
+        or field in (getattr(snapshot, "stale_fields", ()) or ())
+    ):
+        return None
+    values = evidence.get("values")
+    if not isinstance(values, dict):
+        return None
+    value = _finite_number(values.get(field))
+    actual = _finite_number(getattr(snapshot, field, None))
+    age = _finite_number(evidence.get("oldest_observation_age_seconds"))
+    if (
+        value is None
+        or actual is None
+        or age is None
+        or not 0 <= age <= 60
+        or abs(value - actual) > (0.0 if field == "battery_soc" else 0.05)
+    ):
+        return None
+    return value, age
+
+
+def physical_source_age(snapshot: Any, field: str) -> float | None:
+    """Actual source report or a separately bounded native poll observation."""
+    ages = getattr(snapshot, "source_age_seconds", None)
+    raw = _finite_number(ages.get(field)) if isinstance(ages, dict) else None
+    native = native_poll_observation(snapshot, field)
+    if native is not None:
+        return min(raw, native[1]) if raw is not None and raw >= 0 else native[1]
+    return raw
+
+
 def observed_battery_power(
     snapshot: Any, *, max_age_seconds: float = 90.0
 ) -> tuple[float, float] | None:
@@ -97,6 +135,9 @@ def observed_battery_power(
         return None
     if raw_age <= max_age_seconds:
         return power, raw_age
+    native = native_poll_observation(snapshot, "battery_power_kw")
+    if native is not None and native[1] <= max_age_seconds:
+        return native
     pair = getattr(snapshot, "battery_power_corroboration", None)
     if not isinstance(pair, dict):
         return None

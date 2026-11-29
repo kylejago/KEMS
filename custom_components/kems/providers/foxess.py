@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 from math import isfinite
 
 from homeassistant.core import HomeAssistant
@@ -13,6 +14,7 @@ from homeassistant.util import dt as dt_util
 from ..kems_core import calculate_battery_power_kw, normalise_grid_power
 from .base import HomeAssistantStateReader
 from .entity_map import KEMSEntities
+from .foxess_poll_witness import FoxESSNativePollWitness
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +32,7 @@ class FoxESSState:
     grid_flow_mode: str = "no_grid_source"
     source_age_seconds: dict[str, float] = field(default_factory=dict)
     battery_power_corroboration: dict[str, float] = field(default_factory=dict)
+    native_poll_evidence: dict[str, Any] = field(default_factory=dict)
     stale_fields: tuple[str, ...] = ()
     source_data_age_seconds: float | None = None
 
@@ -47,6 +50,24 @@ class FoxESSProvider(HomeAssistantStateReader):
         super().__init__(hass)
         self._entities = entities
         self._stale_data_seconds = max(int(stale_data_seconds), 30)
+        self._poll_witness: FoxESSNativePollWitness | None = None
+
+    async def async_setup_poll_witness(self) -> None:
+        """Bind only a reviewed native integration, without new Modbus reads."""
+        from homeassistant.loader import async_get_integration
+
+        try:
+            integration = await async_get_integration(self._hass, "foxess_modbus")
+        except Exception:
+            return
+        self._poll_witness = FoxESSNativePollWitness(
+            self._hass, self._entities, str(getattr(integration, "version", "") or "")
+        )
+
+    def close_poll_witness(self) -> None:
+        if self._poll_witness is not None:
+            self._poll_witness.close()
+            self._poll_witness = None
 
     def get_state(self, now: datetime | None = None) -> FoxESSState:
         """Return the current FoxESS observation, rejecting stale live data."""
@@ -55,6 +76,11 @@ class FoxESSProvider(HomeAssistantStateReader):
         effective_ages: dict[str, float] = {}
         stale: set[str] = set()
         registry = er.async_get(self._hass)
+        native_poll = (
+            self._poll_witness.observe(reference, registry)
+            if self._poll_witness is not None
+            else {}
+        )
         cohort_entity_ids = tuple(
             dict.fromkeys(
                 entity_id
@@ -98,6 +124,12 @@ class FoxESSProvider(HomeAssistantStateReader):
                 return None
 
             sibling_ages: list[float] = []
+            if (
+                native_poll
+                and self._poll_witness is not None
+                and self._poll_witness.matches_device(target)
+            ):
+                sibling_ages.append(native_poll["oldest_observation_age_seconds"])
             for sibling_id in cohort_entity_ids:
                 if sibling_id == entity_id:
                     continue
@@ -265,6 +297,7 @@ class FoxESSProvider(HomeAssistantStateReader):
             grid_flow_mode=grid.mode,
             source_age_seconds=ages,
             battery_power_corroboration=corroboration,
+            native_poll_evidence=native_poll,
             stale_fields=tuple(sorted(stale)),
             source_data_age_seconds=max_age,
         )

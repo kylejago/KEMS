@@ -177,6 +177,7 @@ class Collector:
             battery_power_corroboration=getattr(
                 foxess, "battery_power_corroboration", {}
             ),
+            native_poll_evidence=getattr(foxess, "native_poll_evidence", {}),
             stale_fields=demand.stale_fields,
             source_data_age_seconds=foxess.source_data_age_seconds,
             tariff_source_age_seconds=octopus.source_age_seconds,
