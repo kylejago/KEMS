@@ -777,11 +777,18 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 physical_grid_dispatch_blocked(snapshot)
                 or self._foxess_control.ohme_outage_pause_owned
             ):
-                await self._foxess_control.async_ohme_outage_pause(
-                    snapshot=snapshot,
-                    entities=self.entities,
-                    happy_hour_previous_mode=self._happy_hour_ohme.previous_owned_mode,
-                )
+                try:
+                    await self._foxess_control.async_ohme_outage_pause(
+                        snapshot=snapshot,
+                        entities=self.entities,
+                        happy_hour_previous_mode=(
+                            self._happy_hour_ohme.previous_owned_mode
+                        ),
+                    )
+                except Exception:
+                    # A failed pause/storage call must not bypass the final
+                    # independent inverter and EV permission veto.
+                    LOGGER.exception("Ohme outage pause could not be processed")
             # Capture mode and tariff evidence alongside the physical snapshot,
             # before the asynchronous control and reporting stages.
             extra_slot_policy = None
