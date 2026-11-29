@@ -1,9 +1,17 @@
 """Physical grid loss is a veto, not inferred from zero CT import."""
 
+import ast
+import asyncio
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from kems_core.control import ControlEngine
-from kems_core.grid_transfer_guard import GridTransferGuard
+from kems_core.grid_transfer_guard import (
+    GridTransferGuard,
+    physical_grid_dispatch_blocked,
+)
 from kems_core.models import ControlConfig, SimulationState, Snapshot
 
 NOW = datetime(2026, 11, 29, 23, 30, tzinfo=UTC)
@@ -106,3 +114,60 @@ def test_repeated_cached_on_grid_proof_cannot_advance_recovery():
 
     fresh = _proof(later, 3, at)
     assert not guard.observe(fresh, later, 30)["blocks_grid_dispatch"]
+
+
+def test_shutdown_never_resumes_owned_idle_bridge_during_latched_grid_loss():
+    path = (
+        Path(__file__).parents[1]
+        / "custom_components"
+        / "kems"
+        / "foxess_control_backend.py"
+    )
+    backend = next(
+        node
+        for node in ast.parse(path.read_text()).body
+        if isinstance(node, ast.ClassDef) and node.name == "FoxESSControlBackend"
+    )
+    shutdown = next(
+        node
+        for node in backend.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "async_shutdown"
+    )
+    scope = {
+        "Any": object,
+        "build_foxess_command_shadow_snapshot": lambda *a, **kw: {},
+        "physical_grid_dispatch_blocked": physical_grid_dispatch_blocked,
+    }
+    exec(compile(ast.Module(body=[shutdown], type_ignores=[]), str(path), "exec"), scope)
+
+    for owned in (False, True):
+        for blocked in (False, True):
+            guard = GridTransferGuard()
+            evidence = guard.observe(_proof(NOW, 4 if blocked else 3), NOW, 300)
+            snapshot = Snapshot(
+                timestamp=NOW,
+                battery_soc=10.0,
+                physical_grid_transfer=evidence,
+            )
+            bridge = SimpleNamespace(async_restore_if_safe=AsyncMock())
+            controller = SimpleNamespace(
+                _owned=owned,
+                _hass=None,
+                _ohme_idle_bridge=bridge,
+                _binding_entities=lambda shadow: {},
+                _entity_id=lambda entities, key: "number.min_soc",
+                _async_restore=AsyncMock(return_value=True),
+                _commissioning_restore_pending=False,
+                _last_applied_action=None,
+                _last_write_result="Restored",
+                _status={},
+            )
+            coordinator = SimpleNamespace(
+                data=SimpleNamespace(snapshot=snapshot, control=None)
+            )
+            asyncio.run(scope["async_shutdown"](controller, coordinator))
+            bridge.async_restore_if_safe.assert_awaited_once_with(
+                keep_paused=blocked,
+                min_soc_entity="number.min_soc",
+                battery_soc=10.0,
+            )
