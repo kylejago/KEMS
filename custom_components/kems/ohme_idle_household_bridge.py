@@ -431,11 +431,20 @@ class OhmeIdleHouseholdBridge:
         self._outage_resume_requested_at = None
         self._outage_zero_report = None
         self._status["outage_pause_verified"] = False
-        self._pause_requested_at = now
-        await self._save()
+        self._pause_requested_at = None
+        self._outage_ownership_persisted = False
+        try:
+            await self._save()
+        except Exception:
+            # Revoking a pending resume is a safety action even when the
+            # storage backend is unavailable. Keep the in-memory obligation.
+            self._last_result = "Outage resume cancellation storage unavailable"
+        else:
+            self._outage_ownership_persisted = True
         mode = self._valid_mode_state(now)
         if mode is not None:
             # A cached Paused mode may predate an in-flight resume command.
+            self._pause_requested_at = now
             await self._set_mode("paused", mode)
 
     async def async_restore_if_safe(
