@@ -408,6 +408,7 @@ def _idle_pending_restore_safe(
     ev_hold_active: bool,
     happy_hour_active: bool,
     power_down_active: bool,
+    active_policy_handoff: bool = False,
 ) -> bool:
     """Retry persisted FoxESS rollback only in a genuine idle Self Use window.
 
@@ -430,6 +431,7 @@ def _idle_pending_restore_safe(
         and not ev_hold_active
         and not happy_hour_active
         and not power_down_active
+        and not active_policy_handoff
     )
 
 
@@ -1599,6 +1601,75 @@ class FoxESSControlBackend:
             and bool(control.grid_available)
         )
 
+        # A normal paid-policy handover is not a relinquishment of ownership.
+        # In the field, an old Back-up/100% restore target was replayed after
+        # preparation export even though live paid idle Self Use was authorised.
+        # Keep that original external baseline for a genuine release, but do
+        # not reapply it while the current reviewed daytime policy owns control.
+        ev_status_id = getattr(
+            getattr(coordinator, "entities", None), "ev_status", None
+        )
+        ev_status_state = (
+            self._hass.states.get(ev_status_id)
+            if isinstance(ev_status_id, str) and ev_status_id
+            else None
+        )
+        active_policy_handoff = bool(
+            self._commissioning_restore_pending
+            and self._owned
+            and self._last_applied_action == "self_use"
+            and self._previous_work_mode == "Back-up"
+            and self._previous_min_soc_on_grid == 100.0
+            and not no_paid_export_mode
+            and not commissioning_export_test
+            and not force_restore
+            and not cheap_period_confirmed
+            and not power_down_export_authorised
+            and not snapshot.saving_session_active
+            and not happy_hour_charge_authorised
+            and not happy_hour_house_grid_hold_authorised
+            and not hold_only_ev_active
+            and not ev_hold_source_grace_active
+            and ev_hold_floor_percent is None
+            and decision.commands_permitted
+            and decision.action == "self_use"
+            and decision.reason
+            == "Paid-export idle Self Use is inside the bounded live scope"
+            and decision.min_soc_on_grid_percent is not None
+            and 10.0 <= decision.min_soc_on_grid_percent <= 15.0
+            and control.plan_safe
+            and control.data_fresh
+            and control.grid_available
+            and not control.island_mode_active
+            and not control.eps_critical
+            and not control.site_import_limit_exceeded
+            and control.ev_grid_guard_status == "inactive"
+            and control.desired_battery_export_power_kw <= 0.001
+            and ev_status_state is not None
+            and str(ev_status_state.state).strip().lower()
+            in {"unplugged", "disconnected"}
+            and ev_connected is False
+            and snapshot.ev_connected is False
+            and snapshot.ev_charging is False
+            and _number(snapshot.ev_power_kw) is not None
+            and abs(float(snapshot.ev_power_kw)) <= 0.05
+            and snapshot.ev_power_age_seconds is not None
+            and 0 <= snapshot.ev_power_age_seconds <= 90
+            and "ev_power_kw" not in snapshot.stale_fields
+            and minimum_min_soc_on_grid is not None
+            and minimum_min_soc_on_grid <= 10.05
+            and effective_export_limit_kw is not None
+            and self._previous_export_power_limit_w is not None
+            and 0.0
+            <= self._previous_export_power_limit_w
+            <= effective_export_limit_kw * 1000.0
+            and self._previous_force_discharge_power_kw is not None
+            and 0.0
+            <= self._previous_force_discharge_power_kw
+            <= coordinator.settings.control.max_discharge_kw
+        )
+        active_policy_handoff_verified = False
+
         if paid_activation_baseline_blocked:
             self._last_write_result = (
                 "Paid Agile blocked: stored Feed-in First rollback baseline "
@@ -1666,6 +1737,7 @@ class FoxESSControlBackend:
                 power_down_export_authorised
                 or getattr(snapshot, "saving_session_active", False)
             ),
+            active_policy_handoff=active_policy_handoff,
         ):
             # Restoration previously started (e.g. at the end of a physical
             # Force Discharge), but commissioning resumed normal Self Use before
@@ -1895,6 +1967,14 @@ class FoxESSControlBackend:
                     ):
                         # Reuse the existing independent floor-readback and
                         # no-rollback handover path even with no EV connected.
+                        ev_restart_floor_target = 100.0
+                    if (
+                        happy_hour_house_grid_hold_authorised
+                        and decision.action in {"self_use", "force_charge"}
+                        and decision.min_soc_on_grid_percent == 100.0
+                    ):
+                        # Use the same independently verified 100% floor path
+                        # for both whole-home cheap periods, including full SOC.
                         ev_restart_floor_target = 100.0
                     if ev_restart_floor_target is not None:
                         effective_min_soc = max(
@@ -2198,7 +2278,41 @@ class FoxESSControlBackend:
                                     UTC
                                 ).isoformat()
                                 await self._async_save()
-                        if household_floor_transition and household_floor_verified:
+                        if active_policy_handoff:
+                            # Complete only a policy handover, never replace
+                            # the original external rollback baseline. Require
+                            # the separate pre-write physical readback cycle.
+                            paid_settings_ok = (
+                                await self._async_restore_paid_export_settings(
+                                    entities, writes
+                                )
+                            )
+                            active_policy_handoff_verified = bool(
+                                paid_settings_ok
+                                and effective_min_soc is not None
+                                and _commissioning_restore_readback_matches(
+                                    entities,
+                                    work_mode="Self Use",
+                                    min_soc_on_grid=effective_min_soc,
+                                    force_discharge_power_kw=(
+                                        self._previous_force_discharge_power_kw
+                                    ),
+                                    export_power_limit_w=(
+                                        self._previous_export_power_limit_w
+                                    ),
+                                )
+                            )
+                            if active_policy_handoff_verified:
+                                self._commissioning_restore_pending = False
+                                await self._async_save()
+                        if active_policy_handoff:
+                            self._last_write_result = (
+                                "Active daytime Self Use handover physically verified"
+                                if active_policy_handoff_verified
+                                else "Active daytime Self Use handover awaits "
+                                "separate physical readback"
+                            )
+                        elif household_floor_transition and household_floor_verified:
                             self._last_write_result = (
                                 "Alpha9.188 household-only 10% Min SoC "
                                 "(On Grid) physically verified in Self Use"
@@ -2374,6 +2488,8 @@ class FoxESSControlBackend:
             "previous_work_mode": self._previous_work_mode,
             "previous_min_soc_on_grid": self._previous_min_soc_on_grid,
             "baseline_repair_applied": baseline_repair_applied,
+            "active_daytime_policy_handoff": active_policy_handoff,
+            "active_daytime_policy_handoff_verified": active_policy_handoff_verified,
             "baseline_repair_from_min_soc_on_grid": (
                 baseline_before_repair if baseline_repair_applied else None
             ),

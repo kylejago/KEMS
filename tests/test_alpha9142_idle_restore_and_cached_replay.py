@@ -71,6 +71,7 @@ def test_idle_restore_gate_rejects_any_active_safety_or_energy_workflow():
         ("ev_hold_active", True),
         ("happy_hour_active", True),
         ("power_down_active", True),
+        ("active_policy_handoff", True),
     ):
         assert not gate(**{**_safe(), key: change}), key
 
@@ -175,3 +176,14 @@ def test_per_scan_rolling_and_live_hardware_paths_remain_unchanged():
     assert "runtime.ANALYSIS_REFRESH = timedelta(0)" in rolling
     assert "await self._agile_smart_export.async_update(" in coordinator
     assert "await self._foxess_control.async_update(" in coordinator
+
+
+def test_active_policy_handover_does_not_replay_external_backup_baseline():
+    gate = _predicate()
+    assert not gate(**_safe(), active_policy_handoff=True)
+    assert gate(**_safe(), active_policy_handoff=False)
+    source = (ROOT / "foxess_control_backend.py").read_text()
+    assert 'self._previous_work_mode == "Back-up"' in source
+    assert "active_policy_handoff=active_policy_handoff" in source
+    assert "and _commissioning_restore_readback_matches(" in source
+    assert "active_daytime_policy_handoff_verified" in source

@@ -67,7 +67,6 @@ def apply_verified_cheap_grid_hold(
     )
 
 
-
 def _finite_number(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None

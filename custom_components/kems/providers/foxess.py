@@ -214,11 +214,15 @@ class FoxESSProvider(HomeAssistantStateReader):
                 origin = entries[0]
                 device = getattr(origin, "device_id", None)
                 entry_id = getattr(origin, "config_entry_id", None)
-                if device and entry_id and all(
-                    getattr(item, "platform", None) == "foxess_modbus"
-                    and getattr(item, "device_id", None) == device
-                    and getattr(item, "config_entry_id", None) == entry_id
-                    for item in entries
+                if (
+                    device
+                    and entry_id
+                    and all(
+                        getattr(item, "platform", None) == "foxess_modbus"
+                        and getattr(item, "device_id", None) == device
+                        and getattr(item, "config_entry_id", None) == entry_id
+                        for item in entries
+                    )
                 ):
                     volts = self._float(ids[1])
                     amps = self._float(ids[2])

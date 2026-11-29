@@ -65,7 +65,6 @@ def test_shared_site_limit_does_not_double_count_existing_charge(
     )
 
 
-
 @pytest.mark.parametrize(
     ("volts_age", "amps_age", "component", "expected"),
     [

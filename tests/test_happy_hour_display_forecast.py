@@ -218,7 +218,6 @@ def test_post_event_rebase_stops_at_gap_or_capacity_conflict():
         assert slots[-1] == original
 
 
-
 def test_today_booked_forecast_uses_explicit_model_inputs_not_empty_settlement():
     state = _state()
     slots = state["tomorrow_slots"]
