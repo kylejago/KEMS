@@ -370,7 +370,10 @@ def test_subthreshold_fallback_never_widens_authority(
     } | gate_overrides
     assert (
         _subthreshold_plan()(
-            control, _headroom_snapshot(**snapshot_overrides), _decision(control), **args
+            control,
+            _headroom_snapshot(**snapshot_overrides),
+            _decision(control),
+            **args,
         )
         is control
     )
