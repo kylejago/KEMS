@@ -242,6 +242,54 @@ def _reconcile_completed_settled_soc(
         return 0
 
     active = slots[active_index]
+    # Live/future display may be anchored to an independently verified
+    # physical lower bound while this backcast belongs to the settled twin.
+    # Never backcast model history to join two different SOC authorities.
+    # Preserve both, expose the discontinuity, and remove an earlier
+    # same-day backcast if the current publication has switched authority.
+    continuity = state.get("flow_soc_continuity")
+    continuity = continuity if isinstance(continuity, dict) else {}
+    physical_current = _number(continuity.get("current_soc_percent"))
+    physical_anchor = bool(
+        continuity.get("physical_same_scan_proven") is True
+        and _dt(continuity.get("generated_at")) == generated_at
+        and physical_current is not None
+    )
+    if (
+        physical_anchor
+        and abs(physical_current - current_soc) > _BOUNDARY_SOC_TOLERANCE_PERCENT
+    ):
+        for slot in slots[:active_index]:
+            if (
+                slot.get("flow_settled_soc_backcast_applied") is True
+                and "flow_soc_pre_settlement_backcast_percent" in slot
+            ):
+                slot["flow_estimated_soc_percent"] = slot.get(
+                    "flow_soc_pre_settlement_backcast_percent"
+                )
+                slot["flow_settled_soc_backcast_applied"] = False
+                slot["flow_settled_soc_backcast_source"] = (
+                    "original model estimate; live physical anchor differs"
+                )
+        active["flow_soc_history_boundary_unreconciled"] = True
+        state["completed_flow_soc_continuity"] = {
+            "active": True,
+            "applied": False,
+            "reason": "physical live SOC and settled twin SOC use different anchors",
+            "generated_at": generated_at.isoformat(),
+            "current_soc_percent": round(current_soc, 3),
+            "physical_live_soc_lower_bound_percent": round(physical_current, 3),
+            "source_difference_percent": round(physical_current - current_soc, 3),
+            "completed_rows_rebased": 0,
+            "boundary_physically_possible": None,
+            "boundary_unreconciled": True,
+            "completed_row_owner": "original model estimates, not physical history",
+            "active_row_owner": "verified physical lower bound",
+            "reporting_only": True,
+            "hardware_writes": "blocked",
+        }
+        return 0
+    active.pop("flow_soc_history_boundary_unreconciled", None)
     elapsed_delta = _active_elapsed_battery_delta_kwh(active, config)
     elapsed_delta_source = "legacy elapsed active battery energy"
     zero_flow_fallback_used = False

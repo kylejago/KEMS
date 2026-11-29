@@ -299,3 +299,52 @@ def test_alpha868_is_reporting_only_and_keeps_runtime_owner_and_coordination() -
     assert "services.async_call" not in source
     assert "async_call(" not in source
     assert '"hardware_writes": "blocked"' in source
+
+
+def test_physical_live_soc_does_not_backcast_independent_twin_history():
+    """29 November: physical lower bound 96.849%, settled twin 72%."""
+    now = datetime(2026, 11, 29, 12, 26, tzinfo=UTC)
+    completed = _completed_slot(
+        label="11:30",
+        valid_from="2026-11-29T11:30:00+00:00",
+        valid_to="2026-11-29T12:00:00+00:00",
+        stale_soc=74.1,
+        home=0.0,
+        export=0.0,
+    )
+    completed.update(
+        flow_settled_soc_backcast_applied=True,
+        flow_soc_pre_settlement_backcast_percent=83.5,
+    )
+    active = {
+        "label": "12:00",
+        "valid_from": "2026-11-29T12:00:00+00:00",
+        "valid_to": "2026-11-29T12:30:00+00:00",
+        "flow_estimated_soc_percent": 96.4,
+    }
+    state = {
+        "current_routing_snapshot": {
+            "available": True,
+            "generated_at": now.isoformat(),
+            "routing_valid_from": active["valid_from"],
+            "routing_valid_to": active["valid_to"],
+            "simulated_soc_percent": 72.0,
+        },
+        "flow_soc_continuity": {
+            "generated_at": now.isoformat(),
+            "physical_same_scan_proven": True,
+            "current_soc_percent": 96.849,
+        },
+        "today_slots": [completed, active],
+    }
+    assert _backcast_function()(state, now=now, config=_config()) == 0
+    diagnostic = state["completed_flow_soc_continuity"]
+    assert diagnostic["boundary_unreconciled"] is True
+    assert diagnostic["boundary_physically_possible"] is None
+    assert diagnostic["source_difference_percent"] == pytest.approx(24.849)
+    assert diagnostic["completed_rows_rebased"] == 0
+    assert completed["flow_estimated_soc_percent"] == 83.5
+    assert completed["flow_settled_soc_backcast_applied"] is False
+    assert active["flow_estimated_soc_percent"] == 96.4
+    assert active["flow_soc_history_boundary_unreconciled"] is True
+    assert state["current_routing_snapshot"]["simulated_soc_percent"] == 72.0

@@ -23,7 +23,8 @@ This branch is not authorised for merge, publication or installation.
 
 ## Workstream 2: digital twin and Agile planner
 
-- [ ] 29 November physical 98% vs settled twin 72%; impossible 22.3 percentage point completed-flow boundary. Diagnose without rewriting unverified physical history.
+- [x] 29 November 22.3-point completed/active display jump traced to mixed 72% settled twin and 96.849% same-scan physical lower-bound anchors. Prevent cross-authority backcast, retain original model history and expose unresolved boundary; clear stale backcast claims from completed physical reward rows. Validation pending.
+- [ ] Investigate actual twin replay divergence independently of display fix. No retroactive physical SOC or settlement correction without evidence.
 - [x] Current-day booked Happy Hour forecast overlay now receives explicit canonical model house/PV inputs while retaining null settlement fields; incomplete slots remain visible. Exact-head validation at 1b977d9 passed.
 - [ ] Two of four completed reward half-hours have incomplete energy balances. Separate reporting from physical dispatch.
 

@@ -295,6 +295,13 @@ def overlay_completed_happy_hour_flow(
                 )
             )
             slot["flow_happy_hour_unreconciled"] = False
+            # A completed physical reward row deliberately has no reconstructed
+            # SOC. Remove any earlier settled-twin backcast claim as well.
+            slot["flow_settled_soc_backcast_applied"] = False
+            slot["flow_soc_pre_settlement_backcast_percent"] = None
+            slot["flow_settled_soc_backcast_source"] = (
+                "physical reward energy only; no independently proven SOC anchor"
+            )
             slot["flow_happy_hour_booking_id"] = match[2]
             slot["flow_happy_hour_meter_import_kwh"] = round(import_kwh, 3)
             slot["flow_happy_hour_energy_balance_gap_kwh"] = round(balance, 3)

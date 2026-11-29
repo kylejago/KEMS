@@ -37,6 +37,8 @@ def _case():
             "solar_generation_kwh": 0.0,
             "flow_battery_action": "HOME",  # Stale simulation.
             "flow_grid_import_kwh": 0.0,
+            "flow_settled_soc_backcast_applied": True,
+            "flow_soc_pre_settlement_backcast_percent": 72.0,
         }
         for i in range(2)
     ]
@@ -84,6 +86,8 @@ def test_completed_hour_shows_physical_grid_and_charge_not_simulated_discharge()
         assert slot["flow_solar_to_home_kwh"] == 0.5
         assert slot["flow_battery_to_home_kwh"] == 0.0
         assert slot["flow_estimated_soc_percent"] is None
+        assert slot["flow_settled_soc_backcast_applied"] is False
+        assert slot["flow_soc_pre_settlement_backcast_percent"] is None
         assert "physical energy" in slot["flow_basis"]
         assert slot["flow_happy_hour_booking_id"] == "8306"
         assert all(slot["flow_checks"].values())
