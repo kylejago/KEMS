@@ -59,6 +59,8 @@ def overlay_booked_happy_hour_flow(
         "hardware_writes": "none",
         "scope": "flow_presentation_only",
         "slots_overlaid": 0,
+        "canonical_today_forecast_slots": 0,
+        "incomplete_forecast_slots": 0,
         "post_event_soc_slots_rebased": 0,
         "post_event_soc_rebase_stops": 0,
         "modelled_charge_input_kwh": 0.0,
@@ -147,9 +149,21 @@ def overlay_booked_happy_hour_flow(
                 hours = (finish - start).total_seconds() / 3600.0
                 home = _number(slot.get("house_load_kwh"))
                 solar = _number(slot.get("solar_generation_kwh"))
+                if (
+                    day_key == "today_slots"
+                    and slot.get("flow_scope")
+                    in ("full slot", "future booked reward half-hour")
+                    and slot.get("flow_forecast_input_source")
+                    == "canonical_today_slot_forecast"
+                ):
+                    home = _number(slot.get("flow_forecast_house_kwh"))
+                    solar = _number(slot.get("flow_forecast_solar_kwh"))
+                    if home is not None and solar is not None and min(home, solar) >= 0:
+                        result["canonical_today_forecast_slots"] += 1
                 if home is None or solar is None or home < 0 or solar < 0:
                     # No invented house/solar forecast to justify free imports.
                     result["status"] = "incomplete_slot_forecast"
+                    result["incomplete_forecast_slots"] += 1
                     continue
                 solar_home = min(solar, home)
                 solar_surplus = max(solar - solar_home, 0.0)
@@ -241,7 +255,11 @@ def overlay_booked_happy_hour_flow(
                 previous_original = original
                 previous_end = finish
     if result["slots_overlaid"]:
-        result["status"] = "booked_happy_hour_flow_projected"
+        result["status"] = (
+            "partially_projected_incomplete_slot_forecast"
+            if result["incomplete_forecast_slots"]
+            else "booked_happy_hour_flow_projected"
+        )
     for key in (
         "modelled_charge_input_kwh",
         "modelled_stored_charge_kwh",

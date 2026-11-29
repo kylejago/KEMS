@@ -89,7 +89,7 @@ def _integrate(
 def _mask_unreconciled_flow(
     slot: dict[str, Any],
     *,
-    booking_id: str,
+    booking_id: str | None,
     import_kwh: float | None,
     reason: str,
     balance_kwh: float | None = None,
@@ -174,12 +174,11 @@ def overlay_completed_happy_hour_flow(
     if not isinstance(slots, list) or now.tzinfo is None:
         return audit
     now_utc = now.astimezone(UTC)
-    windows: list[tuple[datetime, datetime, str]] = []
+    windows: list[tuple[datetime, datetime, str | None]] = []
     for record in completed_booked_hours:
         if (
             not isinstance(record, dict)
             or record.get("booking_source") != "octopus_joined_events"
-            or not record.get("event_id")
         ):
             continue
         begin, end = _dt(record.get("start")), _dt(record.get("end"))
@@ -189,7 +188,8 @@ def overlay_completed_happy_hour_flow(
             and abs((end - begin).total_seconds() - 3600.0) < 1
             and end <= now_utc
         ):
-            windows.append((begin, end, str(record["event_id"])))
+            event_id = record.get("event_id")
+            windows.append((begin, end, str(event_id) if event_id else None))
     for slot in slots:
         if not isinstance(slot, dict):
             continue
@@ -202,6 +202,15 @@ def overlay_completed_happy_hour_flow(
         )
         if match is None:
             continue
+        # Retain exact joined-window identity independently of a supplier
+        # event code, and replace (never carry forward) prior scan evidence.
+        slot["flow_happy_hour_booking_window"] = {
+            "start": match[0].isoformat(),
+            "end": match[1].isoformat(),
+        }
+        slot["flow_happy_hour_source_energy_kwh"] = {}
+        slot["flow_happy_hour_signed_balance_kwh"] = None
+        slot["flow_happy_hour_balance_tolerance_kwh"] = None
         import_kwh, import_ok = _integrate(
             meter_samples, start=begin, end=end, field="grid_import_kw"
         )
@@ -215,6 +224,7 @@ def overlay_completed_happy_hour_flow(
             )
             continue
         sources: dict[str, float] = {"import": import_kwh}
+        slot["flow_happy_hour_source_energy_kwh"] = {"import": round(import_kwh, 3)}
         for label, field, sign in (
             ("solar", "solar_power_kw", 0),
             ("house", "house_load_kw", 0),
@@ -240,8 +250,9 @@ def overlay_completed_happy_hour_flow(
                 )
                 break
             sources[label] = value
+            slot["flow_happy_hour_source_energy_kwh"][label] = round(value, 3)
         else:
-            balance = abs(
+            signed_balance = (
                 sources["import"]
                 + sources["solar"]
                 + sources["battery_discharge"]
@@ -249,7 +260,11 @@ def overlay_completed_happy_hour_flow(
                 - sources["battery_charge"]
                 - sources["export"]
             )
-            if balance > max(0.2, 0.07 * sources["house"]):
+            balance = abs(signed_balance)
+            tolerance = max(0.2, 0.07 * sources["house"])
+            slot["flow_happy_hour_signed_balance_kwh"] = round(signed_balance, 3)
+            slot["flow_happy_hour_balance_tolerance_kwh"] = round(tolerance, 3)
+            if balance > tolerance:
                 audit["energy_balance_failed_slots"] += 1
                 audit["partial_meter_import_slots"] += 1
                 _mask_unreconciled_flow(
@@ -295,6 +310,13 @@ def overlay_completed_happy_hour_flow(
                 )
             )
             slot["flow_happy_hour_unreconciled"] = False
+            # A completed physical reward row deliberately has no reconstructed
+            # SOC. Remove any earlier settled-twin backcast claim as well.
+            slot["flow_settled_soc_backcast_applied"] = False
+            slot["flow_soc_pre_settlement_backcast_percent"] = None
+            slot["flow_settled_soc_backcast_source"] = (
+                "physical reward energy only; no independently proven SOC anchor"
+            )
             slot["flow_happy_hour_booking_id"] = match[2]
             slot["flow_happy_hour_meter_import_kwh"] = round(import_kwh, 3)
             slot["flow_happy_hour_energy_balance_gap_kwh"] = round(balance, 3)

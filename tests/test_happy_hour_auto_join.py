@@ -341,10 +341,19 @@ def test_alpha9102_physical_happy_hour_charge_requires_all_live_evidence() -> No
         "booked_event_code": "MATCH",
         "booked_start": start.isoformat(),
         "booked_end": end.isoformat(),
+        "bookings": [
+            {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "event_id": "MATCH",
+                "booking_source": "octopus_joined_events",
+            }
+        ],
     }
     context = {
         "start": start.isoformat(),
         "end": end.isoformat(),
+        "mode": "charging",
         "happy_hour_import_authority_active": True,
         "current_reward_hour_ledger_complete": True,
         "current_reward_hour_start": start.isoformat(),
@@ -391,8 +400,12 @@ def test_alpha9102_physical_happy_hour_charge_requires_all_live_evidence() -> No
             grid_available=grid,
         )
 
-    assert 0.0 < target() <= 8.0
+    assert target() == 10.0
     assert target(booking_value={**booking, "status": "recommended"}) == 0.0
+    # A legacy local reservation cannot establish the current joined hour.
+    assert target(booking_value={**booking, "bookings": []}) == 0.0
+    assert target(context_value={**context, "mode": "preparation"}) == 0.0
+    assert target(context_value={**context, "charge_target_kw": 2.0}) == 10.0
     assert target(context_value={**context, "charge_target_kw": 0}) == 0.0
     exhausted = {**context, "current_reward_hour_remaining_kwh": 0.1}
     assert target(context_value=exhausted) == 0.0

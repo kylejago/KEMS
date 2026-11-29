@@ -154,7 +154,7 @@ def test_incomplete_house_forecast_fails_closed_for_that_slot():
     state = _state()
     state["tomorrow_slots"][1]["house_load_kwh"] = None
     report = _run(state)
-    assert report["status"] == "booked_happy_hour_flow_projected"
+    assert report["status"] == "partially_projected_incomplete_slot_forecast"
     assert report["slots_overlaid"] == 3
     assert "flow_happy_hour_booking_id" not in state["tomorrow_slots"][1]
 
@@ -216,3 +216,40 @@ def test_post_event_rebase_stops_at_gap_or_capacity_conflict():
         assert report["post_event_soc_slots_rebased"] == 0
         assert report["post_event_soc_rebase_stops"] == 1
         assert slots[-1] == original
+
+
+def test_today_booked_forecast_uses_explicit_model_inputs_not_empty_settlement():
+    state = _state()
+    slots = state["tomorrow_slots"]
+    state["today_slots"] = slots
+    state["tomorrow_slots"] = []
+    for slot in slots[1:]:
+        slot.update(
+            house_load_kwh=None,
+            solar_generation_kwh=None,
+            flow_scope="full slot",
+            flow_forecast_house_kwh=0.75,
+            flow_forecast_solar_kwh=0.5,
+            flow_forecast_input_source="canonical_today_slot_forecast",
+        )
+    report = _run(state)
+    assert report["canonical_today_forecast_slots"] == 4
+    assert report["slots_overlaid"] == 4
+    assert report["incomplete_forecast_slots"] == 0
+    assert slots[1]["house_load_kwh"] is None
+    assert slots[1]["solar_generation_kwh"] is None
+    assert slots[1]["flow_solar_to_home_kwh"] == 0.5
+    assert slots[1]["flow_grid_import_kwh"] > 0
+    published = deepcopy(state)
+    assert _run(state) == report
+    assert state == published
+
+
+def test_partial_booked_forecast_reports_missing_inputs_without_guessing():
+    state = _state()
+    slots = state["tomorrow_slots"]
+    slots[1]["house_load_kwh"] = None
+    report = _run(state)
+    assert report["incomplete_forecast_slots"] == 1
+    assert report["status"] == "partially_projected_incomplete_slot_forecast"
+    assert "flow_happy_hour_booking_id" not in slots[1]

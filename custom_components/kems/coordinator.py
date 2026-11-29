@@ -55,6 +55,7 @@ from .happy_hour_budget import (
     verified_happy_hour_automation_active,
     verified_live_happy_hour_charge_kw,
     verified_live_happy_hour_house_grid_hold,
+    verified_reward_shadow_outcome,
 )
 from .happy_hour_import_ledger import HappyHourImportLedgerRecorder
 from .happy_hour_ohme_control import OhmeHappyHourController
@@ -99,6 +100,7 @@ from .kems_core.ev_grid_guard import (
     measured_ohme_ev_charge_active,
     protect_fixed_overnight_grid_supply,
 )
+from .kems_core.grid_transfer_guard import physical_grid_dispatch_blocked
 from .kems_core.happy_hour_financial import estimate_happy_hour_credit
 from .kems_core.historical_reward_backfill import (
     estimate_historical_happy_hour_credits,
@@ -768,6 +770,26 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
 
         try:
             snapshot = self._collector.collect()
+            await self._collector.async_persist_grid_transfer_latch()
+            # Outage stop precedes forecasting/reporting and inverter dispatch.
+            # Recovery keeps verifying the pause until cheap supply and the
+            # physical FoxESS discharge hold independently permit restoration.
+            if self.settings.control.operating_mode == "control" and (
+                physical_grid_dispatch_blocked(snapshot)
+                or self._foxess_control.ohme_outage_pause_owned
+            ):
+                try:
+                    await self._foxess_control.async_ohme_outage_pause(
+                        snapshot=snapshot,
+                        entities=self.entities,
+                        happy_hour_previous_mode=(
+                            self._happy_hour_ohme.previous_owned_mode
+                        ),
+                    )
+                except Exception:
+                    # A failed pause/storage call must not bypass the final
+                    # independent inverter and EV permission veto.
+                    LOGGER.exception("Ohme outage pause could not be processed")
             # Capture mode and tariff evidence alongside the physical snapshot,
             # before the asynchronous control and reporting stages.
             extra_slot_policy = None
@@ -966,6 +988,10 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 snapshot,
                 now=now,
                 confirmed_windows=[*independent_hours, *external_hours],
+                historical_windows=[
+                    *historical_reward_bookings,
+                    *self._roi_rewards.historical_joined_bookings,
+                ],
             )
             # Only independently joined Octopus hours may change the
             # customer-facing Happy Hour forecast. This is reporting-only:
@@ -982,6 +1008,16 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
             )
             self._agile_smart_export._kems_happy_hour_meter_samples = (
                 self._happy_hour_import_ledger.samples
+            )
+            # Model replay consumes only independent exact booking identity,
+            # never the physical import ledger's consumed kWh or battery SOC.
+            from .kems_core.reward_replay import confirmed_reward_replay_windows
+
+            self._agile_smart_export._kems_reward_replay_windows = (
+                confirmed_reward_replay_windows(
+                    self._happy_hour_import_ledger.replay_bookings,
+                    now=now,
+                )
             )
             self._agile_smart_export._kems_completed_happy_hour_bookings = [
                 dict(record)
@@ -1365,6 +1401,11 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 now,
                 self.settings.control,
             )
+            physical_grid_veto = bool(
+                control.operating_mode == "control"
+                and physical_grid_dispatch_blocked(snapshot)
+            )
+            physical_grid_veto_plan = control
             alpha969_shadow_plan: dict[str, object] = {}
             if (
                 control.operating_mode == "control"
@@ -1653,10 +1694,48 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 self._agile_live_reserve_status["house_only_min_soc_ten_applied"] = (
                     house_floor_applied
                 )
+            if physical_grid_veto:
+                # Final independent veto after all tariff, event and EV
+                # overlays: no discretionary grid dispatch can reappear.
+                control = replace(
+                    physical_grid_veto_plan,
+                    desired_charge_power_kw=0.0,
+                    desired_battery_export_power_kw=0.0,
+                    desired_total_discharge_power_kw=(
+                        physical_grid_veto_plan.desired_battery_to_home_power_kw
+                    ),
+                    desired_grid_export_allowed=False,
+                    desired_ev_charging_allowed=False,
+                    grid_available=False,
+                    island_mode_active=True,
+                )
+                happy_hour_live_charge_kw = 0.0
+                happy_hour_house_grid_hold = False
+                happy_hour_plan.update(
+                    happy_hour_import_authority_active=False,
+                    physical_charge_authorised=False,
+                    physical_charge_target_kw=0.0,
+                    physical_house_grid_hold_authorised=False,
+                    ev_happy_hour_allowed=False,
+                )
+                power_down_export_authorised = False
             detail_seconds["ev_hold_and_export_commissioning"] = round(
                 perf_counter() - ev_hold_started, 3
             )
             shadow_started = perf_counter()
+            # The ordinary Agile routing is not the reward-hour twin outcome.
+            # Apply the independent model only to this transient shadow view.
+            if control.operating_reason == "happy_hour_reward_hour":
+                shadow_simulation = verified_reward_shadow_outcome(
+                    shadow_simulation,
+                    booking=_controller_for(self).state,
+                    context=happy_hour_plan,
+                    now=now,
+                    config=self.settings.simulation,
+                    power_down_active=bool(
+                        snapshot.saving_session_active or power_down_plan.get("active")
+                    ),
+                )
             await self._shadow_validation.async_update(
                 snapshot=snapshot,
                 simulation=shadow_simulation,
@@ -1968,6 +2047,42 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 data_override=provisional,
             )
             await self._commissioning_restart_proof.async_capture(commissioning)
+            # Reporting and storage can span the end of a reward hour.
+            # Recheck exact joined-hour authority at the hardware boundary.
+            if (
+                happy_hour_house_grid_hold or happy_hour_live_charge_kw > 0.001
+            ) and not verified_happy_hour_automation_active(
+                booking=_controller_for(self).state,
+                context=happy_hour_plan,
+                now=dt_util.now(),
+                physical_charge_target_kw=happy_hour_live_charge_kw,
+                physical_house_grid_hold=happy_hour_house_grid_hold,
+                power_down_active=bool(
+                    snapshot.saving_session_active or power_down_plan.get("active")
+                ),
+            ):
+                # Do not reuse an old reward plan as paid-period dispatch.
+                # The backend's existing release path owns the safe rollback.
+                control = replace(
+                    control,
+                    plan_safe=False,
+                    desired_work_mode="No change",
+                    desired_charge_power_kw=0.0,
+                    desired_battery_export_power_kw=0.0,
+                    desired_grid_export_allowed=False,
+                    desired_ev_charging_allowed=False,
+                )
+                happy_hour_live_charge_kw = 0.0
+                happy_hour_house_grid_hold = False
+                happy_hour_plan.update(
+                    happy_hour_import_authority_active=False,
+                    physical_charge_authorised=False,
+                    physical_charge_target_kw=0.0,
+                    physical_house_grid_hold_authorised=False,
+                    ev_happy_hour_allowed=False,
+                )
+                provisional = replace(provisional, happy_hour_active=False)
+                self.hass.async_create_task(self.async_request_refresh())
             foxess_control = await self._foxess_control.async_update(
                 coordinator=self,
                 control=control,
@@ -1995,9 +2110,35 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 happy_hour_charge_authorised=happy_hour_live_charge_kw > 0.001,
                 happy_hour_house_grid_hold_authorised=happy_hour_house_grid_hold,
             )
+            if foxess_control.get("regular_cheap_window_expired") is True:
+                control = replace(
+                    control,
+                    desired_ev_charging_allowed=False,
+                    desired_charge_power_kw=0.0,
+                    desired_work_mode="No change",
+                    plan_safe=False,
+                )
+                self.hass.async_create_task(self.async_request_refresh())
             # Never start Ohme Max Charge before the *physical* FoxESS
             # command is applied and reported. Safe order: battery/grid first,
             # discretionary EV load second.
+            if (
+                happy_hour_house_grid_hold or happy_hour_live_charge_kw > 0.001
+            ) and not verified_happy_hour_automation_active(
+                booking=_controller_for(self).state,
+                context=happy_hour_plan,
+                now=dt_util.now(),
+                physical_charge_target_kw=happy_hour_live_charge_kw,
+                physical_house_grid_hold=happy_hour_house_grid_hold,
+                power_down_active=bool(
+                    snapshot.saving_session_active or power_down_plan.get("active")
+                ),
+            ):
+                # FoxESS service latency may itself cross the boundary.
+                happy_hour_plan["happy_hour_import_authority_active"] = False
+                happy_hour_plan["ev_happy_hour_allowed"] = False
+                provisional = replace(provisional, happy_hour_active=False)
+                self.hass.async_create_task(self.async_request_refresh())
             await self._happy_hour_ohme.async_update(
                 snapshot=snapshot,
                 control=control,
@@ -2006,6 +2147,10 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 scan_interval_seconds=self.settings.scan_interval_seconds,
                 emergency_stop=self.settings.control.emergency_stop,
                 foxess_control=foxess_control,
+                external_pause_guard=(
+                    physical_grid_dispatch_blocked(snapshot)
+                    or self._foxess_control.ohme_pause_owned
+                ),
             )
             promoted_to_stress = (
                 await self._export_commissioning_test.async_after_backend(
@@ -2264,7 +2409,12 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         await self._foxess_control.async_shutdown(self)
         await self._ev_soc_sync.async_shutdown()
         await self._ohme_charge_plan.async_shutdown()
-        await self._happy_hour_ohme.async_shutdown()
+        await self._happy_hour_ohme.async_shutdown(
+            external_pause_guard=(
+                physical_grid_dispatch_blocked(self.data.snapshot)
+                or self._foxess_control.ohme_pause_owned
+            )
+        )
         await self._history.async_save()
         await self._counter_evidence.async_shutdown()
         await self._export_counter_evidence.async_shutdown()

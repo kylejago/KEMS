@@ -12,6 +12,14 @@ from __future__ import annotations
 from dataclasses import replace
 from math import ceil, isfinite
 
+from .cheap_grid_policy import (
+    EV_CHEAP_GRID_IMPORT_RESERVE_KW as _EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+)
+from .cheap_grid_policy import (
+    apply_verified_cheap_grid_hold,
+    limited_cheap_charge_kw,
+    physical_source_age,
+)
 from .models import ControlConfig, ControlState, Snapshot
 
 _MAX_OHME_AGE_SECONDS = 90.0
@@ -19,8 +27,6 @@ _EV_ACTIVE_KW = 0.25
 # During measured EV charging in an independently confirmed cheap window,
 # leave room for a 7.6 kW Ohme and normal household load. This is a battery
 # Force Charge setpoint cap, not an EV throttle or a grid import-limit write.
-_EV_CHEAP_BATTERY_CHARGE_CAP_KW = 5.0
-_EV_CHEAP_GRID_IMPORT_RESERVE_KW = 0.75
 
 
 def _nonnegative(value: float | None) -> float | None:
@@ -354,7 +360,7 @@ def _balanced_overnight_site_demand(
     ):
         return None
     ages = [
-        snapshot.source_age_seconds.get(key)
+        physical_source_age(snapshot, key)
         for key in ("house_load_kw", "battery_power_kw", "grid_import_kw")
     ]
     if any(age is None or not isfinite(age) or not 0 <= age <= 30 for age in ages):
@@ -412,10 +418,9 @@ def _charging_overnight_hold_bound(
         or abs(grid + battery - house) > 0.5
     ):
         return None
-    ages = snapshot.source_age_seconds
-    ct = ages.get("grid_import_kw")
-    load = ages.get("house_load_kw")
-    bat = ages.get("battery_power_kw")
+    ct = physical_source_age(snapshot, "grid_import_kw")
+    load = physical_source_age(snapshot, "house_load_kw")
+    bat = physical_source_age(snapshot, "battery_power_kw")
     if any(
         age is None or not isfinite(age) or not 0 <= age <= 30 for age in (ct, load)
     ):
@@ -513,11 +518,11 @@ def regular_overnight_grid_supply(
     # a new charge target on uncertain scope. For a hold, CT plus the full
     # measured battery discharge conservatively bounds replacement import.
     battery = snapshot.battery_power_kw
-    ages = snapshot.source_age_seconds
-    aligned = all(
-        ages.get(key) is not None and 0 <= ages[key] <= 30
+    ages = {
+        key: physical_source_age(snapshot, key)
         for key in ("grid_import_kw", "battery_power_kw")
-    )
+    }
+    aligned = all(age is not None and 0 <= age <= 30 for age in ages.values())
     physical_bound = None
     if (
         aligned
@@ -554,22 +559,21 @@ def regular_overnight_grid_supply(
                 site_import_limit_exceeded=True,
                 blocked_reason="Regular cheap-period replacement demand unverified",
             )
-    charge = min(
+    charge = limited_cheap_charge_kw(
         0.0 if hold_only else max(control.desired_charge_power_kw, 0.0),
         max(config.max_charge_kw, 0.0),
-        _EV_CHEAP_BATTERY_CHARGE_CAP_KW if ev_active else config.max_charge_kw,
-        max(limit - demand - _EV_CHEAP_GRID_IMPORT_RESERVE_KW, 0.0),
+        limit,
+        demand,
+        observed_grid_kw=grid,
+        ev_active=ev_active,
+        reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+    )
+    held = apply_verified_cheap_grid_hold(
+        control, charge_kw=round(charge, 3), hold_authorised=True
     )
     return replace(
-        control,
+        held,
         ev_grid_guard_status="regular_overnight_grid_supply",
-        desired_min_soc_percent=100.0,
-        desired_work_mode="Force Charge" if charge > 0.001 else "Self Use",
-        desired_charge_power_kw=round(charge, 3),
-        desired_battery_to_home_power_kw=0.0,
-        desired_battery_export_power_kw=0.0,
-        desired_total_discharge_power_kw=0.0,
-        desired_grid_export_allowed=False,
         grid_bypass_power_kw=round(demand, 3),
         total_site_import_kw=round(demand + charge, 3),
         site_import_headroom_kw=round(limit - demand - charge, 3),
@@ -632,13 +636,11 @@ def protect_fixed_overnight_grid_supply(
             site_import_limit_exceeded=True,
             blocked_reason="Regular cheap-period physical site-import safety veto",
         )
-    charge = max(control.desired_charge_power_kw, 0.0)
+    held = apply_verified_cheap_grid_hold(
+        control, charge_kw=control.desired_charge_power_kw, hold_authorised=True
+    )
     return replace(
-        control,
-        desired_min_soc_percent=100.0,
-        desired_work_mode="Force Charge" if charge > 0.001 else "Self Use",
-        desired_battery_to_home_power_kw=0.0,
-        desired_total_discharge_power_kw=0.0,
+        held,
         next_action=(
             control.next_action
             + "; regular cheap window: maintain 100% on-grid MinSOC discharge hold"
@@ -828,15 +830,18 @@ def protect_live_cheap_ev(
         conservative_demand = balanced_hold_demand
     else:
         balanced_hold_demand = None
-    charge = min(
+    charge = limited_cheap_charge_kw(
         (
             0.0
             if observed_over_limit or balanced_hold_demand is not None
             else max(control.desired_charge_power_kw, 0.0)
         ),
         max(config.max_charge_kw, 0.0),
-        _EV_CHEAP_BATTERY_CHARGE_CAP_KW,
-        max(limit - conservative_demand - _EV_CHEAP_GRID_IMPORT_RESERVE_KW, 0.0),
+        limit,
+        conservative_demand,
+        observed_grid_kw=grid,
+        ev_active=True,
+        reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
     )
     total = conservative_demand + charge
     # The reviewed cheap planner may have rejected its *uncapped* 7 kW

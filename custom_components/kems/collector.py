@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .kems_core import Snapshot
+from .kems_core.grid_transfer_guard import GridTransferGuard
 from .kems_core.no_export_cheap import infer_ev_load_in_house_load
 from .kems_core.simulation_fallback import apply_simulation_demand_fallback
 from .providers.foxess import FoxESSProvider
@@ -14,6 +18,8 @@ from .providers.octopus import OctopusProvider
 from .providers.ohme import OhmeProvider
 from .settings import KEMSSettings
 from .tariff import resolve_tariff
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class Collector:
@@ -35,10 +41,40 @@ class Collector:
         self._foxess = foxess
         self._octoplus = octoplus
         self._settings = settings
+        self._grid_transfer_guard = GridTransferGuard()
+        self._grid_transfer_store = None
+        self._saved_grid_transfer_block = False
         # Simulation-only provenance: require three consecutive physical balances.
         # This does not prove the KH7 can isolate EV demand for live control.
         self._ev_load_candidate: bool | None = None
         self._ev_load_candidate_count = 0
+
+    async def async_setup_grid_transfer_store(self, hass, entry_id: str) -> None:
+        self._grid_transfer_store = Store(hass, 1, f"kems.{entry_id}.grid_transfer")
+        try:
+            data = await self._grid_transfer_store.async_load()
+            blocked = data is not None and (
+                not isinstance(data, dict) or data.get("blocked") is not False
+            )
+        except Exception:
+            _LOGGER.exception("KEMS grid-transfer safety latch could not be loaded")
+            blocked = True
+        self._grid_transfer_guard.restore_latch(blocked=blocked, now=dt_util.now())
+        self._saved_grid_transfer_block = blocked
+
+    async def async_persist_grid_transfer_latch(self) -> None:
+        blocked = self._grid_transfer_guard.blocked
+        if (
+            self._grid_transfer_store is None
+            or blocked == self._saved_grid_transfer_block
+        ):
+            return
+        try:
+            await self._grid_transfer_store.async_save({"blocked": blocked})
+        except Exception:
+            _LOGGER.exception("KEMS grid-transfer safety latch could not be saved")
+            return
+        self._saved_grid_transfer_block = blocked
 
     def collect(self) -> Snapshot:
         """Create a complete whole-home monitoring snapshot."""
@@ -48,6 +84,11 @@ class Collector:
         ohme = self._ohme.get_state(now)
         foxess = self._foxess.get_state(now)
         octoplus = self._octoplus.get_state(now)
+        physical_grid_transfer = self._grid_transfer_guard.observe(
+            getattr(foxess, "native_grid_state", {}),
+            now,
+            self._settings.control.grid_stability_seconds,
+        )
         tariff = resolve_tariff(
             settings=self._settings.tariff,
             now=now,
@@ -174,6 +215,11 @@ class Collector:
             raw_grid_export_kw=foxess.raw_grid_export_kw,
             grid_flow_mode=foxess.grid_flow_mode,
             source_age_seconds=demand.source_age_seconds,
+            battery_power_corroboration=getattr(
+                foxess, "battery_power_corroboration", {}
+            ),
+            native_poll_evidence=getattr(foxess, "native_poll_evidence", {}),
+            physical_grid_transfer=physical_grid_transfer,
             stale_fields=demand.stale_fields,
             source_data_age_seconds=foxess.source_data_age_seconds,
             tariff_source_age_seconds=octopus.source_age_seconds,

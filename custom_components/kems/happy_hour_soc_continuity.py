@@ -15,6 +15,8 @@ from datetime import datetime, timedelta
 from math import isfinite
 from typing import Any
 
+from .kems_core.cheap_grid_policy import observed_battery_power, physical_source_age
+
 _MAX_SEED_AGE_S = 3600.0
 _MAX_INTERVAL_S = 120.0
 _MAX_CONTINUITY_GAP_S = 900.0
@@ -58,22 +60,20 @@ class HappyHourChargeHeadroomContinuity:
         positive_is_discharge: bool,
     ) -> tuple[float | None, str]:
         """Use consecutive physical observations; never fill gaps optimistically."""
-        ages = getattr(snapshot, "source_age_seconds", None)
-        ages = ages if isinstance(ages, dict) else {}
         stale = set(getattr(snapshot, "stale_fields", ()) or ())
         soc = _n(getattr(snapshot, "battery_soc", None))
-        soc_age = _n(ages.get("battery_soc"))
-        power = _n(getattr(snapshot, "battery_power_kw", None))
-        power_age = _n(ages.get("battery_power_kw"))
+        soc_age = physical_source_age(snapshot, "battery_soc")
+        power_evidence = observed_battery_power(snapshot)
+        power, power_age = power_evidence or (None, None)
         timestamp = getattr(snapshot, "timestamp", None)
         grid_fresh = any(
             field not in stale
             and _n(getattr(snapshot, field, None)) is not None
-            and (age := _n(ages.get(field))) is not None
+            and (age := physical_source_age(snapshot, field)) is not None
             and 0.0 <= age <= _FRESH_PHYSICAL_S
             for field in ("grid_import_kw", "grid_export_kw")
         )
-        house_age = _n(ages.get("house_load_kw"))
+        house_age = physical_source_age(snapshot, "house_load_kw")
         physically_correlated = (
             grid_fresh
             and "house_load_kw" not in stale

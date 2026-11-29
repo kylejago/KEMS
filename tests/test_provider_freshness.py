@@ -317,6 +317,46 @@ def test_foxess_provider_fails_closed_when_same_device_cohort_is_stale(
     assert state.source_data_age_seconds == 600.0
 
 
+def test_foxess_provider_power_pair_preserves_raw_report_age(monkeypatch) -> None:
+    foxess, State = _load_foxess_provider(monkeypatch)
+    states = {
+        "sensor.power": State(
+            "-7", unit="kW", last_reported=NOW - timedelta(seconds=120)
+        ),
+        "sensor.voltage": State("350", unit="V"),
+        "sensor.current": State("-20", unit="A"),
+    }
+    entries = {
+        name: SimpleNamespace(
+            platform="foxess_modbus", device_id="kh7", config_entry_id="foxess"
+        )
+        for name in states
+    }
+    hass = SimpleNamespace(
+        states=SimpleNamespace(get=states.get),
+        entity_registry=_foxess_registry(entries),
+    )
+    entities = _foxess_entities(
+        battery_power_kw="sensor.power",
+        battery_voltage="sensor.voltage",
+        battery_current="sensor.current",
+    )
+    provider = foxess.FoxESSProvider(hass, entities, stale_data_seconds=180)
+    state = provider.get_state(NOW)
+    assert state.source_age_seconds["battery_power_kw"] == 120.0
+    assert state.battery_power_corroboration["component_power_kw"] == -7.0
+    entries["sensor.current"].config_entry_id = "other"
+    assert not provider.get_state(NOW).battery_power_corroboration
+    entries["sensor.current"].config_entry_id = "foxess"
+    entries["sensor.current"].device_id = "other"
+    assert not provider.get_state(NOW).battery_power_corroboration
+    entries["sensor.current"].device_id = "kh7"
+    states["sensor.current"] = State(
+        "-20", unit="A", last_reported=NOW - timedelta(seconds=91)
+    )
+    assert not provider.get_state(NOW).battery_power_corroboration
+
+
 def _load_octopus_provider(monkeypatch):
     """Load the Octopus provider with a minimal Home Assistant state stub."""
     homeassistant = ModuleType("homeassistant")

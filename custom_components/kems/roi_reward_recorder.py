@@ -385,6 +385,11 @@ class ROIRewardRecorder:
                 }
             )
 
+    @property
+    def historical_joined_bookings(self) -> list[dict]:
+        """Expose copied supplier identity, not actual or estimated credits."""
+        return [dict(item) for item in self._joined_happy_hours.values()]
+
     def totals(self, now: datetime, commissioned) -> dict[str, float]:
         first = commissioned.isoformat() if commissioned is not None else None
         today = now.astimezone(_LONDON).date().isoformat()

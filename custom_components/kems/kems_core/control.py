@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from math import ceil
 
+from .grid_transfer_guard import physical_grid_dispatch_blocked
 from .models import ControlConfig, ControlState, SimulationState, Snapshot
 from .no_export_cheap import no_export_cheap_period_kind, split_no_export_demand
 
@@ -864,6 +865,15 @@ class ControlEngine:
         elif scenario == "grid_flapping":
             grid_available = True
             unstable = True
+
+        if config.operating_mode == "control" and physical_grid_dispatch_blocked(
+            snapshot
+        ):
+            # Keep virtual scenarios independent. A physical transfer veto
+            # cannot be cancelled by a virtual normal/grid-restored scenario.
+            grid_available = False
+            island = True
+            unstable = False
 
         return _Inputs(
             house_load_kw=house,

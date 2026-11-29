@@ -1,9 +1,10 @@
-"""Opt-in, physically read-back-gated Ohme pause for low-SOC house Self Use.
+"""Physically read-back-gated Ohme pause for house Self Use and grid loss.
 
 The whole-house FoxESS Min SoC is not circuit-specific. A plugged-in EV
 cannot share a 10% household floor unless its charger has been paused and
-verified; 0 kW alone is not sufficient. This feature is separately opt-in
-because it adds an Ohme actuator outside the existing Happy Hour authority.
+verified; 0 kW alone is not sufficient. The household bridge is separately
+opt-in; the native outage pause is a safety veto in live control mode and
+cannot authorise charging.
 """
 
 from __future__ import annotations
@@ -113,6 +114,10 @@ class OhmeIdleHouseholdBridge:
             f"{DOMAIN}.{entry.entry_id}.{STORAGE_NAMESPACE}.ohme_idle_house_bridge",
         )
         self._owned = False
+        self._outage_owned = False
+        self._outage_ownership_persisted = False
+        self._outage_zero_report: datetime | None = None
+        self._outage_resume_requested_at: datetime | None = None
         self._previous_mode: str | None = None
         self._first_paused_at: datetime | None = None
         self._first_power_report_at: datetime | None = None
@@ -126,12 +131,20 @@ class OhmeIdleHouseholdBridge:
         return self._owned
 
     @property
+    def outage_owned(self) -> bool:
+        """A persisted outage pause obligation, not physical proof."""
+        return self._outage_owned
+
+    @property
     def status(self) -> dict[str, Any]:
         return {
             "enabled": bool(
                 self._entry.options.get(CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED, False)
             ),
             "owned": self._owned,
+            "outage_owned": self._outage_owned,
+            "outage_ownership_persisted": self._outage_ownership_persisted,
+            "outage_resume_pending": self._outage_resume_requested_at is not None,
             "previous_mode": self._previous_mode,
             "last_result": self._last_result,
             **self._status,
@@ -141,6 +154,14 @@ class OhmeIdleHouseholdBridge:
         data = await self._store.async_load()
         if isinstance(data, dict):
             self._owned = bool(data.get("owned"))
+            self._outage_owned = self._owned and data.get("outage_owned") is True
+            self._outage_ownership_persisted = self._outage_owned
+            try:
+                requested = datetime.fromisoformat(data.get("outage_resume_at") or "")
+                if self._outage_owned and requested.tzinfo is not None:
+                    self._outage_resume_requested_at = requested
+            except (TypeError, ValueError):
+                self._outage_resume_requested_at = None
             previous = data.get("previous_mode")
             self._previous_mode = (
                 str(previous)
@@ -151,10 +172,20 @@ class OhmeIdleHouseholdBridge:
         self._first_paused_at = None
         self._first_power_report_at = None
         self._pause_requested_at = None
+        self._outage_zero_report = None
 
     async def _save(self) -> None:
         await self._store.async_save(
-            {"owned": self._owned, "previous_mode": self._previous_mode}
+            {
+                "owned": self._owned,
+                "previous_mode": self._previous_mode,
+                "outage_owned": self._outage_owned,
+                "outage_resume_at": (
+                    self._outage_resume_requested_at.isoformat()
+                    if self._outage_resume_requested_at is not None
+                    else None
+                ),
+            }
         )
 
     def _valid_mode_state(self, now: datetime) -> Any:
@@ -192,6 +223,117 @@ class OhmeIdleHouseholdBridge:
         self._last_result = f"Ohme {option} requested; physical readback required"
         return True
 
+    async def async_outage_pause(
+        self,
+        *,
+        snapshot: Any,
+        ev_status_entity: str | None,
+        ev_power_entity: str | None,
+        happy_hour_previous_mode: str | None,
+        resume_window_open: bool = False,
+        now: datetime | None = None,
+    ) -> None:
+        """Stop the reviewed ePod on a latched native grid transfer.
+
+        The caller owns the physical veto. This method grants no tariff or
+        inverter authority and never treats a successful service as a stop.
+        """
+        now = now or datetime.now(UTC)
+        self._status["outage_pause_verified"] = False
+        if ev_status_entity != _STATUS_ENTITY or not ev_power_entity:
+            self._outage_zero_report = None
+            self._last_result = "Outage pause: unreviewed Ohme binding"
+            return
+        mode = self._valid_mode_state(now)
+        if mode is None:
+            self._outage_zero_report = None
+            self._last_result = "Outage pause: fresh mode unavailable"
+            return
+        current = _normalise(mode.state)
+        if self._outage_resume_requested_at is not None:
+            target = _normalise(self._previous_mode or "smart charge")
+            if resume_window_open and current in {"paused", target}:
+                # Do not undo a delayed safe resume on the next scan. The
+                # backend still has to re-prove the physical protection.
+                return
+            await self._cancel_outage_resume(now=now)
+            return
+        if not self._owned:
+            if current == "paused":
+                # An external pause is not ours to resume.
+                self._last_result = "Outage: externally paused"
+                return
+            if getattr(snapshot, "ev_connected", None) is not True:
+                self._last_result = "Outage pause: EV connection unverified"
+                return
+            previous = _normalise(happy_hour_previous_mode)
+            self._previous_mode = (
+                happy_hour_previous_mode
+                if previous in {"smart charge", "paused"}
+                else "smart charge"
+            )
+            self._owned = True
+        if not self._outage_owned:
+            self._outage_owned = True
+            self._outage_zero_report = None
+            # The initial request is not a retry. Discard any prior idle
+            # bridge throttle, and persist ownership before the new command.
+            self._pause_requested_at = None
+            self._outage_ownership_persisted = False
+        if not self._outage_ownership_persisted:
+            try:
+                await self._save()
+            except Exception:
+                # A storage fault must not prevent requesting a safe stop.
+                # Never grant automatic resume without durable ownership.
+                self._last_result = "Outage pause: ownership storage unavailable"
+            else:
+                self._outage_ownership_persisted = True
+        if current != "paused":
+            self._outage_zero_report = None
+            last = self._pause_requested_at
+            if last is not None and 0 <= (now - last).total_seconds() < 20:
+                return
+            self._pause_requested_at = now
+            await self._set_mode("paused", mode)
+            return
+
+        power = self._hass.states.get(ev_power_entity)
+        status = self._hass.states.get(ev_status_entity)
+        kw = _real_number(getattr(snapshot, "ev_power_kw", None))
+        age = _real_number(getattr(snapshot, "ev_power_age_seconds", None))
+        if (
+            not _fresh(power, now=now)
+            or not _fresh(status, now=now)
+            or _normalise(status.state) not in {"paused", "plugged in", "finished"}
+            or kw is None
+            or not 0 <= kw <= 0.05
+            or age is None
+            or not 0 <= age <= 60
+        ):
+            self._outage_zero_report = None
+            self._last_result = "Outage: independent zero-power proof pending"
+            return
+        report = power.last_reported
+        captured = getattr(snapshot, "timestamp", None)
+        if (
+            not isinstance(captured, datetime)
+            or captured.tzinfo is None
+            or abs((captured - report).total_seconds() - age) > 2.0
+        ):
+            self._outage_zero_report = None
+            return
+        if self._pause_requested_at is not None and (
+            report <= self._pause_requested_at
+            or mode.last_reported <= self._pause_requested_at
+        ):
+            return
+        if self._outage_zero_report is None:
+            self._outage_zero_report = report
+        elif (report - self._outage_zero_report).total_seconds() >= 20:
+            self._status["outage_pause_verified"] = True
+            self._last_result = "Outage pause: distinct zero-power reports verified"
+
     async def async_prepare(
         self,
         *,
@@ -203,7 +345,9 @@ class OhmeIdleHouseholdBridge:
     ) -> bool:
         """Return true only after TWO distinct fresh zero-power pause observations."""
         now = now or datetime.now(UTC)
-        self._status = {"eligible": eligible, "pause_verified": False}
+        self._status.update(eligible=eligible, pause_verified=False)
+        if self._outage_owned:
+            return False
         if not eligible:
             self._first_paused_at = None
             self._first_power_report_at = None
@@ -282,6 +426,27 @@ class OhmeIdleHouseholdBridge:
         self._last_result = "Two fresh paused/zero-power observations verified"
         return True
 
+    async def _cancel_outage_resume(self, *, now: datetime) -> None:
+        """Revoke a pending resume without releasing the pause obligation."""
+        self._outage_resume_requested_at = None
+        self._outage_zero_report = None
+        self._status["outage_pause_verified"] = False
+        self._pause_requested_at = None
+        self._outage_ownership_persisted = False
+        try:
+            await self._save()
+        except Exception:
+            # Revoking a pending resume is a safety action even when the
+            # storage backend is unavailable. Keep the in-memory obligation.
+            self._last_result = "Outage resume cancellation storage unavailable"
+        else:
+            self._outage_ownership_persisted = True
+        mode = self._valid_mode_state(now)
+        if mode is not None:
+            # A cached Paused mode may predate an in-flight resume command.
+            self._pause_requested_at = now
+            await self._set_mode("paused", mode)
+
     async def async_restore_if_safe(
         self,
         *,
@@ -289,11 +454,23 @@ class OhmeIdleHouseholdBridge:
         min_soc_entity: str | None,
         battery_soc: float | None,
         now: datetime | None = None,
+        outage_resume_allowed: bool = False,
     ) -> None:
         """Never unpause KEMS-owned Ohme while the physical floor is below SOC."""
-        if not self._owned or keep_paused:
+        if not self._owned:
             return
         now = now or datetime.now(UTC)
+        if self._outage_owned and (
+            keep_paused
+            or not outage_resume_allowed
+            or not self._outage_ownership_persisted
+        ):
+            if self._outage_resume_requested_at is not None:
+                await self._cancel_outage_resume(now=now)
+            self._last_result = "Outage pause retained until verified cheap grid hold"
+            return
+        if keep_paused:
+            return
         mode = self._valid_mode_state(now)
         floor_state = self._hass.states.get(min_soc_entity) if min_soc_entity else None
         floor = _real_number(floor_state.state if floor_state else None)
@@ -307,11 +484,40 @@ class OhmeIdleHouseholdBridge:
             or floor + 0.05 < soc
             or not _fresh(floor_state, now=now)
         ):
+            if self._outage_resume_requested_at is not None:
+                await self._cancel_outage_resume(now=now)
             self._last_result = (
                 "Ohme remains paused: restored physical MinSOC not yet proven"
             )
             return
-        if _normalise(mode.state) == "paused":
+        if self._outage_owned:
+            target = _normalise(self._previous_mode or "smart charge")
+            current = _normalise(mode.state)
+            requested = self._outage_resume_requested_at
+            if requested is not None:
+                if current == target and mode.last_reported > requested:
+                    pass  # Fresh matching readback; release below.
+                elif current == "paused" and (now - requested).total_seconds() >= 20:
+                    self._outage_resume_requested_at = now
+                    await self._save()
+                    await self._set_mode(target, mode)
+                    return
+                elif current not in {"paused", target}:
+                    await self._cancel_outage_resume(now=now)
+                    return
+                else:
+                    return
+            elif current != "paused":
+                return
+            elif target != "paused":
+                self._outage_resume_requested_at = now
+                await self._save()
+                await self._set_mode(target, mode)
+                return
+            # A pre-existing paused baseline requires no resume command.
+        elif _normalise(mode.state) == "paused" and (
+            _normalise(self._previous_mode or "smart charge") != "paused"
+        ):
             if not await self._set_mode(self._previous_mode or "smart charge", mode):
                 return
             observed = self._valid_mode_state(now)
@@ -321,6 +527,11 @@ class OhmeIdleHouseholdBridge:
         # Do not overwrite a manual user mode change, and only clear
         # ownership after physical FoxESS protection has been verified.
         self._owned = False
+        self._outage_owned = False
+        self._outage_ownership_persisted = False
+        self._outage_zero_report = None
+        self._outage_resume_requested_at = None
+        self._status["outage_pause_verified"] = False
         self._previous_mode = None
         self._first_paused_at = None
         self._first_power_report_at = None

@@ -21,10 +21,14 @@ from .const import (
     DOMAIN,
     STORAGE_NAMESPACE,
 )
+from .kems_core.cheap_grid_policy import (
+    observed_battery_power,
+    prospective_ev_site_import_kw,
+)
 
 STORAGE_VERSION = 1
 MAX_SAFE_SCAN_SECONDS = 120
-ASSUMED_OHME_MAX_CHARGE_KW = 7.4
+ASSUMED_OHME_MAX_CHARGE_KW = 7.6
 _EXPECTED_MODES = {"smart charge", "max charge", "paused"}
 _CONFIRMED_CHARGE_MODE_ENTITY = "select.ohme_epod_charge_mode"
 _HAPPY_HOUR_SENSOR = "sensor.kems_agile_happy_hour_plan"
@@ -143,6 +147,11 @@ class OhmeHappyHourController:
         self._last_command_at: str | None = None
         self._restore_attempts = 0
         self._status: dict[str, Any] = {}
+
+    @property
+    def previous_owned_mode(self) -> str | None:
+        """Retain the pre-boost mode if the outage pause owner takes over."""
+        return self._previous_mode if self._owned else None
 
     @property
     def status(self) -> dict[str, Any]:
@@ -306,6 +315,7 @@ class OhmeHappyHourController:
         scan_interval_seconds: int,
         emergency_stop: bool,
         foxess_control: dict[str, Any] | None = None,
+        external_pause_guard: bool = False,
     ) -> dict[str, Any]:
         enabled = bool(
             self._entry.options.get(
@@ -337,39 +347,79 @@ class OhmeHappyHourController:
             projected_home_grid_kw=float(
                 happy_hour.get("projected_non_ev_home_grid_kw") or 0.0
             ),
-            battery_charge_target_kw=float(happy_hour.get("charge_target_kw") or 0.0),
+            battery_charge_target_kw=float(
+                happy_hour.get("physical_charge_target_kw") or 0.0
+            ),
         )
 
         # Happy Hour EV charging is *additional site demand*, never an
         # independent permission. A generic Control plan and a reward ledger
         # cannot override absent battery protection or a rejected FoxESS write.
         foxess = foxess_control if isinstance(foxess_control, dict) else {}
-        battery_kw = _number(getattr(snapshot, "battery_power_kw", None))
-        ages = getattr(snapshot, "source_age_seconds", None)
-        ages = ages if isinstance(ages, dict) else {}
-        battery_age = _number(ages.get("battery_power_kw"))
-        battery_currently_safe = bool(
-            battery_kw is not None
-            and battery_kw <= 0.15
-            and battery_age is not None
-            and 0.0 <= battery_age <= 30.0
-            and "battery_power_kw" not in (getattr(snapshot, "stale_fields", ()) or ())
+        battery = observed_battery_power(snapshot, max_age_seconds=30.0)
+        battery_currently_safe = bool(battery is not None and battery[0] <= 0.15)
+        # Require the current independent 100% MinSOC readback even if the
+        # battery is full and no Force Charge is needed. A successful prior
+        # select service call alone is not a physical discharge hold.
+        verified_floor = bool(
+            foxess.get("happy_hour_house_grid_hold_authorised") is True
+            and foxess.get("commands_permitted") is True
+            and foxess.get("ev_restart_protective_floor_verified") is True
+            and foxess.get("observed_min_soc_on_grid") == 100.0
+            and foxess.get("last_verified_min_soc_on_grid") == 100.0
+            and foxess.get("effective_min_soc_on_grid") == 100.0
         )
         verified_grid_charge = bool(
-            foxess.get("happy_hour_charge_authorised") is True
-            and foxess.get("commands_permitted") is True
-            and foxess.get("decision_action") == "force_charge"
-            and foxess.get("last_applied_action") == "force_charge"
+            verified_floor
+            and (
+                (
+                    foxess.get("happy_hour_charge_authorised") is True
+                    and foxess.get("decision_action") == "force_charge"
+                    and foxess.get("last_applied_action") == "force_charge"
+                )
+                or (
+                    foxess.get("decision_action") == "self_use"
+                    and foxess.get("last_applied_action") == "self_use"
+                )
+            )
+        )
+        site_limit = _number(getattr(control, "site_import_limit_kw", None))
+        charge_kw = _number(happy_hour.get("physical_charge_target_kw"))
+        projected_home = _number(happy_hour.get("projected_non_ev_home_grid_kw"))
+        prospective_site = (
+            prospective_ev_site_import_kw(
+                snapshot,
+                battery_charge_target_kw=charge_kw,
+                maximum_ev_kw=ASSUMED_OHME_MAX_CHARGE_KW,
+                projected_home_kw=projected_home,
+            )
+            if charge_kw is not None and projected_home is not None
+            else None
         )
         if allow and not bool(getattr(control, "desired_ev_charging_allowed", False)):
             allow = False
             reason = "Main Happy Hour control has not authorised EV charging"
         if allow and not verified_grid_charge:
             allow = False
-            reason = "FoxESS grid-charging mode is not verified active"
+            reason = "FoxESS 100% grid discharge hold is not verified active"
         if allow and not battery_currently_safe:
             allow = False
             reason = "Battery is discharging or live battery power is unverified"
+        if allow and (
+            site_limit is None
+            or site_limit <= 0.0
+            or prospective_site is None
+            or prospective_site > site_limit
+            or getattr(control, "site_import_limit_exceeded", False)
+        ):
+            allow = False
+            reason = "Prospective EV boost site demand is unsafe or unverified"
+        if external_pause_guard:
+            allow = False
+            reason = "Ohme pause owner has priority over Happy Hour boost"
+        if allow and entity_id is None:
+            allow = False
+            reason = "Ohme charge-mode entity unavailable"
 
         if allow and entity_id is not None:
             if _normalise(observed_mode) == "max charge":
@@ -385,11 +435,17 @@ class OhmeHappyHourController:
                     else:
                         self._previous_mode = observed_mode
                         self._event_start = str(happy_hour.get("start") or "")
-                if allow and await self._async_set_mode(entity_id, "Max charge"):
+                if allow:
+                    # Save ownership before the remote write. A timeout or
+                    # restart can otherwise leave an accepted Max charge
+                    # command with no recorded restoration obligation.
                     self._owned = True
                     self._restore_attempts = 0
                     await self._async_save()
-        elif self._owned:
+                    if not await self._async_set_mode(entity_id, "Max charge"):
+                        allow = False
+                        reason = "Ohme Max charge command not confirmed"
+        elif self._owned and not external_pause_guard:
             await self._async_restore(entity_id)
 
         payload = {
@@ -402,6 +458,9 @@ class OhmeHappyHourController:
             "max_charge_allowed_this_scan": allow,
             "reason": reason,
             "reward_cap_guard_kwh": guard_kwh,
+            "prospective_site_import_kw": prospective_site,
+            "site_import_limit_kw": site_limit,
+            "verified_cheap_grid_hold": verified_floor,
             "last_command": self._last_command,
             "last_result": self._last_result,
             "last_command_at": self._last_command_at,
@@ -414,6 +473,6 @@ class OhmeHappyHourController:
         self._publish(payload)
         return payload
 
-    async def async_shutdown(self) -> None:
-        if self._owned:
+    async def async_shutdown(self, *, external_pause_guard: bool = False) -> None:
+        if self._owned and not external_pause_guard:
             await self._async_restore(self._charge_mode_entity())

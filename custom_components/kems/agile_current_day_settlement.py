@@ -190,6 +190,7 @@ def reconcile_current_day_settlements(
 
     settlements = _today_settlements(settled_half_hours, now)
     applied = 0
+    reward_model_slots_preserved = 0
     replay_matched_export = 0.0
     settled_battery_export = 0.0
     for slot in slots:
@@ -200,6 +201,13 @@ def reconcile_current_day_settlements(
             continue
         settlement = settlements.get(local_key)
         if settlement is None:
+            continue
+        if isinstance(slot.get("reward_model_routing"), dict):
+            # Old shadow rows may contain normal paid-period discharge from
+            # before the reward replay correction. The canonical replay owns
+            # the reward-covered (including mixed-boundary) slot as a whole.
+            # Do not reintroduce incompatible export or debit its model SOC.
+            reward_model_slots_preserved += 1
             continue
         hours = _slot_hours(slot)
         if hours is None:
@@ -235,6 +243,7 @@ def reconcile_current_day_settlements(
             "active": True,
             "applied": False,
             "settled_slots_applied": 0,
+            "reward_model_slots_preserved": reward_model_slots_preserved,
             "reason": "no completed current-day shadow slots matched the day replay",
             "export_accounting_source": SETTLEMENT_SOURCE,
             "import_accounting_source": REPLAY_SOURCE,
@@ -319,6 +328,13 @@ def reconcile_current_day_settlements(
             "settled_shadow_slots": applied,
         }
     )
+    # The reward preview is a counterfactual, never an account credit.
+    # Rebase it on the newly reconciled gross cost, not the old replay cost.
+    reward_preview = _number(agile.get("reward_model_refund_preview_pence"))
+    if reward_preview is not None:
+        agile["reward_model_net_cost_preview_pence"] = round(
+            energy_net - reward_preview, 2
+        )
     _reconcile_comparison(today)
 
     grid_balance = round(solar_export_kwh + accounted_battery_export, 3)
@@ -350,6 +366,7 @@ def reconcile_current_day_settlements(
         "active": True,
         "applied": True,
         "settled_slots_applied": applied,
+        "reward_model_slots_preserved": reward_model_slots_preserved,
         "completed_slots_accounted": len(completed),
         "grid_export_kwh": grid_export_kwh,
         "solar_export_kwh": solar_export_kwh,

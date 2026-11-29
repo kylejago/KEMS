@@ -49,6 +49,7 @@ def build_slot_flow(
     estimated_soc_percent: float | None,
     basis: str,
     scope: str = "full slot",
+    forecast_house_load_kwh: float | None = None,
 ) -> dict[str, Any]:
     """Return one reconciled Grid/Solar/Battery presentation record.
 
@@ -104,6 +105,15 @@ def build_slot_flow(
     return {
         "flow_basis": basis,
         "flow_scope": scope,
+        **(
+            {
+                "flow_forecast_house_kwh": round(forecast_house_load_kwh, 6),
+                "flow_forecast_solar_kwh": round(solar_generation, 6),
+                "flow_forecast_input_source": "canonical_today_slot_forecast",
+            }
+            if forecast_house_load_kwh is not None and scope == "full slot"
+            else {}
+        ),
         "flow_estimated_soc_percent": (
             round(float(estimated_soc_percent), 1)
             if _number(estimated_soc_percent) is not None

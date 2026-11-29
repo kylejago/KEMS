@@ -1,3 +1,12 @@
+## 0.9.0-alpha9.269
+
+- Share bounded whole-home grid supply and charge limits for confirmed regular cheap import and independently joined Happy Hours, including full-battery Self Use protection, EV-active charging cap and exact-window checks. Preserve the existing 15% export reserve, 10% household floor, 7 kW DNO ceiling, 14.5 kW site ceiling and commissioning vetoes.
+- Retain original FoxESS rollback settings for genuine release; verify active idle-policy handover independently and prevent stale regular overnight charge or outage-resume requests after the known tariff boundary.
+- Add passive read-only native FoxESS KH_133 poll/transfer evidence on the reviewed Modbus version, restart-safe grid-loss latch and shared Ohme pause ownership. Require independent recovery and protective floor evidence before automatic resume. Software protection is not a hardwired EV isolation interlock; live latency and hardware qualification remain outstanding.
+- Replay independently joined reward hours with the digital twin's own SOC and energy budget, preserve model routing through settlement/publication, retain historical booking identity across restarts and invalidate relevant replay cache inputs. Keep original physical observations; no fabricated historical balance.
+- Retain labelled estimated Octopus credits and a separate conservative model refund preview, withholding uncertain overlap. Supplier-confirmed credit retrieval is deferred. Existing gas estimates remain period-specific and quarantined when evidence conflicts. No unverified historical ledger adjustment.
+- Preserve automatic meter/price recovery, safe-first update window and existing optional component versions. See [release qualification and limitations](docs/alpha9269-development.md).
+
 ## 0.9.0-alpha9.268
 
 - Carry the booked Happy Hour exit SOC into contiguous subsequent display forecasts using the original model SOC changes; stop at missing or incompatible forecast evidence. No raw settlement, optimiser or physical control changes.

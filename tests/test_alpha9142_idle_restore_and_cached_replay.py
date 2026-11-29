@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 from datetime import date
 from math import isfinite
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from kems_core.agile_historical_replay_cache import HistoricalReplayCache
@@ -71,6 +73,7 @@ def test_idle_restore_gate_rejects_any_active_safety_or_energy_workflow():
         ("ev_hold_active", True),
         ("happy_hour_active", True),
         ("power_down_active", True),
+        ("active_policy_handoff", True),
     ):
         assert not gate(**{**_safe(), key: change}), key
 
@@ -175,3 +178,171 @@ def test_per_scan_rolling_and_live_hardware_paths_remain_unchanged():
     assert "runtime.ANALYSIS_REFRESH = timedelta(0)" in rolling
     assert "await self._agile_smart_export.async_update(" in coordinator
     assert "await self._foxess_control.async_update(" in coordinator
+
+
+def test_active_policy_handover_does_not_replay_external_backup_baseline():
+    gate = _predicate()
+    assert not gate(**_safe(), active_policy_handoff=True)
+    assert gate(**_safe(), active_policy_handoff=False)
+    source = (ROOT / "foxess_control_backend.py").read_text()
+    assert 'self._previous_work_mode == "Back-up"' in source
+    assert "active_policy_handoff=active_policy_handoff" in source
+    assert "and _commissioning_restore_readback_matches(" in source
+    assert "active_daytime_policy_handoff_verified" in source
+
+
+def test_pending_restore_survives_restart_without_changing_original_baseline():
+    code = (ROOT / "foxess_control_backend.py").read_text()
+    backend = next(
+        node
+        for node in ast.parse(code).body
+        if isinstance(node, ast.ClassDef)
+        and any(
+            isinstance(method, ast.AsyncFunctionDef) and method.name == "_async_restore"
+            for method in node.body
+        )
+    )
+    methods = [
+        node
+        for node in backend.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name in {"async_setup", "_async_save"}
+    ]
+    ns = {
+        "_number": lambda v: float(v) if v is not None else None,
+        "_LOCAL_WORK_MODES": {"Self Use", "Back-up"},
+        "_PAID_EXPORT_PROOF_PROTOCOL": "test-protocol",
+    }
+    exec(compile(ast.Module(body=methods, type_ignores=[]), "<store>", "exec"), ns)
+    saved = {
+        "owned": True,
+        "commissioning_restore_pending": True,
+        "previous_work_mode": "Back-up",
+        "previous_min_soc_on_grid": 100.0,
+        "paid_export_proof_protocol": "test-protocol",
+    }
+
+    async def load():
+        return dict(saved)
+
+    async def save(payload):
+        saved.update(payload)
+
+    instance = SimpleNamespace(_store=SimpleNamespace(async_load=load, async_save=save))
+    asyncio.run(ns["async_setup"](instance))
+    assert instance._commissioning_restore_pending is True
+    assert instance._previous_work_mode == "Back-up"
+    assert instance._previous_min_soc_on_grid == 100.0
+    asyncio.run(ns["_async_save"](instance))
+    assert saved["commissioning_restore_pending"] is True
+    saved["owned"] = False
+    asyncio.run(ns["async_setup"](instance))
+    assert instance._commissioning_restore_pending is False
+
+
+def test_reviewed_idle_handoff_preserves_baseline_and_finished_ev_reserve():
+    source = (ROOT / "foxess_control_backend.py").read_text()
+    assignment = next(
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "active_policy_handoff"
+            for target in node.targets
+        )
+    )
+    predicate = compile(ast.Expression(assignment.value), "<handoff>", "eval")
+
+    def allowed(**updates):
+        state = SimpleNamespace(
+            _commissioning_restore_pending=True,
+            _owned=True,
+            _last_applied_action="self_use",
+            _previous_work_mode="Back-up",
+            _previous_min_soc_on_grid=100.0,
+            _previous_export_power_limit_w=6400.0,
+            _previous_force_discharge_power_kw=5.0,
+        )
+        decision = SimpleNamespace(
+            commands_permitted=True,
+            action="self_use",
+            reason="Paid-export idle Self Use is inside the bounded live scope",
+            min_soc_on_grid_percent=15.0,
+        )
+        control = SimpleNamespace(
+            plan_safe=True,
+            data_fresh=True,
+            grid_available=True,
+            island_mode_active=False,
+            eps_critical=False,
+            site_import_limit_exceeded=False,
+            ev_grid_guard_status="inactive",
+            desired_battery_export_power_kw=0.0,
+        )
+        snapshot = SimpleNamespace(
+            saving_session_active=False,
+            ev_connected=False,
+            ev_charging=False,
+            ev_power_kw=0.0,
+            ev_power_age_seconds=5,
+            stale_fields=(),
+        )
+        ns = {
+            "_number": lambda value: (
+                float(value) if value is not None and isfinite(float(value)) else None
+            ),
+            "self": state,
+            "decision": decision,
+            "control": control,
+            "snapshot": snapshot,
+            "ev_status_state": SimpleNamespace(state="unplugged"),
+            "ev_connected": False,
+            "no_paid_export_mode": False,
+            "commissioning_export_test": False,
+            "force_restore": False,
+            "cheap_period_confirmed": False,
+            "power_down_export_authorised": False,
+            "happy_hour_charge_authorised": False,
+            "happy_hour_house_grid_hold_authorised": False,
+            "hold_only_ev_active": False,
+            "ev_hold_source_grace_active": False,
+            "ev_hold_floor_percent": None,
+            "minimum_min_soc_on_grid": 10.0,
+            "effective_export_limit_kw": 7.0,
+            "coordinator": SimpleNamespace(
+                settings=SimpleNamespace(control=SimpleNamespace(max_discharge_kw=7.0))
+            ),
+        }
+        for field, value in updates.items():
+            if "." in field:
+                name, attr = field.split(".", 1)
+                setattr(ns[name], attr, value)
+            else:
+                ns[field] = value
+        return eval(predicate, ns)
+
+    assert allowed()
+    assert allowed(
+        **{"self._previous_work_mode": "Self Use", "self._previous_min_soc_on_grid": 15}
+    )
+    finished = {
+        "ev_status_state.state": "finished",
+        "snapshot.ev_connected": True,
+        "ev_connected": True,
+    }
+    assert allowed(**finished)
+    assert not allowed(**finished, **{"decision.min_soc_on_grid_percent": 10})
+    for field, value in (
+        ("self._previous_work_mode", "Feed-in First"),
+        ("self._previous_min_soc_on_grid", 5),
+        ("self._previous_export_power_limit_w", 14500),
+        ("snapshot.ev_power_age_seconds", 91),
+        ("snapshot.ev_charging", True),
+        ("ev_status_state.state", "unknown"),
+        ("control.grid_available", False),
+        ("force_restore", True),
+        ("cheap_period_confirmed", True),
+        ("happy_hour_house_grid_hold_authorised", True),
+        ("power_down_export_authorised", True),
+    ):
+        assert not allowed(**{field: value}), field

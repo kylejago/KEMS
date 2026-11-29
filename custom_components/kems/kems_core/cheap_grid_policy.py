@@ -1,0 +1,283 @@
+"""Shared cheap-period intent and power limits, independent of tariff authority.
+
+Callers must independently establish the current window, physical telemetry,
+site safety and permission to charge or hold. A zero charging target does not
+end an authorised household grid hold. This module performs no hardware I/O.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime
+from math import isfinite
+from typing import Any
+
+EV_CHEAP_BATTERY_CHARGE_CAP_KW = 5.0
+EV_CHEAP_GRID_IMPORT_RESERVE_KW = 0.75
+
+
+def regular_cheap_window_expired(snapshot: Any, *, now: datetime) -> bool:
+    """Reject an elapsed resolved regular window, not an Intelligent extra.
+
+    The resolver supplies the regular schedule's actual end for off_peak=True.
+    A missing legacy boundary is not fabricated and the independent
+    Intelligent/Happy Hour paths keep their own authority checks.
+    """
+    end = getattr(snapshot, "offpeak_end", None)
+    return bool(
+        getattr(snapshot, "off_peak", None) is True
+        and isinstance(end, datetime)
+        and end.tzinfo is not None
+        and end.utcoffset() is not None
+        and now.tzinfo is not None
+        and now.utcoffset() is not None
+        and now.timestamp() >= end.timestamp()
+    )
+
+
+def limited_cheap_charge_kw(
+    requested_kw: float,
+    max_charge_kw: float,
+    site_limit_kw: float,
+    non_charge_demand_kw: float,
+    *,
+    observed_grid_kw: float,
+    ev_active: bool,
+    reserve_kw: float,
+) -> float:
+    """Bound a new charge request; never add existing charge to CT demand."""
+    values = (
+        requested_kw,
+        max_charge_kw,
+        site_limit_kw,
+        non_charge_demand_kw,
+        observed_grid_kw,
+        reserve_kw,
+    )
+    if any(not isfinite(value) or value < 0.0 for value in values):
+        return 0.0
+    if observed_grid_kw > site_limit_kw + 0.001:
+        return 0.0
+    if ev_active:
+        max_charge_kw = min(max_charge_kw, EV_CHEAP_BATTERY_CHARGE_CAP_KW)
+        reserve_kw = max(reserve_kw, EV_CHEAP_GRID_IMPORT_RESERVE_KW)
+    return min(
+        requested_kw,
+        max_charge_kw,
+        max(site_limit_kw - non_charge_demand_kw - reserve_kw, 0.0),
+    )
+
+
+def apply_verified_cheap_grid_hold(
+    control: Any, *, charge_kw: float, hold_authorised: bool
+) -> Any:
+    """Project common whole-bus intent, without granting write authority."""
+    if not hold_authorised:
+        return control
+    charge = max(charge_kw, 0.0) if isfinite(charge_kw) else 0.0
+    return replace(
+        control,
+        desired_min_soc_percent=100.0,
+        desired_work_mode="Force Charge" if charge > 0.001 else "Self Use",
+        desired_charge_power_kw=charge,
+        desired_battery_to_home_power_kw=0.0,
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=0.0,
+        desired_grid_export_allowed=False,
+    )
+
+
+def _finite_number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if isfinite(result) else None
+
+
+def native_poll_observation(snapshot: Any, field: str) -> tuple[float, float] | None:
+    """Use only the explicitly reviewed, matching native telemetry proof."""
+    evidence = getattr(snapshot, "native_poll_evidence", None)
+    if (
+        not isinstance(evidence, dict)
+        or evidence.get("source") != "foxess_modbus_1.16.0_KH_133"
+        or field in (getattr(snapshot, "stale_fields", ()) or ())
+    ):
+        return None
+    values = evidence.get("values")
+    timestamp = getattr(snapshot, "timestamp", None)
+    try:
+        completed = datetime.fromisoformat(evidence.get("completed_at", ""))
+    except (TypeError, ValueError):
+        return None
+    if (
+        not isinstance(values, dict)
+        or not isinstance(timestamp, datetime)
+        or timestamp.tzinfo is None
+        or completed.tzinfo is None
+    ):
+        return None
+    value = _finite_number(values.get(field))
+    actual = _finite_number(getattr(snapshot, field, None))
+    age = _finite_number(evidence.get("oldest_observation_age_seconds"))
+    if (
+        value is None
+        or actual is None
+        or age is None
+        or not 0 <= age <= 60
+        or not 0 <= (timestamp - completed).total_seconds() <= age + 0.001
+        or abs(value - actual) > (0.0 if field == "battery_soc" else 0.05)
+    ):
+        return None
+    return value, age
+
+
+def physical_source_age(snapshot: Any, field: str) -> float | None:
+    """Actual source report or a separately bounded native poll observation."""
+    ages = getattr(snapshot, "source_age_seconds", None)
+    raw = _finite_number(ages.get(field)) if isinstance(ages, dict) else None
+    native = native_poll_observation(snapshot, field)
+    if native is not None:
+        return min(raw, native[1]) if raw is not None and raw >= 0 else native[1]
+    return raw
+
+
+def observed_battery_power(
+    snapshot: Any, *, max_age_seconds: float = 90.0
+) -> tuple[float, float] | None:
+    """Return direct power evidence or a matching fresh native V/I pair.
+
+    The second element is the oldest actual report contributing to this
+    observation, not a replacement invbatpower timestamp. The provider checks
+    same-device/config-entry provenance and unit identity before publishing
+    the pair. A sibling heartbeat alone is insufficient for this calculation.
+    """
+    stale = set(getattr(snapshot, "stale_fields", ()) or ())
+    ages = getattr(snapshot, "source_age_seconds", None)
+    if "battery_power_kw" in stale or not isinstance(ages, dict):
+        return None
+    power = _finite_number(getattr(snapshot, "battery_power_kw", None))
+    raw_age = _finite_number(ages.get("battery_power_kw"))
+    if power is None:
+        return None
+    native = native_poll_observation(snapshot, "battery_power_kw")
+    if (
+        native is not None
+        and native[1] <= max_age_seconds
+        and (raw_age is None or raw_age < 0.0 or native[1] < raw_age)
+    ):
+        return native
+    if raw_age is None or raw_age < 0.0:
+        return None
+    if raw_age <= max_age_seconds:
+        return power, raw_age
+    pair = getattr(snapshot, "battery_power_corroboration", None)
+    if not isinstance(pair, dict):
+        return None
+    component = _finite_number(pair.get("component_power_kw"))
+    voltage_age = _finite_number(pair.get("voltage_report_age_seconds"))
+    current_age = _finite_number(pair.get("current_report_age_seconds"))
+    if (
+        component is None
+        or voltage_age is None
+        or current_age is None
+        or not 0.0 <= voltage_age <= max_age_seconds
+        or not 0.0 <= current_age <= max_age_seconds
+        or abs(voltage_age - current_age) > 30.0
+        or abs(component - power) > max(0.1, abs(power) * 0.05)
+        or component * power < 0.0
+    ):
+        return None
+    return component, max(voltage_age, current_age)
+
+
+def bounded_reward_charge_kw(
+    site_charge_kw: float,
+    physical_headroom_kwh: float,
+    reward_remaining_kwh: float,
+    reserved_home_and_ev_kwh: float,
+) -> float:
+    """Use the cheap-period ceiling until the next conservative energy guard.
+
+    A reward hour is a kWh budget, not an instruction to spread battery
+    charging evenly over every remaining minute. Retain 0.25 kWh of meter
+    margin, the non-charge reserve, and at least three minutes of physical
+    headroom. No credit for future discharge or optimistic battery efficiency.
+    """
+    values = (
+        site_charge_kw,
+        physical_headroom_kwh,
+        reward_remaining_kwh,
+        reserved_home_and_ev_kwh,
+    )
+    if any(not isfinite(value) or value < 0.0 for value in values):
+        return 0.0
+    guard_hours = 0.05
+    return min(
+        site_charge_kw,
+        physical_headroom_kwh / guard_hours,
+        max(reward_remaining_kwh - reserved_home_and_ev_kwh - 0.25, 0.0) / guard_hours,
+    )
+
+
+def prospective_ev_site_import_kw(
+    snapshot: Any,
+    *,
+    battery_charge_target_kw: float,
+    maximum_ev_kw: float,
+    projected_home_kw: float,
+) -> float | None:
+    """Conservative bound before starting or continuing a discretionary EV boost.
+
+    The current CT already includes current EV and battery import. Test
+    incremental EV demand against CT independently of the projected load
+    sum. Subtract existing EV from house load only if its membership has
+    been independently established. No optimistic credit for future solar
+    generation, and no inferred charging power from a stale report.
+    """
+    stale = set(getattr(snapshot, "stale_fields", ()) or ())
+    if {"house_load_kw", "grid_import_kw", "ev_power_kw"} & stale:
+        return None
+    house = _finite_number(getattr(snapshot, "house_load_kw", None))
+    grid = _finite_number(getattr(snapshot, "grid_import_kw", None))
+    ev = _finite_number(getattr(snapshot, "ev_power_kw", None))
+    ev_age = _finite_number(getattr(snapshot, "ev_power_age_seconds", None))
+    house_age = physical_source_age(snapshot, "house_load_kw")
+    grid_age = physical_source_age(snapshot, "grid_import_kw")
+    battery = observed_battery_power(snapshot, max_age_seconds=30.0)
+    values = (
+        house,
+        grid,
+        ev,
+        battery_charge_target_kw,
+        maximum_ev_kw,
+        projected_home_kw,
+    )
+    if (
+        any(v is None or not isfinite(v) or v < 0.0 for v in values)
+        or any(a is None or not 0 <= a <= 30.0 for a in (house_age, grid_age, ev_age))
+        or battery is None
+        or battery[0] > 0.15
+    ):
+        return None
+    if (
+        max(house_age, grid_age, ev_age, battery[1])
+        - min(house_age, grid_age, ev_age, battery[1])
+        > 15.0
+    ):
+        return None
+    if getattr(snapshot, "ev_load_in_house_load", None) is True:
+        if ev > house + 0.05:
+            return None
+        house = max(house - ev, 0.0)
+    ev_max = max(maximum_ev_kw, ev)
+    charge = max(battery_charge_target_kw, -battery[0], 0.0)
+    return (
+        max(
+            grid + max(ev_max - ev, 0.0),
+            max(house, projected_home_kw) + charge + ev_max,
+        )
+        + EV_CHEAP_GRID_IMPORT_RESERVE_KW
+    )

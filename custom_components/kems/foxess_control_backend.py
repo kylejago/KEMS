@@ -30,6 +30,7 @@ from .foxess_modbus_contract import (
     FOXESS_MODBUS_REVIEWED_VERSIONS,
     foxess_modbus_version_is_reviewed,
 )
+from .kems_core.cheap_grid_policy import regular_cheap_window_expired
 from .kems_core.control_write_authority import (
     FoxESSControlDecision,
     assess_foxess_control_write_authority,
@@ -38,6 +39,10 @@ from .kems_core.control_write_authority import (
     should_freeze_owned_ev_hold,
 )
 from .kems_core.foxess_ac_balance import paid_export_stage_ct_conflict
+from .kems_core.grid_transfer_guard import (
+    native_grid_recovery_verified,
+    physical_grid_dispatch_blocked,
+)
 from .ohme_idle_household_bridge import (
     OhmeIdleHouseholdBridge,
     household_bridge_eligible,
@@ -408,6 +413,7 @@ def _idle_pending_restore_safe(
     ev_hold_active: bool,
     happy_hour_active: bool,
     power_down_active: bool,
+    active_policy_handoff: bool = False,
 ) -> bool:
     """Retry persisted FoxESS rollback only in a genuine idle Self Use window.
 
@@ -430,6 +436,7 @@ def _idle_pending_restore_safe(
         and not ev_hold_active
         and not happy_hour_active
         and not power_down_active
+        and not active_policy_handoff
     )
 
 
@@ -475,6 +482,33 @@ class FoxESSControlBackend:
     def status(self) -> dict[str, Any]:
         return dict(self._status)
 
+    @property
+    def ohme_pause_owned(self) -> bool:
+        return self._ohme_idle_bridge.owned
+
+    @property
+    def ohme_outage_pause_owned(self) -> bool:
+        return self._ohme_idle_bridge.outage_owned
+
+    async def async_ohme_outage_pause(
+        self,
+        *,
+        snapshot: Any,
+        entities: Any,
+        happy_hour_previous_mode: str | None,
+    ) -> None:
+        await self._ohme_idle_bridge.async_outage_pause(
+            snapshot=snapshot,
+            ev_status_entity=entities.ev_status,
+            ev_power_entity=entities.ev_power_kw,
+            happy_hour_previous_mode=happy_hour_previous_mode,
+            resume_window_open=(
+                snapshot.cheap_period_confirmed
+                and not regular_cheap_window_expired(snapshot, now=datetime.now(UTC))
+                and native_grid_recovery_verified(snapshot, now=datetime.now(UTC))
+            ),
+        )
+
     async def async_setup(self) -> None:
         # Existing isolated backend tests supply a partial mock, not __init__.
         bridge = getattr(self, "_ohme_idle_bridge", None)
@@ -483,6 +517,11 @@ class FoxESSControlBackend:
         data = await self._store.async_load()
         if isinstance(data, dict):
             self._owned = bool(data.get("owned"))
+            # Preserve an interrupted restore across restart. A restart
+            # never upgrades optimistic readback into physical verification.
+            self._commissioning_restore_pending = bool(
+                self._owned and data.get("commissioning_restore_pending") is True
+            )
             previous_mode = data.get("previous_work_mode")
             self._previous_work_mode = (
                 str(previous_mode) if previous_mode in _LOCAL_WORK_MODES else None
@@ -534,6 +573,9 @@ class FoxESSControlBackend:
         await self._store.async_save(
             {
                 "owned": self._owned,
+                "commissioning_restore_pending": bool(
+                    getattr(self, "_commissioning_restore_pending", False)
+                ),
                 "previous_work_mode": self._previous_work_mode,
                 "previous_min_soc_on_grid": self._previous_min_soc_on_grid,
                 "previous_force_discharge_power_kw": (
@@ -1116,6 +1158,8 @@ class FoxESSControlBackend:
     async def async_shutdown(self, coordinator: Any) -> None:
         """Restore FoxESS protection before resuming a KEMS-paused Ohme."""
         min_soc_entity: str | None = None
+        # Unloading must not resume a charger during a latched grid transfer.
+        keep_paused = physical_grid_dispatch_blocked(coordinator.data.snapshot)
         if not self._owned:
             shadow = build_foxess_command_shadow_snapshot(
                 self._hass,
@@ -1126,7 +1170,7 @@ class FoxESSControlBackend:
                 self._binding_entities(shadow), "min_soc_on_grid"
             )
             await self._ohme_idle_bridge.async_restore_if_safe(
-                keep_paused=False,
+                keep_paused=keep_paused,
                 min_soc_entity=min_soc_entity,
                 battery_soc=coordinator.data.snapshot.battery_soc,
             )
@@ -1168,7 +1212,7 @@ class FoxESSControlBackend:
                 "upstream_watchdog_fallback": True,
             }
         await self._ohme_idle_bridge.async_restore_if_safe(
-            keep_paused=False,
+            keep_paused=keep_paused,
             min_soc_entity=min_soc_entity,
             battery_soc=coordinator.data.snapshot.battery_soc,
         )
@@ -1463,6 +1507,18 @@ class FoxESSControlBackend:
             ev_status_entity=getattr(coordinator.entities, "ev_status", None),
             ev_power_entity=getattr(coordinator.entities, "ev_power_kw", None),
         )
+        # A resolved regular tariff snapshot can expire while reporting,
+        # commissioning and the charger bridge await I/O.
+
+        def regular_window_expired():
+            return bool(
+                cheap_period_confirmed
+                and not happy_hour_charge_authorised
+                and not happy_hour_house_grid_hold_authorised
+                and regular_cheap_window_expired(snapshot, now=datetime.now(UTC))
+            )
+
+        expired_regular_window = regular_window_expired()
         household_floor_authorised = False
         regular_daytime_floor_authorised = False
         ev_restart_floor_target: float | None = None
@@ -1531,6 +1587,9 @@ class FoxESSControlBackend:
                     "ev_battery_hold_ohme_brief_pause",
                 }
             ),
+            # Preserve the existing no-write EV protection on genuine
+            # readiness loss. Expiry must not itself release a protected
+            # charger to an old lower floor without a safe command path.
             force_charge_hold_authorised=True,
             site_import_limit_exceeded=bool(control.site_import_limit_exceeded),
             eps_critical=bool(control.eps_critical),
@@ -1549,6 +1608,7 @@ class FoxESSControlBackend:
             == "Self Use"
             and cheap_period_confirmed
             and snapshot.off_peak is True
+            and not expired_regular_window
             and "off_peak" not in snapshot.tariff_stale_fields
             and not snapshot.saving_session_active
             and not happy_hour_charge_authorised
@@ -1599,12 +1659,130 @@ class FoxESSControlBackend:
             and bool(control.grid_available)
         )
 
+        # A normal paid-policy handover is not a relinquishment of ownership.
+        # In the field, an old Back-up/100% restore target was replayed after
+        # preparation export even though live paid idle Self Use was authorised.
+        # Keep that original external baseline for a genuine release, but do
+        # not reapply it while the current reviewed daytime policy owns control.
+        ev_status_id = getattr(
+            getattr(coordinator, "entities", None), "ev_status", None
+        )
+        ev_status_state = (
+            self._hass.states.get(ev_status_id)
+            if isinstance(ev_status_id, str) and ev_status_id
+            else None
+        )
+        active_policy_handoff = bool(
+            self._commissioning_restore_pending
+            and self._owned
+            and self._last_applied_action == "self_use"
+            and (
+                self._previous_work_mode == "Back-up"
+                or self._previous_work_mode == "Self Use"
+            )
+            and _number(self._previous_min_soc_on_grid) is not None
+            and 10.0 <= self._previous_min_soc_on_grid <= 100.0
+            and not no_paid_export_mode
+            and not commissioning_export_test
+            and not force_restore
+            and not cheap_period_confirmed
+            and not power_down_export_authorised
+            and not snapshot.saving_session_active
+            and not happy_hour_charge_authorised
+            and not happy_hour_house_grid_hold_authorised
+            and not hold_only_ev_active
+            and not ev_hold_source_grace_active
+            and ev_hold_floor_percent is None
+            and decision.commands_permitted
+            and decision.action == "self_use"
+            and decision.reason
+            == "Paid-export idle Self Use is inside the bounded live scope"
+            and decision.min_soc_on_grid_percent is not None
+            and 10.0 <= decision.min_soc_on_grid_percent <= 15.0
+            and control.plan_safe
+            and control.data_fresh
+            and control.grid_available
+            and not control.island_mode_active
+            and not control.eps_critical
+            and not control.site_import_limit_exceeded
+            and control.ev_grid_guard_status == "inactive"
+            and control.desired_battery_export_power_kw <= 0.001
+            and ev_status_state is not None
+            and (
+                (
+                    str(ev_status_state.state).strip().lower()
+                    in {"unplugged", "disconnected"}
+                    and ev_connected is False
+                    and snapshot.ev_connected is False
+                )
+                or (
+                    str(ev_status_state.state).strip().lower()
+                    in {"finished", "completed"}
+                    and ev_connected is True
+                    and snapshot.ev_connected is True
+                    and decision.min_soc_on_grid_percent == 15.0
+                )
+            )
+            and snapshot.ev_charging is False
+            and _number(snapshot.ev_power_kw) is not None
+            and abs(float(snapshot.ev_power_kw)) <= 0.05
+            and snapshot.ev_power_age_seconds is not None
+            and 0 <= snapshot.ev_power_age_seconds <= 90
+            and "ev_power_kw" not in snapshot.stale_fields
+            and minimum_min_soc_on_grid is not None
+            and minimum_min_soc_on_grid <= 10.05
+            and effective_export_limit_kw is not None
+            and self._previous_export_power_limit_w is not None
+            and 0.0
+            <= self._previous_export_power_limit_w
+            <= effective_export_limit_kw * 1000.0
+            and self._previous_force_discharge_power_kw is not None
+            and 0.0
+            <= self._previous_force_discharge_power_kw
+            <= coordinator.settings.control.max_discharge_kw
+        )
+        active_policy_handoff_verified = False
+
         if paid_activation_baseline_blocked:
             self._last_write_result = (
                 "Paid Agile blocked: stored Feed-in First rollback baseline "
                 "cannot be safely verified against the live KH7"
             )
             reason = self._last_write_result
+            decision = FoxESSControlDecision(
+                backend_available=decision.backend_available,
+                commands_permitted=False,
+                action="none",
+                reason=reason,
+            )
+        elif (
+            regular_window_expired()
+            and decision.commands_permitted
+            and decision.action in {"self_use", "force_charge"}
+            and not force_restore
+            and not commissioning_export_test
+            and not power_down_export_authorised
+        ):
+            # Do not start a new command from the expired plan, or restore
+            # an old lower EV-protective floor. Stop only a currently observed,
+            # KEMS-owned Force Charge, then ask for a fresh normal policy.
+            expired_regular_window = True
+            work_mode_entity = self._entity_id(entities, "work_mode")
+            if (
+                self._owned
+                and work_mode_entity is not None
+                and (entities.get("work_mode") or {}).get("normalised_observation")
+                == "Force Charge"
+            ):
+                applied = bool(
+                    await self._async_select(work_mode_entity, "Self Use", writes)
+                    and await self._async_wait_state(work_mode_entity, "Self Use")
+                )
+                if applied:
+                    self._last_applied_action = "self_use"
+                    await self._async_save()
+            reason = "Regular cheap window expired; fresh policy required"
+            self._last_write_result = reason
             decision = FoxESSControlDecision(
                 backend_available=decision.backend_available,
                 commands_permitted=False,
@@ -1666,6 +1844,7 @@ class FoxESSControlBackend:
                 power_down_export_authorised
                 or getattr(snapshot, "saving_session_active", False)
             ),
+            active_policy_handoff=active_policy_handoff,
         ):
             # Restoration previously started (e.g. at the end of a physical
             # Force Discharge), but commissioning resumed normal Self Use before
@@ -1896,6 +2075,14 @@ class FoxESSControlBackend:
                         # Reuse the existing independent floor-readback and
                         # no-rollback handover path even with no EV connected.
                         ev_restart_floor_target = 100.0
+                    if (
+                        happy_hour_house_grid_hold_authorised
+                        and decision.action in {"self_use", "force_charge"}
+                        and decision.min_soc_on_grid_percent == 100.0
+                    ):
+                        # Use the same independently verified 100% floor path
+                        # for both whole-home cheap periods, including full SOC.
+                        ev_restart_floor_target = 100.0
                     if ev_restart_floor_target is not None:
                         effective_min_soc = max(
                             float(effective_min_soc or 0.0),
@@ -2050,17 +2237,43 @@ class FoxESSControlBackend:
                         and decision.action == "force_charge"
                         and decision.force_charge_power_kw is not None
                     ):
-                        power_ok = await self._async_number(
-                            charge_power_entity,
-                            float(decision.force_charge_power_kw),
-                            writes,
-                        )
-                        if power_ok:
+                        power_ok = False
+                        if not regular_window_expired():
+                            power_ok = await self._async_number(
+                                charge_power_entity,
+                                float(decision.force_charge_power_kw),
+                                writes,
+                            )
+                        if power_ok and not regular_window_expired():
                             action_ok = await self._async_select(
                                 work_mode_entity,
                                 "Force Charge",
                                 writes,
                             )
+                        if regular_window_expired():
+                            # A number/mode service or floor readback may have
+                            # crossed the boundary. Keep the protective floor
+                            # and leave Force Charge before replanning.
+                            expired_regular_window = True
+                            action_ok = bool(
+                                await self._async_select(
+                                    work_mode_entity, "Self Use", writes
+                                )
+                                and await self._async_wait_state(
+                                    work_mode_entity, "Self Use"
+                                )
+                            )
+                            reason = (
+                                "Regular cheap window expired; fresh policy required"
+                            )
+                            decision = FoxESSControlDecision(
+                                backend_available=decision.backend_available,
+                                commands_permitted=action_ok,
+                                action="self_use",
+                                reason=reason,
+                                min_soc_on_grid_percent=effective_min_soc,
+                            )
+                            self._last_write_result = reason
                     elif (
                         min_soc_ok
                         and decision.action == "force_discharge"
@@ -2198,7 +2411,41 @@ class FoxESSControlBackend:
                                     UTC
                                 ).isoformat()
                                 await self._async_save()
-                        if household_floor_transition and household_floor_verified:
+                        if active_policy_handoff:
+                            # Complete only a policy handover, never replace
+                            # the original external rollback baseline. Require
+                            # the separate pre-write physical readback cycle.
+                            paid_settings_ok = (
+                                await self._async_restore_paid_export_settings(
+                                    entities, writes
+                                )
+                            )
+                            active_policy_handoff_verified = bool(
+                                paid_settings_ok
+                                and effective_min_soc is not None
+                                and _commissioning_restore_readback_matches(
+                                    entities,
+                                    work_mode="Self Use",
+                                    min_soc_on_grid=effective_min_soc,
+                                    force_discharge_power_kw=(
+                                        self._previous_force_discharge_power_kw
+                                    ),
+                                    export_power_limit_w=(
+                                        self._previous_export_power_limit_w
+                                    ),
+                                )
+                            )
+                            if active_policy_handoff_verified:
+                                self._commissioning_restore_pending = False
+                                await self._async_save()
+                        if active_policy_handoff:
+                            self._last_write_result = (
+                                "Active daytime Self Use handover physically verified"
+                                if active_policy_handoff_verified
+                                else "Active daytime Self Use handover awaits "
+                                "separate physical readback"
+                            )
+                        elif household_floor_transition and household_floor_verified:
                             self._last_write_result = (
                                 "Alpha9.188 household-only 10% Min SoC "
                                 "(On Grid) physically verified in Self Use"
@@ -2246,7 +2493,8 @@ class FoxESSControlBackend:
                         # erasing an asynchronously accepted 10% command.
                         # Mode verification failures still use safe rollback.
                         if ev_restart_floor_target is None and not (
-                            household_floor_transition and household_mode_verified
+                            expired_regular_window
+                            or (household_floor_transition and household_mode_verified)
                         ):
                             await self._async_restore(
                                 entities,
@@ -2264,6 +2512,29 @@ class FoxESSControlBackend:
                         # current hardware state and retry on a later scan.
 
         # Hardware floor must be raised and read back BEFORE resuming Ohme.
+        # An outage-owned pause has a stronger release gate than idle bridging.
+        outage_resume_allowed = bool(
+            cheap_period_confirmed
+            and not regular_cheap_window_expired(snapshot, now=datetime.now(UTC))
+            and control.grid_available
+            and not control.island_mode_active
+            and native_grid_recovery_verified(snapshot, now=datetime.now(UTC))
+            and control.data_fresh
+            and control.plan_safe
+            and control.desired_ev_charging_allowed
+            and not snapshot.saving_session_active
+            and not power_down_export_authorised
+            and not coordinator.settings.control.emergency_stop
+            and decision.commands_permitted
+            and applied
+            and decision.action in {"self_use", "force_charge"}
+            and observed_min_soc == 100.0
+            and self._last_verified_min_soc_on_grid == 100.0
+            and (
+                self._ohme_idle_bridge.status.get("outage_pause_verified") is True
+                or self._ohme_idle_bridge.status.get("outage_resume_pending") is True
+            )
+        )
         await self._ohme_idle_bridge.async_restore_if_safe(
             keep_paused=(
                 bridge_candidate
@@ -2273,6 +2544,7 @@ class FoxESSControlBackend:
             ),
             min_soc_entity=min_soc_entity_id,
             battery_soc=snapshot.battery_soc,
+            outage_resume_allowed=outage_resume_allowed,
         )
 
         if not self._paid_export_live_proven and (
@@ -2303,7 +2575,12 @@ class FoxESSControlBackend:
             "commissioning_export_test": bool(commissioning_export_test),
             "force_restore_requested": bool(force_restore),
             "export_authority_active": export_authority_active,
-            "cheap_period_confirmed": bool(cheap_period_confirmed),
+            "cheap_period_confirmed": bool(
+                cheap_period_confirmed and not regular_window_expired()
+            ),
+            "regular_cheap_window_expired": bool(
+                expired_regular_window or regular_window_expired()
+            ),
             "ev_restart_protective_floor_target": ev_restart_floor_target,
             "ev_restart_protective_floor_verified": ev_restart_floor_verified,
             "household_only_floor_requested": household_floor_transition,
@@ -2374,6 +2651,8 @@ class FoxESSControlBackend:
             "previous_work_mode": self._previous_work_mode,
             "previous_min_soc_on_grid": self._previous_min_soc_on_grid,
             "baseline_repair_applied": baseline_repair_applied,
+            "active_daytime_policy_handoff": active_policy_handoff,
+            "active_daytime_policy_handoff_verified": active_policy_handoff_verified,
             "baseline_repair_from_min_soc_on_grid": (
                 baseline_before_repair if baseline_repair_applied else None
             ),

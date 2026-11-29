@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from kems_core import ControlState, Snapshot
+from kems_core import ControlState, SimulationConfig, SimulationState, Snapshot
 from kems_core.control_write_authority import (
     assess_foxess_control_write_authority,
     resolve_live_min_soc_on_grid,
@@ -598,3 +598,136 @@ def test_silent_pv_fallback_requires_fresh_correlated_battery_and_grid():
             "snapshot": replace(args["snapshot"], stale_fields=("solar_power_kw",)),
         }
     )
+
+
+def test_unverified_reward_forecast_leaves_normal_policy_unchanged():
+    args = _case()
+    args["context"].update(charge_target_kw=7.0, ev_happy_hour_allowed=True)
+    assert (
+        apply_happy_hour_control(args["control"], args["snapshot"], args["context"])
+        is args["control"]
+    )
+
+
+@pytest.mark.parametrize("change", ["unconfirmed", "aggregate", "expired", "cap_guard"])
+def test_all_reward_actions_share_the_independent_hour_gate(change):
+    args = _case()
+    if change == "unconfirmed":
+        args["booking"]["bookings"][0]["booking_source"] = "local_unverified"
+    elif change == "aggregate":
+        args["context"]["current_reward_hour_end"] = args["context"]["end"]
+    elif change == "expired":
+        args["now"] = START + timedelta(hours=1)
+    else:
+        args["context"]["current_reward_hour_remaining_kwh"] = 0.5
+    assert not verified_live_happy_hour_house_grid_hold(**args)
+    assert not _budget.verified_happy_hour_automation_active(
+        booking=args["booking"],
+        context=args["context"],
+        now=args["now"],
+        physical_charge_target_kw=7.0,
+        physical_house_grid_hold=True,
+        power_down_active=False,
+    )
+
+
+def test_independent_code_less_octopus_reward_window_remains_valid():
+    args = _case()
+    args["booking"]["bookings"][0].pop("event_id")
+    assert verified_live_happy_hour_house_grid_hold(**args)
+    assert _budget.verified_happy_hour_automation_active(
+        booking=args["booking"],
+        context=args["context"],
+        now=args["now"],
+        physical_charge_target_kw=0.0,
+        physical_house_grid_hold=True,
+        power_down_active=False,
+    )
+
+
+def test_full_battery_hold_expires_at_exact_reward_hour_boundary():
+    args = _case()
+    end = START + timedelta(hours=1)
+    args["now"] = end - timedelta(microseconds=1)
+    args["snapshot"] = replace(args["snapshot"], timestamp=args["now"])
+    assert verified_live_happy_hour_house_grid_hold(**args)
+    args["context"]["physical_house_grid_hold_authorised"] = True
+    held = apply_happy_hour_control(args["control"], args["snapshot"], args["context"])
+    assert held.desired_charge_power_kw == 0.0
+    assert _decision(held, hold=True).min_soc_on_grid_percent == 100.0
+
+    # The next hour is booked, but the old hour ledger is not transferable.
+    for now, expected in ((args["now"], True), (end, False)):
+        assert (
+            _budget.verified_happy_hour_automation_active(
+                booking=args["booking"],
+                context=args["context"],
+                now=now,
+                physical_charge_target_kw=0.0,
+                physical_house_grid_hold=True,
+                power_down_active=False,
+            )
+            is expected
+        )
+
+    args["now"] = end
+    args["snapshot"] = replace(args["snapshot"], timestamp=end)
+    assert not verified_live_happy_hour_house_grid_hold(**args)
+    args["context"].update(
+        current_reward_hour_start=end.isoformat(),
+        current_reward_hour_end=(end + timedelta(hours=1)).isoformat(),
+    )
+    assert verified_live_happy_hour_house_grid_hold(**args)
+
+
+def test_verified_reward_shadow_uses_model_soc_not_live_charge_target():
+    args = _case()
+    args["context"].update(
+        charge_target_kw=1.0,
+        physical_charge_target_kw=7.0,
+        physical_battery_headroom_kwh=0.2,
+    )
+    model = SimulationState(
+        simulated_battery_soc=50.0,
+        simulated_grid_import_kwh=3.0,
+        current_simulated_house_load_kw=2.0,
+        current_simulated_solar_power_kw=0.0,
+        current_simulated_battery_charge_power_kw=0.0,
+        current_simulated_battery_to_home_power_kw=2.0,
+        current_simulated_battery_export_power_kw=0.0,
+    )
+    config = SimulationConfig(
+        battery_capacity_kwh=10.0,
+        charge_efficiency=1.0,
+        max_charge_kw=5.0,
+        inverter_limit_kw=7.0,
+        site_import_limit_kw=14.5,
+    )
+
+    def outcome(simulation, now=NOW, power_down=False):
+        return _budget.verified_reward_shadow_outcome(
+            simulation,
+            booking=args["booking"],
+            context=args["context"],
+            now=now,
+            config=config,
+            power_down_active=power_down,
+        )
+
+    routed = outcome(model)
+    assert routed.current_simulated_battery_charge_power_kw == 5.0
+    assert routed.current_simulated_battery_to_home_power_kw == 0.0
+    assert routed.current_simulated_battery_power_kw == -5.0
+    assert routed.simulated_battery_soc == 50.0
+    assert routed.simulated_grid_import_kwh == 3.0
+    assert model.current_simulated_battery_to_home_power_kw == 2.0
+
+    full = outcome(replace(model, simulated_battery_soc=100.0))
+    assert full.current_simulated_battery_charge_power_kw == 0.0
+    assert full.current_simulated_battery_to_home_power_kw == 0.0
+
+    missing = outcome(replace(model, simulated_battery_soc=None))
+    assert missing.current_simulated_battery_charge_power_kw is None
+    assert missing.current_simulated_battery_to_home_power_kw is None
+    assert outcome(model, now=START + timedelta(hours=1)) is model
+    assert outcome(model, power_down=True) is model

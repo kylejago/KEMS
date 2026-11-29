@@ -28,6 +28,7 @@ from .kems_core import (
     SolarForecastState,
 )
 from .kems_core.agile_historical_replay_cache import HistoricalReplayCache
+from .kems_core.reward_replay import reward_windows_for_records
 from .tariff import TariffSettings
 
 
@@ -120,6 +121,10 @@ class EfficientAgileSmartExportManager(AgileSmartExportManager):
                 self._day_rates(day),
                 self._product_code,
                 self._tariff_code,
+                # Non-reward dates keep the existing fingerprint inputs.
+                *reward_windows_for_records(
+                    getattr(self, "_kems_reward_replay_windows", ()), records
+                ),
             ),
             calculate=lambda: super(
                 EfficientAgileSmartExportManager, self
@@ -204,6 +209,10 @@ class EfficientAgileSmartExportManager(AgileSmartExportManager):
                 self._day_rates(day),
                 self._product_code,
                 self._tariff_code,
+                # Non-reward dates keep the existing fingerprint inputs.
+                *reward_windows_for_records(
+                    getattr(self, "_kems_reward_replay_windows", ()), records
+                ),
             ),
         )
 
@@ -239,6 +248,31 @@ class EfficientAgileSmartExportManager(AgileSmartExportManager):
         needs_backfill = any(
             day.isoformat() not in self._daily for day in historical_days
         )
+        # Newly recovered historical joined receipts must also reopen a day
+        # already present in the summary ledger, when source history remains.
+        # Compare exact day-local identity; do not mutate missing older days.
+        reward_windows = getattr(self, "_kems_reward_replay_windows", ())
+        if reward_windows and not needs_backfill:
+            grouped: dict[date, list[Snapshot]] = {}
+            for record in records:
+                day = record.timestamp.astimezone(LONDON).date()
+                if day < today:
+                    grouped.setdefault(day, []).append(record)
+            for day, day_records in grouped.items():
+                expected = [
+                    [start.isoformat(), end.isoformat()]
+                    for start, end in reward_windows_for_records(
+                        reward_windows, day_records
+                    )
+                ]
+                if not expected:
+                    continue
+                prior = self._daily.get(day.isoformat(), {}).get(
+                    "agile_smart_export", {}
+                )
+                if prior.get("reward_replay_window_keys") != expected:
+                    needs_backfill = True
+                    break
         if needs_backfill:
             replay_records = records
         else:
@@ -743,6 +777,18 @@ def _enrich_slot_routing(
         values["covered"] += 1.0
 
     for _, _, slot in slots:
+        model_routing = slot.get("reward_model_routing")
+        if isinstance(model_routing, dict):
+            # Canonical elapsed reward replay already computed these fields.
+            # Never estimate charge from total paid import a second time.
+            for field in (
+                "house_load_kwh",
+                "solar_generation_kwh",
+                "solar_to_home_kwh",
+                "grid_to_battery_kwh",
+            ):
+                slot[field] = model_routing.get(field)
+            continue
         values = accum[id(slot)]
         if values["covered"] <= 0:
             slot.setdefault("house_load_kwh", None)
