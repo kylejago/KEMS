@@ -501,6 +501,10 @@ class FoxESSControlBackend:
             ev_status_entity=entities.ev_status,
             ev_power_entity=entities.ev_power_kw,
             happy_hour_previous_mode=happy_hour_previous_mode,
+            resume_window_open=(
+                snapshot.cheap_period_confirmed
+                and native_grid_recovery_verified(snapshot, now=datetime.now(UTC))
+            ),
         )
 
     async def async_setup(self) -> None:
@@ -2419,7 +2423,7 @@ class FoxESSControlBackend:
             cheap_period_confirmed
             and control.grid_available
             and not control.island_mode_active
-            and native_grid_recovery_verified(snapshot)
+            and native_grid_recovery_verified(snapshot, now=datetime.now(UTC))
             and control.data_fresh
             and control.plan_safe
             and control.desired_ev_charging_allowed
@@ -2431,7 +2435,10 @@ class FoxESSControlBackend:
             and decision.action in {"self_use", "force_charge"}
             and observed_min_soc == 100.0
             and self._last_verified_min_soc_on_grid == 100.0
-            and self._ohme_idle_bridge.status.get("outage_pause_verified") is True
+            and (
+                self._ohme_idle_bridge.status.get("outage_pause_verified") is True
+                or self._ohme_idle_bridge.status.get("outage_resume_pending") is True
+            )
         )
         await self._ohme_idle_bridge.async_restore_if_safe(
             keep_paused=(
