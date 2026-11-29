@@ -752,6 +752,18 @@ def _enrich_slot_routing(
         values["covered"] += 1.0
 
     for _, _, slot in slots:
+        model_routing = slot.get("reward_model_routing")
+        if isinstance(model_routing, dict):
+            # Canonical elapsed reward replay already computed these fields.
+            # Never estimate charge from total paid import a second time.
+            for field in (
+                "house_load_kwh",
+                "solar_generation_kwh",
+                "solar_to_home_kwh",
+                "grid_to_battery_kwh",
+            ):
+                slot[field] = model_routing.get(field)
+            continue
         values = accum[id(slot)]
         if values["covered"] <= 0:
             slot.setdefault("house_load_kwh", None)
