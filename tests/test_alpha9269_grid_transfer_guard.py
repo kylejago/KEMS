@@ -133,7 +133,8 @@ def test_shutdown_never_resumes_owned_idle_bridge_during_latched_grid_loss():
         "build_foxess_command_shadow_snapshot": lambda *a, **kw: {},
         "physical_grid_dispatch_blocked": physical_grid_dispatch_blocked,
     }
-    exec(compile(ast.Module(body=[shutdown], type_ignores=[]), str(path), "exec"), scope)
+    tree = ast.Module(body=[shutdown], type_ignores=[])
+    exec(compile(tree, str(path), "exec"), scope)
 
     for owned in (False, True):
         for blocked in (False, True):
