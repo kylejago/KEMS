@@ -1,10 +1,15 @@
 """Joined reward hours must advance the independent replay, not live SOC."""
 
+import ast
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from kems_core import Snapshot
+from kems_core import SimulationConfig, Snapshot
 from kems_core.reward_replay import (
+    MAX_BOUNDARY_SAMPLE_SECONDS,
     REWARD_CAP_KWH,
     confirmed_reward_replay_windows,
     reward_replay_step,
@@ -133,3 +138,131 @@ def test_model_reward_charge_respects_remaining_allowance_and_ev_cap():
 )
 def test_invalid_model_inputs_do_not_grant_reward_charge(updates):
     assert _step(**updates) is None
+
+
+def _canonical_replay():
+    """Run the installed day-dispatch function without importing HA."""
+    source = (
+        Path(__file__).parents[1]
+        / "custom_components"
+        / "kems"
+        / "agile_deadline_dispatch.py"
+    ).read_text()
+    functions = [
+        node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+        and node.name
+        in {
+            "agile_day_with_deadline",
+            "_effective_deadline_kw",
+            "_target_percent",
+            "_remaining_capacity_kwh",
+        }
+    ]
+    namespace = {
+        "SimulationConfig": SimulationConfig,
+        "Snapshot": Snapshot,
+        "agile": SimpleNamespace(
+            AgileRate=object,
+            UTC=UTC,
+            timedelta=timedelta,
+            _rate_at=lambda rates, t: next(
+                (rate for rate in rates if rate.valid_from <= t < rate.valid_to),
+                None,
+            ),
+            _load=lambda sample: sample.house_load_kw,
+            _next_cheap=lambda t, tariff: START.replace(hour=23, minute=30),
+            _best_rate=lambda *args: 0.0,
+            _threshold=lambda *args: None,
+            _standing=lambda records: 0.0,
+            FIXED_EXPORT_PENCE=12.0,
+            BATTERY_WEAR_PENCE_PER_KWH=2.0,
+            MIN_COVERAGE=0.75,
+        ),
+        "TariffSettings": object,
+        "Any": object,
+        "datetime": datetime,
+        "replace": replace,
+        "_EPSILON": 1e-6,
+        "AGILE_TARGET_SOC_PERCENT": 10.0,
+        "_deadline_metrics": lambda **kwargs: {},
+        "MAX_BOUNDARY_SAMPLE_SECONDS": MAX_BOUNDARY_SAMPLE_SECONDS,
+        "REWARD_CAP_KWH": REWARD_CAP_KWH,
+        "reward_windows_for_records": reward_windows_for_records,
+        "reward_replay_step": reward_replay_step,
+    }
+    exec(
+        compile(ast.Module(body=functions, type_ignores=[]), "<replay>", "exec"),
+        namespace,
+    )
+    return namespace["agile_day_with_deadline"]
+
+
+def _canonical_case():
+    config = SimulationConfig(
+        battery_capacity_kwh=49.28,
+        battery_reserve_percent=10.0,
+        charge_efficiency=0.95,
+        discharge_efficiency=0.95,
+        max_charge_kw=7.0,
+        max_discharge_kw=7.0,
+        inverter_limit_kw=7.0,
+        export_limit_kw=7.0,
+        site_import_limit_kw=14.5,
+    )
+    times = [START + timedelta(minutes=30 * i) for i in range(6)]
+    records = [
+        Snapshot(
+            timestamp=when,
+            battery_soc=10.0,
+            house_load_kw=2.0,
+            solar_power_kw=1.6,
+            current_import_rate=35.8828,
+        )
+        for when in times
+    ]
+    rates = [
+        SimpleNamespace(valid_from=start, valid_to=end, value_inc_vat=20.0)
+        for start, end in zip(times, times[1:], strict=False)
+    ]
+    manager = SimpleNamespace(
+        _kems_reward_replay_windows=confirmed_reward_replay_windows(
+            [_booking(), _booking(START + timedelta(hours=1))],
+            now=times[-1],
+        ),
+        _simulation=SimpleNamespace(
+            _simulated_solar_power=lambda sample, config: sample.solar_power_kw
+        ),
+        _floor=lambda records, index, current, config, reserve, capacity: reserve,
+    )
+    return manager, records, rates, config
+
+
+def test_canonical_day_replay_keeps_reward_energy_in_subsequent_soc():
+    manager, records, rates, config = _canonical_case()
+    replay = _canonical_replay()
+    summary, slots = replay(manager, records, rates, config, None, 71.0)
+    assert summary["reward_replay_intervals"] == 4
+    assert summary["reward_replay_stored_kwh"] == pytest.approx(13.3)
+    assert summary["grid_to_battery_kwh"] == pytest.approx(13.3)
+    assert summary["battery_to_home_kwh"] == pytest.approx(0.2)
+    assert summary["ending_soc_percent"] == pytest.approx(97.6, abs=0.1)
+    assert all(slot["battery_to_home_kwh"] == 0 for slot in slots[:4])
+    assert all("joined reward hour model" in slot["actions"] for slot in slots[:4])
+    assert slots[4]["battery_to_home_kwh"] == pytest.approx(0.2)
+    # Remove joined evidence; the same physical readings are NOT free import.
+    manager._kems_reward_replay_windows = ()
+    normal, _ = replay(manager, records, rates, config, None, 71.0)
+    assert normal["reward_replay_intervals"] == 0
+    assert normal["grid_to_battery_kwh"] == 0
+    assert normal["ending_soc_percent"] < 71.0
+
+
+def test_canonical_replay_does_not_spend_unknown_hour_allowance():
+    manager, records, rates, config = _canonical_case()
+    records[0] = replace(records[0], stale_fields=("house_load_kw",))
+    summary, slots = _canonical_replay()(manager, records, rates, config, None, 71.0)
+    assert summary["reward_replay_intervals"] == 2
+    assert "joined reward hour model" not in slots[1]["actions"]
+    assert "joined reward hour model" in slots[2]["actions"]
