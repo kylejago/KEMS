@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from kems_core import ControlState, Snapshot
+from kems_core import ControlState, SimulationConfig, SimulationState, Snapshot
 from kems_core.control_write_authority import (
     assess_foxess_control_write_authority,
     resolve_live_min_soc_on_grid,
@@ -678,3 +678,56 @@ def test_full_battery_hold_expires_at_exact_reward_hour_boundary():
         current_reward_hour_end=(end + timedelta(hours=1)).isoformat(),
     )
     assert verified_live_happy_hour_house_grid_hold(**args)
+
+
+def test_verified_reward_shadow_uses_model_soc_not_live_charge_target():
+    args = _case()
+    args["context"].update(
+        charge_target_kw=1.0,
+        physical_charge_target_kw=7.0,
+        physical_battery_headroom_kwh=0.2,
+    )
+    model = SimulationState(
+        simulated_battery_soc=50.0,
+        simulated_grid_import_kwh=3.0,
+        current_simulated_house_load_kw=2.0,
+        current_simulated_solar_power_kw=0.0,
+        current_simulated_battery_charge_power_kw=0.0,
+        current_simulated_battery_to_home_power_kw=2.0,
+        current_simulated_battery_export_power_kw=0.0,
+    )
+    config = SimulationConfig(
+        battery_capacity_kwh=10.0,
+        charge_efficiency=1.0,
+        max_charge_kw=5.0,
+        inverter_limit_kw=7.0,
+        site_import_limit_kw=14.5,
+    )
+
+    def outcome(simulation, now=NOW, power_down=False):
+        return _budget.verified_reward_shadow_outcome(
+            simulation,
+            booking=args["booking"],
+            context=args["context"],
+            now=now,
+            config=config,
+            power_down_active=power_down,
+        )
+
+    routed = outcome(model)
+    assert routed.current_simulated_battery_charge_power_kw == 5.0
+    assert routed.current_simulated_battery_to_home_power_kw == 0.0
+    assert routed.current_simulated_battery_power_kw == -5.0
+    assert routed.simulated_battery_soc == 50.0
+    assert routed.simulated_grid_import_kwh == 3.0
+    assert model.current_simulated_battery_to_home_power_kw == 2.0
+
+    full = outcome(replace(model, simulated_battery_soc=100.0))
+    assert full.current_simulated_battery_charge_power_kw == 0.0
+    assert full.current_simulated_battery_to_home_power_kw == 0.0
+
+    missing = outcome(replace(model, simulated_battery_soc=None))
+    assert missing.current_simulated_battery_charge_power_kw is None
+    assert missing.current_simulated_battery_to_home_power_kw is None
+    assert outcome(model, now=START + timedelta(hours=1)) is model
+    assert outcome(model, power_down=True) is model
