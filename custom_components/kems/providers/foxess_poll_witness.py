@@ -10,6 +10,7 @@ subscription, network read, integration monkeypatch or hardware write.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from math import isfinite
@@ -50,12 +51,25 @@ class FoxESSNativePollWitness:
         self._grid_oldest_at: datetime | None = None
         self._grid_completed_at: datetime | None = None
         self._grid_state_code: int | None = None
+        self._grid_last_code: int | None = None
+        self._grid_on_grid_since: datetime | None = None
+        self._grid_state_changed: Callable[[], Any] | None = None
+
+    def set_grid_state_callback(self, callback: Callable[[], Any]) -> None:
+        self._grid_state_changed = callback
+
+    def _notify_grid_state_changed(self) -> None:
+        if self._grid_state_changed is not None:
+            with suppress(Exception):
+                self._grid_state_changed()
 
     def _clear_grid(self) -> None:
         self._grid_previous_at = None
         self._grid_oldest_at = None
         self._grid_completed_at = None
         self._grid_state_code = None
+        self._grid_last_code = None
+        self._grid_on_grid_since = None
 
     def _clear(self) -> None:
         self._previous_at = None
@@ -149,8 +163,11 @@ class FoxESSNativePollWitness:
             return False
 
     def is_connected_changed_callback(self) -> None:
+        had_grid_proof = self._grid_state_code is not None
         self._clear()
         self._clear_grid()
+        if had_grid_proof:
+            self._notify_grid_state_changed()
 
     def _observe_grid_callback(self, changed_addresses: set[int]) -> None:
         try:
@@ -162,15 +179,27 @@ class FoxESSNativePollWitness:
                 return
             now = datetime.now(UTC)
             previous = self._grid_previous_at
+            old_proof = self._grid_state_code
+            consecutive = bool(
+                previous is not None
+                and 0 < (now - previous).total_seconds() <= 30
+                and self._controller._num_failed_poll_attempts == 0
+            )
+            if code != 3:
+                self._grid_on_grid_since = None
+            elif not consecutive or self._grid_last_code != 3:
+                self._grid_on_grid_since = now
+            self._grid_last_code = code
             self._grid_previous_at = now
             self._grid_oldest_at = None
             self._grid_completed_at = None
             self._grid_state_code = None
-            if previous is None or not 0 < (now - previous).total_seconds() <= 30:
-                return
-            self._grid_oldest_at = previous
-            self._grid_completed_at = now
-            self._grid_state_code = code
+            if consecutive:
+                self._grid_oldest_at = previous
+                self._grid_completed_at = now
+                self._grid_state_code = code
+            if old_proof != self._grid_state_code:
+                self._notify_grid_state_changed()
         except Exception:
             self._clear_grid()
 
@@ -193,6 +222,11 @@ class FoxESSNativePollWitness:
             return {
                 "source": "foxess_modbus_1.16.0_KH_133_inverter_state",
                 "state_code": self._grid_state_code,
+                "continuous_on_grid_since": (
+                    self._grid_on_grid_since.isoformat()
+                    if self._grid_on_grid_since is not None
+                    else None
+                ),
                 "completed_at": self._grid_completed_at.isoformat(),
                 "oldest_observation_age_seconds": round(age, 3),
             }

@@ -28,12 +28,22 @@ def _proof_time(evidence: dict[str, Any], now: datetime) -> datetime | None:
 
 
 class GridTransferGuard:
-    """Restart-local safety latch; historical replay cannot advance it."""
+    """Persistable safety latch; historical replay cannot advance it."""
 
     def __init__(self) -> None:
         self._blocked = False
         self._on_grid_since: datetime | None = None
-        self._last_on_grid: datetime | None = None
+        self._recovery_not_before: datetime | None = None
+
+    @property
+    def blocked(self) -> bool:
+        return self._blocked
+
+    def restore_latch(self, *, blocked: bool) -> None:
+        self._blocked = blocked is True
+        # A saved block is not saved recovery proof.
+        self._on_grid_since = None
+        self._recovery_not_before = None
 
     def observe(
         self, evidence: dict[str, Any], now: datetime, stability_seconds: int
@@ -43,31 +53,34 @@ class GridTransferGuard:
         if code == 4:
             self._blocked = True
             self._on_grid_since = None
-            self._last_on_grid = None
+            self._recovery_not_before = completed
             status = "off_grid_eps"
         elif code == 3:
             status = "on_grid"
             if self._blocked:
-                if (
-                    self._last_on_grid is None
-                    or completed < self._last_on_grid
-                    or (completed - self._last_on_grid).total_seconds() > 60
-                ):
-                    self._on_grid_since = completed
-                self._last_on_grid = completed
-                if (
-                    self._on_grid_since is not None
-                    and (completed - self._on_grid_since).total_seconds()
-                    >= max(stability_seconds, 30)
-                ):
+                try:
+                    since = datetime.fromisoformat(
+                        evidence.get("continuous_on_grid_since") or ""
+                    )
+                    if since.tzinfo is None or since > completed:
+                        since = None
+                except (TypeError, ValueError):
+                    since = None
+                if since is not None and self._recovery_not_before is not None:
+                    since = max(since, self._recovery_not_before)
+                self._on_grid_since = since
+                if since is not None and (
+                    completed - since
+                ).total_seconds() >= max(stability_seconds, 30):
                     self._blocked = False
                     self._on_grid_since = None
-                    self._last_on_grid = None
+                    self._recovery_not_before = None
                 else:
                     status = "grid_recovery_hold"
         else:
             self._on_grid_since = None
-            self._last_on_grid = None
+            if self._blocked:
+                self._recovery_not_before = now
             status = "unverified_after_off_grid" if self._blocked else "unverified"
         return {
             "status": status,

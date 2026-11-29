@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from math import isfinite
@@ -64,6 +65,10 @@ class FoxESSProvider(HomeAssistantStateReader):
         self._poll_witness = FoxESSNativePollWitness(
             self._hass, self._entities, str(getattr(integration, "version", "") or "")
         )
+
+    def set_grid_state_callback(self, callback: Callable[[], Any]) -> None:
+        if self._poll_witness is not None:
+            self._poll_witness.set_grid_state_callback(callback)
 
     def close_poll_witness(self) -> None:
         if self._poll_witness is not None:

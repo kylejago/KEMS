@@ -866,9 +866,8 @@ class ControlEngine:
             grid_available = True
             unstable = True
 
-        if (
-            config.operating_mode == "control"
-            and physical_grid_dispatch_blocked(snapshot)
+        if config.operating_mode == "control" and physical_grid_dispatch_blocked(
+            snapshot
         ):
             # Keep virtual scenarios independent. A physical transfer veto
             # cannot be cancelled by a virtual normal/grid-restored scenario.

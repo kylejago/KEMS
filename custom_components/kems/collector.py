@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .kems_core import Snapshot
@@ -15,6 +18,8 @@ from .providers.octopus import OctopusProvider
 from .providers.ohme import OhmeProvider
 from .settings import KEMSSettings
 from .tariff import resolve_tariff
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class Collector:
@@ -37,10 +42,39 @@ class Collector:
         self._octoplus = octoplus
         self._settings = settings
         self._grid_transfer_guard = GridTransferGuard()
+        self._grid_transfer_store = None
+        self._saved_grid_transfer_block = False
         # Simulation-only provenance: require three consecutive physical balances.
         # This does not prove the KH7 can isolate EV demand for live control.
         self._ev_load_candidate: bool | None = None
         self._ev_load_candidate_count = 0
+
+    async def async_setup_grid_transfer_store(self, hass, entry_id: str) -> None:
+        self._grid_transfer_store = Store(hass, 1, f"kems.{entry_id}.grid_transfer")
+        try:
+            data = await self._grid_transfer_store.async_load()
+            blocked = data is not None and (
+                not isinstance(data, dict) or data.get("blocked") is not False
+            )
+        except Exception:
+            _LOGGER.exception("KEMS grid-transfer safety latch could not be loaded")
+            blocked = True
+        self._grid_transfer_guard.restore_latch(blocked=blocked)
+        self._saved_grid_transfer_block = blocked
+
+    async def async_persist_grid_transfer_latch(self) -> None:
+        blocked = self._grid_transfer_guard.blocked
+        if (
+            self._grid_transfer_store is None
+            or blocked == self._saved_grid_transfer_block
+        ):
+            return
+        try:
+            await self._grid_transfer_store.async_save({"blocked": blocked})
+        except Exception:
+            _LOGGER.exception("KEMS grid-transfer safety latch could not be saved")
+            return
+        self._saved_grid_transfer_block = blocked
 
     def collect(self) -> Snapshot:
         """Create a complete whole-home monitoring snapshot."""

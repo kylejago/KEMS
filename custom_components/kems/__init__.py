@@ -225,6 +225,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         octoplus=OctoplusProvider(hass, entities),
         settings=settings,
     )
+    await collector.async_setup_grid_transfer_store(hass, entry.entry_id)
     coordinator = KEMSCoordinator(
         hass,
         entry,
@@ -234,6 +235,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         source_validation=source_validation,
     )
     configure_ev_charge_policy(coordinator._control, options)
+    foxess_provider.set_grid_state_callback(
+        lambda: hass.async_create_task(coordinator.async_request_refresh())
+    )
 
     await coordinator.async_config_entry_first_refresh()
     recovered_fields = await async_recover_alpha98_startup_sources(hass, coordinator)

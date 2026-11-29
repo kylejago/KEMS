@@ -9,12 +9,13 @@ from kems_core.control import ControlEngine
 NOW = datetime(2026, 11, 29, 23, 30, tzinfo=UTC)
 
 
-def _proof(at, code):
+def _proof(at, code, since=None):
     return {
         "source": "foxess_modbus_1.16.0_KH_133_inverter_state",
         "completed_at": at.isoformat(),
         "oldest_observation_age_seconds": 10.0,
         "state_code": code,
+        "continuous_on_grid_since": since.isoformat() if since is not None else None,
     }
 
 
@@ -24,15 +25,30 @@ def test_off_grid_latches_through_loss_and_requires_continuous_recovery():
     assert guard.observe(_proof(NOW, 4), NOW, 300)["blocks_grid_dispatch"]
     at = NOW + timedelta(seconds=30)
     assert guard.observe({}, at, 300)["status"] == "unverified_after_off_grid"
-    assert guard.observe(_proof(at, 3), at, 300)["blocks_grid_dispatch"]
+    assert guard.observe(_proof(at, 3, at), at, 300)["blocks_grid_dispatch"]
     # A gap of five minutes is not five minutes of continuous grid evidence.
     at += timedelta(seconds=300)
-    assert guard.observe(_proof(at, 3), at, 300)["blocks_grid_dispatch"]
-    for index in range(1, 11):
-        current = at + timedelta(seconds=index * 30)
-        result = guard.observe(_proof(current, 3), current, 300)
-        assert result["blocks_grid_dispatch"] is (index < 10)
+    assert guard.observe(_proof(at, 3, at), at, 300)["blocks_grid_dispatch"]
+    # Native polling proves continuity even across longer analysis intervals.
+    current = at + timedelta(seconds=299)
+    assert guard.observe(_proof(current, 3, at), current, 300)["blocks_grid_dispatch"]
+    current += timedelta(seconds=1)
+    result = guard.observe(_proof(current, 3, at), current, 300)
+    assert not result["blocks_grid_dispatch"]
     assert result["status"] == "on_grid"
+
+
+def test_persisted_outage_latch_requires_new_recovery_proof():
+    guard = GridTransferGuard()
+    guard.restore_latch(blocked=True)
+    assert guard.observe({}, NOW, 300)["blocks_grid_dispatch"]
+    at = NOW + timedelta(seconds=10)
+    # Even if a source supplies old on-grid continuity, it cannot overrule
+    # the post-restart unverified interval.
+    old = NOW - timedelta(hours=1)
+    assert guard.observe(_proof(at, 3, old), at, 300)["blocks_grid_dispatch"]
+    later = at + timedelta(seconds=300)
+    assert not guard.observe(_proof(later, 3, at), later, 300)["blocks_grid_dispatch"]
 
 
 def test_physical_transfer_veto_overrides_confirmed_overnight_only_in_control():

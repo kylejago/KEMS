@@ -769,6 +769,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
 
         try:
             snapshot = self._collector.collect()
+            await self._collector.async_persist_grid_transfer_latch()
             # Capture mode and tariff evidence alongside the physical snapshot,
             # before the asynchronous control and reporting stages.
             extra_slot_policy = None
