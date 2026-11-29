@@ -1585,7 +1585,10 @@ class FoxESSControlBackend:
                     "ev_battery_hold_ohme_brief_pause",
                 }
             ),
-            force_charge_hold_authorised=not expired_regular_window,
+            # Preserve the existing no-write EV protection on genuine
+            # readiness loss. Expiry must not itself release a protected
+            # charger to an old lower floor without a safe command path.
+            force_charge_hold_authorised=True,
             site_import_limit_exceeded=bool(control.site_import_limit_exceeded),
             eps_critical=bool(control.eps_critical),
             force_restore_requested=force_restore,
