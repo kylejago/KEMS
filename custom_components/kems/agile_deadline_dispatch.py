@@ -150,6 +150,8 @@ def agile_day_with_deadline(
     reward_cursor = {window: window[0] for window in reward_windows}
     reward_intervals = 0
     reward_stored_kwh = 0.0
+    reward_refund = dict.fromkeys(reward_windows, 0.0)
+    reward_refund_ambiguous = set()
 
     def segments():
         for index, (current, following) in enumerate(
@@ -247,6 +249,7 @@ def agile_day_with_deadline(
                 ev_charging=current.ev_charging is True,
             )
         if reward_window is not None and reward is not None:
+            reward_before_kwh = reward_remaining[reward_window]
             grid_import = reward["grid_import"]
             solar_home = reward["solar_home"]
             solar_battery = reward["solar_battery"]
@@ -255,6 +258,27 @@ def agile_day_with_deadline(
             battery += solar_battery + grid_battery
             reward_remaining[reward_window] = reward["remaining_reward_kwh"]
             reward_cursor[reward_window] = following.timestamp
+            # Model-only credit preview. Do not assume overlapping EV/cheap
+            # tariff eligibility, a stale tariff, or an unobserved EV state.
+            if (
+                current.cheap_period_confirmed
+                or "current_import_rate" in current.tariff_stale_fields
+                or not 0.0 <= import_rate <= 200.0
+                or not (
+                    current.ev_connected is False
+                    or (
+                        current.ev_charging is False
+                        and current.ev_power_kw is not None
+                        and 0.0 <= current.ev_power_kw <= 0.05
+                        and "ev_power_kw" not in current.stale_fields
+                    )
+                )
+                or current.ev_charging is True
+            ):
+                reward_refund_ambiguous.add(reward_window)
+            else:
+                eligible_kwh = min(grid_import, max(reward_before_kwh, 0.0))
+                reward_refund[reward_window] += eligible_kwh * import_rate
             reward_intervals += 1
             reward_stored_kwh += solar_battery + grid_battery
             actions.append("joined reward hour model")
@@ -520,6 +544,13 @@ def agile_day_with_deadline(
         else None
     )
     values = [item.value_inc_vat for item in rates]
+    completed_reward_hours = [
+        window
+        for window in reward_windows
+        if reward_cursor[window] == window[1]
+        and window not in reward_refund_ambiguous
+    ]
+    model_credit = sum(reward_refund[window] for window in completed_reward_hours)
     summary = {
         "ready": bool(covered >= 3 and coverage >= agile.MIN_COVERAGE and rates),
         "data_coverage": round(coverage, 4),
@@ -555,6 +586,15 @@ def agile_day_with_deadline(
         "reward_replay_intervals": reward_intervals,
         "reward_replay_stored_kwh": round(reward_stored_kwh, 3),
         "reward_replay_basis": "independent model, gross import cost before refund",
+        "reward_replay_window_keys": [
+            [start.isoformat(), end.isoformat()] for start, end in reward_windows
+        ],
+        "reward_model_refund_preview_pence": round(model_credit, 2),
+        "reward_model_refund_preview_hours": len(completed_reward_hours),
+        "reward_model_refund_unresolved_hours": (
+            len(reward_windows) - len(completed_reward_hours)
+        ),
+        "reward_model_net_cost_preview_pence": round(energy_cost - model_credit, 2),
         **_deadline_metrics(
             battery_kwh=battery,
             timestamp=last_timestamp,
@@ -625,6 +665,11 @@ def aggregate_with_deadline(
         "reward_replay_intervals",
         "reward_replay_stored_kwh",
         "reward_replay_basis",
+        "reward_replay_window_keys",
+        "reward_model_refund_preview_pence",
+        "reward_model_refund_preview_hours",
+        "reward_model_refund_unresolved_hours",
+        "reward_model_net_cost_preview_pence",
     ):
         target[name] = source.get(name)
     return period
