@@ -225,6 +225,8 @@ def _canonical_case():
             house_load_kw=2.0,
             solar_power_kw=1.6,
             current_import_rate=35.8828,
+            ev_connected=False,
+            ev_charging=False,
         )
         for when in times
     ]
@@ -281,3 +283,31 @@ def test_canonical_replay_does_not_spend_unknown_hour_allowance():
     assert summary["reward_replay_intervals"] == 2
     assert "joined reward hour model" not in slots[1]["actions"]
     assert "joined reward hour model" in slots[2]["actions"]
+
+
+def test_model_refund_preview_is_complete_separate_and_never_double_counts_ev():
+    manager, records, rates, config = _canonical_case()
+    replay = _canonical_replay()
+    summary, _ = replay(manager, records, rates, config, None, 71.0)
+    assert summary["reward_model_refund_preview_hours"] == 2
+    assert summary["reward_model_refund_unresolved_hours"] == 0
+    assert summary["reward_model_refund_preview_pence"] == pytest.approx(531.07)
+    assert summary["reward_model_net_cost_preview_pence"] == pytest.approx(
+        summary["energy_net_cost_pence"]
+        - summary["reward_model_refund_preview_pence"],
+        abs=0.011,
+    )
+    # The gross accounting remains unchanged by a preview.
+    assert summary["import_cost_pence"] == pytest.approx(531.07)
+
+    records[0] = replace(records[0], ev_connected=True, ev_charging=True)
+    overlap, _ = replay(manager, records, rates, config, None, 71.0)
+    assert overlap["reward_model_refund_preview_hours"] == 1
+    assert overlap["reward_model_refund_unresolved_hours"] == 1
+    assert overlap["reward_model_refund_preview_pence"] == pytest.approx(265.53)
+
+    records[2] = replace(records[2], ev_connected=None, ev_charging=None)
+    unknown, _ = replay(manager, records, rates, config, None, 71.0)
+    assert unknown["reward_model_refund_preview_hours"] == 0
+    assert unknown["reward_model_refund_unresolved_hours"] == 2
+    assert unknown["reward_model_refund_preview_pence"] == 0
