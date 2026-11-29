@@ -1658,8 +1658,12 @@ class FoxESSControlBackend:
             self._commissioning_restore_pending
             and self._owned
             and self._last_applied_action == "self_use"
-            and self._previous_work_mode == "Back-up"
-            and self._previous_min_soc_on_grid == 100.0
+            and (
+                self._previous_work_mode == "Back-up"
+                or self._previous_work_mode == "Self Use"
+            )
+            and _number(self._previous_min_soc_on_grid) is not None
+            and 10.0 <= self._previous_min_soc_on_grid <= 100.0
             and not no_paid_export_mode
             and not commissioning_export_test
             and not force_restore
@@ -1686,10 +1690,21 @@ class FoxESSControlBackend:
             and control.ev_grid_guard_status == "inactive"
             and control.desired_battery_export_power_kw <= 0.001
             and ev_status_state is not None
-            and str(ev_status_state.state).strip().lower()
-            in {"unplugged", "disconnected"}
-            and ev_connected is False
-            and snapshot.ev_connected is False
+            and (
+                (
+                    str(ev_status_state.state).strip().lower()
+                    in {"unplugged", "disconnected"}
+                    and ev_connected is False
+                    and snapshot.ev_connected is False
+                )
+                or (
+                    str(ev_status_state.state).strip().lower()
+                    in {"finished", "completed"}
+                    and ev_connected is True
+                    and snapshot.ev_connected is True
+                    and decision.min_soc_on_grid_percent == 15.0
+                )
+            )
             and snapshot.ev_charging is False
             and _number(snapshot.ev_power_kw) is not None
             and abs(float(snapshot.ev_power_kw)) <= 0.05
