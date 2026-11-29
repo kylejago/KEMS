@@ -151,7 +151,8 @@ def overlay_booked_happy_hour_flow(
                 solar = _number(slot.get("solar_generation_kwh"))
                 if (
                     day_key == "today_slots"
-                    and slot.get("flow_scope") == "full slot"
+                    and slot.get("flow_scope")
+                    in ("full slot", "future booked reward half-hour")
                     and slot.get("flow_forecast_input_source")
                     == "canonical_today_slot_forecast"
                 ):

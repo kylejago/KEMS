@@ -6,10 +6,10 @@ This branch is not authorised for merge, publication or installation.
 
 - [x] Extract common authorised whole-bus grid-hold intent and charge setpoint site cap; wire regular overnight and Happy Hour hold paths to it.
 - [x] Apply the same 5 kW EV-active battery charge ceiling and minimum 0.75 kW reserve to the Happy Hour physical charge calculation; retain separate verified reward-hour authority and headroom.
-- [x] Reuse independently fresh, matching same-device voltage/current measurements when the direct battery-power report is unchanged; preserve original raw ages and reject contradictory, stale or cross-device pairs. Regression validation pending.
+- [x] Reuse independently fresh, matching same-device voltage/current measurements when the direct battery-power report is unchanged; preserve original raw ages and reject contradictory, stale or cross-device pairs. Exact-head validation at 1b977d9 passed.
 - [ ] Remaining all-register-constant case: investigate actual successful full-poll witness (not mere device heartbeat), and common physical hold qualification. Preserve independent safety and outage checks.
 - [ ] Investigate 29 November second-hour taper: requested 7 kW first hour, then 6.371 kW at 11:00 and zero at 99% at 11:56. Physical charging about 7.7 kW first hour. Distinguish AC setpoint, DC power, BMS limits and overly conservative headroom. Never bypass BMS.
-- [x] Prevent the observed Back-up/100% pending rollback from overriding independently authorised, EV-unplugged paid-daytime Self Use. Retain genuine external release baseline, validate paid register limits and require distinct pre-write readback before clearing pending state. Regression validation pending.
+- [x] Prevent the observed Back-up/100% pending rollback from overriding independently authorised, EV-unplugged paid-daytime Self Use. Retain genuine external release baseline, validate paid register limits and require distinct pre-write readback before clearing pending state. Exact-head validation at 1b977d9 passed.
 - [ ] General rollback provenance and restart/true-release paths need further review; do not assume the external baseline was KEMS-owned without evidence.
 - [x] Share the independently verified 100% hardware floor readback path for overnight and authorised Happy Hour holds.
 - [ ] Verify discharge hold persists until cheap authority expires independently of charge completion. At 11:56 request zero, desired discharge zero until 12:00:25, but diagnostic last write 11:56:31 Self Use/10%; physical mode during final minutes unproven.
@@ -19,7 +19,7 @@ This branch is not authorised for merge, publication or installation.
 ## Workstream 2: digital twin and Agile planner
 
 - [ ] 29 November physical 98% vs settled twin 72%; impossible 22.3 percentage point completed-flow boundary. Diagnose without rewriting unverified physical history.
-- [x] Current-day booked Happy Hour forecast overlay now receives explicit canonical model house/PV inputs while retaining null settlement fields; incomplete slots remain visible. Regression validation pending.
+- [x] Current-day booked Happy Hour forecast overlay now receives explicit canonical model house/PV inputs while retaining null settlement fields; incomplete slots remain visible. Exact-head validation at 1b977d9 passed.
 - [ ] Two of four completed reward half-hours have incomplete energy balances. Separate reporting from physical dispatch.
 
 ## Workstream 3: autonomous financial reconciliation
@@ -32,5 +32,7 @@ This branch is not authorised for merge, publication or installation.
 
 - [ ] Review active backlog and remove obsolete code only after verifying no live dependencies.
 - [ ] Run full Python/HA validation and document exact results; do not release without explicit approval.
+
+Validation at 1b977d964102d20d457f22e9f32a0768a8bc836e: Validate, HACS and hassfest passed; 3,078 Python 3.14 tests passed. Further provider provenance and repeat-publication regressions added on the following commit require fresh validation.
 
 Initial shared-policy extraction is an incremental implementation, NOT a completed rewrite. All authority checks and telemetry provenance remain separate until reviewed. The branch retains the installed manifest version until release scope is agreed.

@@ -240,6 +240,9 @@ def test_today_booked_forecast_uses_explicit_model_inputs_not_empty_settlement()
     assert slots[1]["solar_generation_kwh"] is None
     assert slots[1]["flow_solar_to_home_kwh"] == 0.5
     assert slots[1]["flow_grid_import_kwh"] > 0
+    published = deepcopy(state)
+    assert _run(state) == report
+    assert state == published
 
 
 def test_partial_booked_forecast_reports_missing_inputs_without_guessing():
