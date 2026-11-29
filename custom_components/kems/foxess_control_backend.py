@@ -2239,8 +2239,14 @@ class FoxESSControlBackend:
                                 float(decision.force_charge_power_kw),
                                 writes,
                             )
+                        if power_ok and not regular_window_expired():
+                            action_ok = await self._async_select(
+                                work_mode_entity,
+                                "Force Charge",
+                                writes,
+                            )
                         if regular_window_expired():
-                            # The number service or floor readback may have
+                            # A number/mode service or floor readback may have
                             # crossed the boundary. Keep the protective floor
                             # and leave Force Charge before replanning.
                             expired_regular_window = True
@@ -2263,12 +2269,6 @@ class FoxESSControlBackend:
                                 min_soc_on_grid_percent=effective_min_soc,
                             )
                             self._last_write_result = reason
-                        elif power_ok:
-                            action_ok = await self._async_select(
-                                work_mode_entity,
-                                "Force Charge",
-                                writes,
-                            )
                     elif (
                         min_soc_ok
                         and decision.action == "force_discharge"
@@ -2487,8 +2487,12 @@ class FoxESSControlBackend:
                         # a 10% readback is pending. This is safe and avoids
                         # erasing an asynchronously accepted 10% command.
                         # Mode verification failures still use safe rollback.
-                        if not expired_regular_window and ev_restart_floor_target is None and not (
-                            household_floor_transition and household_mode_verified
+                        if (
+                            not expired_regular_window
+                            and ev_restart_floor_target is None
+                            and not (
+                                household_floor_transition and household_mode_verified
+                            )
                         ):
                             await self._async_restore(
                                 entities,
