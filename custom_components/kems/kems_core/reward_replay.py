@@ -60,7 +60,7 @@ def reward_windows_for_records(
     windows: tuple[RewardWindow, ...], records: list[Any]
 ) -> tuple[RewardWindow, ...]:
     """Restrict cache identity and replay to the actual represented time span."""
-    if len(records) < 2:
+    if not windows or len(records) < 2:
         return ()
     start = min(record.timestamp for record in records)
     end = max(record.timestamp for record in records)
