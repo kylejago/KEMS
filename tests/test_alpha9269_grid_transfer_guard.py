@@ -69,3 +69,40 @@ def test_physical_transfer_veto_overrides_confirmed_overnight_only_in_control():
     assert not result.desired_ev_charging_allowed
     assert not result.desired_grid_export_allowed
     assert result.desired_charge_power_kw == 0.0
+
+
+def test_delayed_outage_proof_cannot_rewind_recovery_floor():
+    guard = GridTransferGuard()
+    guard.observe(_proof(NOW, 4), NOW, 300)
+    loss = NOW + timedelta(seconds=30)
+    assert guard.observe({}, loss, 300)["blocks_grid_dispatch"]
+
+    delayed_at = NOW + timedelta(seconds=10)
+    received_at = NOW + timedelta(seconds=40)
+    delayed = _proof(delayed_at, 4)
+    delayed["oldest_observation_age_seconds"] = 30.0
+    assert guard.observe(delayed, received_at, 300)["blocks_grid_dispatch"]
+
+    early = delayed_at + timedelta(seconds=300)
+    assert guard.observe(_proof(early, 3, delayed_at), early, 300)[
+        "blocks_grid_dispatch"
+    ]
+    recovered = loss + timedelta(seconds=300)
+    assert not guard.observe(_proof(recovered, 3, loss), recovered, 300)[
+        "blocks_grid_dispatch"
+    ]
+
+
+def test_repeated_cached_on_grid_proof_cannot_advance_recovery():
+    guard = GridTransferGuard()
+    guard.observe(_proof(NOW, 4), NOW, 30)
+    at = NOW + timedelta(seconds=10)
+    cached = _proof(at, 3, at)
+    assert guard.observe(cached, at, 30)["blocks_grid_dispatch"]
+
+    later = at + timedelta(seconds=40)
+    cached["oldest_observation_age_seconds"] = 40.0
+    assert guard.observe(cached, later, 30)["blocks_grid_dispatch"]
+
+    fresh = _proof(later, 3, at)
+    assert not guard.observe(fresh, later, 30)["blocks_grid_dispatch"]
