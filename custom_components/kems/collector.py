@@ -59,7 +59,7 @@ class Collector:
         except Exception:
             _LOGGER.exception("KEMS grid-transfer safety latch could not be loaded")
             blocked = True
-        self._grid_transfer_guard.restore_latch(blocked=blocked)
+        self._grid_transfer_guard.restore_latch(blocked=blocked, now=dt_util.now())
         self._saved_grid_transfer_block = blocked
 
     async def async_persist_grid_transfer_latch(self) -> None:

@@ -40,7 +40,7 @@ def test_off_grid_latches_through_loss_and_requires_continuous_recovery():
 
 def test_persisted_outage_latch_requires_new_recovery_proof():
     guard = GridTransferGuard()
-    guard.restore_latch(blocked=True)
+    guard.restore_latch(blocked=True, now=NOW)
     assert guard.observe({}, NOW, 300)["blocks_grid_dispatch"]
     at = NOW + timedelta(seconds=10)
     # Even if a source supplies old on-grid continuity, it cannot overrule

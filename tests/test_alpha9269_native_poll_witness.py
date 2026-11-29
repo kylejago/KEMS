@@ -196,21 +196,32 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
     clock.now = lambda tz: recovery_at + timedelta(seconds=10)
     witness.update_callback(set(module._GRID_REGISTERS))
     native._num_failed_poll_attempts = 0
-    assert not witness.observe_grid_state(recovery_at + timedelta(seconds=10), registry)
-    assert not witness.observe(next_poll, registry)
-    native._num_failed_poll_attempts = 0
+    failed_at = recovery_at + timedelta(seconds=10)
+    assert not witness.observe_grid_state(failed_at, registry)
+    assert not witness.observe(failed_at, registry)
+    # A subsequent good battery cohort needs two new complete polls.
+    raw[37002] = 1
+    good_at = failed_at + timedelta(seconds=10)
+    clock.now = lambda tz: good_at
+    witness.update_callback(set(module._REQUIRED_REGISTERS))
+    assert not witness.observe(good_at, registry)
+    second_good = good_at + timedelta(seconds=10)
+    clock.now = lambda tz: second_good
+    witness.update_callback(set(module._REQUIRED_REGISTERS))
+    assert witness.observe(second_good, registry)
     states[entities.battery_power_kw].state = "7"
-    assert not witness.observe(next_poll, registry)
+    assert not witness.observe(second_good, registry)
     states[entities.battery_power_kw].state = "-7"
-    assert not witness.observe(base + timedelta(seconds=61), registry)
+    expired = good_at + timedelta(seconds=61)
+    assert not witness.observe(expired, registry)
     new = controller()
     hass.data["foxess_modbus"]["entry"]["controllers"] = [new]
-    assert not witness.observe(next_poll, registry)
+    assert not witness.observe(expired, registry)
     assert witness not in native.listeners
     assert witness in new.listeners
     entries[entities.battery_power_kw].device_id = "another-device"
-    assert not witness.observe(next_poll, registry)
+    assert not witness.observe(expired, registry)
     assert witness not in new.listeners
     unsupported = module.FoxESSNativePollWitness(hass, entities, "1.17.0")
-    assert not unsupported.observe(next_poll, registry)
+    assert not unsupported.observe(expired, registry)
     assert not new.listeners

@@ -237,6 +237,13 @@ class FoxESSNativePollWitness:
         """Never let an optional witness interfere with upstream polling."""
         self._observe_grid_callback(changed_addresses)
         try:
+            # Upstream resets this counter after notifying listeners of the
+            # first successful poll. Never reuse an earlier battery proof.
+            if (
+                self._controller is not None
+                and getattr(self._controller, "_num_failed_poll_attempts", 0)
+            ):
+                self._clear()
             if self._controller is None or not changed_addresses >= _REQUIRED_REGISTERS:
                 return
             read = self._controller.read

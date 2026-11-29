@@ -39,11 +39,11 @@ class GridTransferGuard:
     def blocked(self) -> bool:
         return self._blocked
 
-    def restore_latch(self, *, blocked: bool) -> None:
+    def restore_latch(self, *, blocked: bool, now: datetime | None = None) -> None:
         self._blocked = blocked is True
         # A saved block is not saved recovery proof.
         self._on_grid_since = None
-        self._recovery_not_before = None
+        self._recovery_not_before = now if self._blocked else None
 
     def observe(
         self, evidence: dict[str, Any], now: datetime, stability_seconds: int
@@ -69,9 +69,9 @@ class GridTransferGuard:
                 if since is not None and self._recovery_not_before is not None:
                     since = max(since, self._recovery_not_before)
                 self._on_grid_since = since
-                if since is not None and (
-                    completed - since
-                ).total_seconds() >= max(stability_seconds, 30):
+                if since is not None and (completed - since).total_seconds() >= max(
+                    stability_seconds, 30
+                ):
                     self._blocked = False
                     self._on_grid_since = None
                     self._recovery_not_before = None
