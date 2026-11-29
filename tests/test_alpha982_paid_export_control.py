@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import ast
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from kems_core import ControlState
 from kems_core.control_write_authority import (
     assess_foxess_control_write_authority,
@@ -231,8 +235,8 @@ def test_alpha982_release_identity_and_dormant_no_export_contract() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.269"
-    assert reason.startswith("Alpha9.269:")
+    assert manifest["version"] == "0.9.0-alpha9.270"
+    assert reason.startswith("Alpha9.270:")
     assert "1.0 kW" in reason
     assert "two low-solar samples" in reason
     assert "15% planning/export target" in reason
@@ -242,3 +246,146 @@ def test_alpha982_release_identity_and_dormant_no_export_contract() -> None:
     assert "No paid export still hard-blocks deliberate Force Discharge" in reason
     assert "Today-to-Tomorrow plan discontinuity" in reason
     assert "new export writes remain dormant" in reason
+
+
+def _subthreshold_plan():
+    source = ast.parse(BACKEND.read_text(encoding="utf-8"))
+    functions = [
+        node
+        for node in source.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in {"_number", "_subthreshold_paid_export_household_plan"}
+    ]
+    ns = {
+        "replace": replace,
+        "_PAID_EXPORT_MIN_GRID_EXPORT_KW": 0.2,
+        "physical_grid_dispatch_blocked": lambda snapshot: snapshot.grid_blocked,
+    }
+    module = ast.Module(
+        body=[
+            ast.ImportFrom(
+                module="__future__", names=[ast.alias(name="annotations")], level=0
+            ),
+            *functions,
+        ],
+        type_ignores=[],
+    )
+    exec(compile(ast.fix_missing_locations(module), "<headroom>", "exec"), ns)
+    return ns["_subthreshold_paid_export_household_plan"]
+
+
+def _headroom_snapshot(**overrides):
+    return SimpleNamespace(
+        **(
+            {
+                "ev_connected": False,
+                "ev_charging": False,
+                "ev_power_kw": 0.0,
+                "ev_power_age_seconds": 29.7,
+                "off_peak": False,
+                "saving_session_active": False,
+                "stale_fields": (),
+                "tariff_stale_fields": (),
+                "grid_blocked": False,
+            }
+            | overrides
+        )
+    )
+
+
+def test_153_w_export_becomes_household_self_use_not_backup_restore():
+    control = _control(
+        operating_reason="agile_rolling_target_reached",
+        desired_battery_export_power_kw=0.153,
+        desired_battery_to_home_power_kw=1.121,
+        desired_total_discharge_power_kw=1.274,
+    )
+    result = _subthreshold_plan()(
+        control,
+        _headroom_snapshot(),
+        _decision(control),
+        ordinary_paid_period=True,
+        ev_connected=False,
+        ev_status="unplugged",
+        minimum_min_soc=10.0,
+    )
+    assert result.desired_work_mode == "Self Use"
+    assert result.desired_battery_export_power_kw == 0
+    assert result.desired_total_discharge_power_kw == 1.121
+    assert result.desired_charge_power_kw == 0
+    assert not result.desired_grid_export_allowed
+    assert not result.desired_ev_charging_allowed
+    assert control.desired_battery_export_power_kw == 0.153
+    decision = _decision(result)
+    assert decision.commands_permitted
+    assert decision.action == "self_use"
+    assert (
+        resolve_live_min_soc_on_grid(
+            decision,
+            cheap_period_confirmed=False,
+            previous_min_soc_on_grid=100.0,
+            regular_daytime_floor_authorised=True,
+        )
+        == 10.0
+    )
+
+
+@pytest.mark.parametrize(
+    "snapshot_overrides,control_overrides,gate_overrides",
+    [
+        ({"off_peak": True}, {}, {}),
+        ({"saving_session_active": True}, {}, {}),
+        ({"grid_blocked": True}, {}, {}),
+        ({"stale_fields": ("house_load_kw",)}, {}, {}),
+        ({"tariff_stale_fields": ("off_peak",)}, {}, {}),
+        ({"ev_connected": True}, {}, {}),
+        ({"ev_charging": True}, {}, {}),
+        ({"ev_power_kw": 7.6}, {}, {}),
+        ({"ev_power_age_seconds": 91}, {}, {}),
+        ({"ev_power_age_seconds": None}, {}, {}),
+        ({}, {"desired_battery_export_power_kw": 0.2}, {}),
+        ({}, {"desired_battery_export_power_kw": 1.0}, {}),
+        ({}, {"site_import_limit_exceeded": True}, {}),
+        ({}, {"plan_safe": False}, {}),
+        ({}, {"grid_available": False}, {}),
+        ({}, {"eps_critical": True}, {}),
+        ({}, {}, {"ordinary_paid_period": False}),
+        ({}, {}, {"ev_status": "unknown"}),
+        ({}, {}, {"ev_connected": None}),
+        ({}, {}, {"minimum_min_soc": 15.0}),
+    ],
+)
+def test_subthreshold_fallback_never_widens_authority(
+    snapshot_overrides, control_overrides, gate_overrides
+):
+    control = _control(
+        **({"desired_battery_export_power_kw": 0.153} | control_overrides)
+    )
+    args = {
+        "ordinary_paid_period": True,
+        "ev_connected": False,
+        "ev_status": "unplugged",
+        "minimum_min_soc": 10.0,
+    } | gate_overrides
+    assert (
+        _subthreshold_plan()(
+            control,
+            _headroom_snapshot(**snapshot_overrides),
+            _decision(control),
+            **args,
+        )
+        is control
+    )
+
+
+def test_subthreshold_fallback_reuses_verified_mode_before_lower_floor():
+    source = BACKEND.read_text(encoding="utf-8")
+    live = source.split("async def async_update(", 1)[1]
+    assert live.index("control = _subthreshold_paid_export_household_plan(") < (
+        live.index("household_floor_transition = bool(")
+    )
+    floor = live.split("if household_floor_transition:", 1)[1].split(
+        "elif regular_daytime_floor_authorised", 1
+    )[0]
+    assert floor.index("self._async_wait_state(") < floor.index("10.0,\n")
+    assert "or (household_floor_transition and household_mode_verified)" in live

@@ -5,7 +5,7 @@ grid electricity, smart tariffs and EV charging. It combines physical energy
 monitoring, forecast-aware optimisation, commissioned FoxESS control and
 long-term financial reporting.
 
-**Release candidate:** `0.9.0-alpha9.269` (29 November 2026). The latest
+**Release candidate:** `0.9.0-alpha9.270` (29 November 2026). The latest
 reviewed installed baseline is Alpha9.268; the new control transitions, native
 outage protection and replay changes require installed-system qualification. A candidate, release tag or successful CI run does not establish
 installation or hardware validation. Check current Home Assistant diagnostics.
@@ -45,6 +45,7 @@ export. Automatic supplier-confirmed billing/credit retrieval and verified
 historical adjustments to live financial totals are not implemented in 269.
 Supplier-confirmed credit retrieval is deferred; labelled estimates are retained.
 The native outage pause is software protection, not a hardwired safety interlock.
+Alpha9.270 corrects the sub-200 W paid-export handover without changing site limits.
 See [Alpha9.269 development and qualification](docs/alpha9269-development.md).
 
 ## Installation and updates
