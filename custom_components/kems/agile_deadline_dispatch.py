@@ -147,6 +147,7 @@ def agile_day_with_deadline(
         getattr(self, "_kems_reward_replay_windows", ()), records
     )
     reward_remaining = dict.fromkeys(reward_windows, REWARD_CAP_KWH)
+    reward_cursor = {window: window[0] for window in reward_windows}
     reward_intervals = 0
     reward_stored_kwh = 0.0
 
@@ -226,6 +227,8 @@ def agile_day_with_deadline(
         reward = None
         if (
             reward_window is not None
+            and reward_cursor[reward_window] == current.timestamp
+            and (following.timestamp - current.timestamp).total_seconds() <= 1800
             and not current.saving_session_active
             and current.house_load_kw is not None
             and current.solar_power_kw is not None
@@ -243,7 +246,7 @@ def agile_day_with_deadline(
                 site_import_limit_kw=config.site_import_limit_kw,
                 ev_charging=current.ev_charging is True,
             )
-        if reward is not None:
+        if reward_window is not None and reward is not None:
             grid_import = reward["grid_import"]
             solar_home = reward["solar_home"]
             solar_battery = reward["solar_battery"]
@@ -251,6 +254,7 @@ def agile_day_with_deadline(
             curtailed = reward["curtailed"]
             battery += solar_battery + grid_battery
             reward_remaining[reward_window] = reward["remaining_reward_kwh"]
+            reward_cursor[reward_window] = following.timestamp
             reward_intervals += 1
             reward_stored_kwh += solar_battery + grid_battery
             actions.append("joined reward hour model")
