@@ -1130,6 +1130,79 @@ def verified_happy_hour_automation_active(
     )
 
 
+def verified_reward_shadow_outcome(
+    simulation: Any,
+    *,
+    booking: dict[str, Any],
+    context: dict[str, Any],
+    now: datetime,
+    config: Any,
+    power_down_active: bool,
+) -> Any:
+    """Model the joined reward separately from physical control and settlement.
+
+    The verified meter allowance is a shared external constraint. The model
+    uses its own SOC, house load and PV, not the live FoxESS headroom or target.
+    Update only the current battery comparison fields consumed by the shadow
+    recorder; do not rewrite historical or daily energy/SOC totals.
+    """
+    hour = _verified_current_reward_hour(
+        booking, context, now, power_down_active=power_down_active
+    )
+    if hour is None or getattr(simulation, "saving_session_active", False):
+        return simulation
+
+    soc = _number(getattr(simulation, "simulated_battery_soc", None))
+    house = _number(getattr(simulation, "current_simulated_house_load_kw", None))
+    solar = _number(getattr(simulation, "current_simulated_solar_power_kw", None))
+    capacity = _number(getattr(config, "battery_capacity_kwh", None))
+    efficiency = _number(getattr(config, "charge_efficiency", None))
+    max_charge = _number(getattr(config, "max_charge_kw", None))
+    inverter = _number(getattr(config, "inverter_limit_kw", None))
+    site = _number(getattr(config, "site_import_limit_kw", None))
+    if (
+        soc is None
+        or not 0.0 <= soc <= 100.0
+        or house is None
+        or house < 0.0
+        or solar is None
+        or solar < 0.0
+        or capacity is None
+        or capacity <= 0.0
+        or efficiency is None
+        or not 0.0 < efficiency <= 1.0
+        or max_charge is None
+        or max_charge < 0.0
+        or inverter is None
+        or inverter <= 0.0
+        or site is None
+        or site <= 0.0
+    ):
+        # Never settle a missing reward model as normal paid-period discharge.
+        charge = None
+    else:
+        _, end, remaining = hour
+        allocation = allocate_reward_hour(
+            remaining_kwh=remaining,
+            hours_remaining=(end - now.astimezone(UTC)).total_seconds() / 3600.0,
+            home_grid_kw=max(house - solar, 0.0),
+            battery_headroom_stored_kwh=capacity * (100.0 - soc) / 100.0,
+            charge_efficiency=efficiency,
+            max_charge_kw=max_charge,
+            inverter_limit_kw=inverter,
+            site_import_limit_kw=site,
+        )
+        charge = allocation["battery_charge_target_kw"]
+
+    return replace(
+        simulation,
+        current_simulated_battery_power_kw=-charge if charge is not None else None,
+        current_simulated_battery_charge_power_kw=charge,
+        current_simulated_battery_to_home_power_kw=0.0 if charge is not None else None,
+        current_simulated_battery_export_power_kw=0.0 if charge is not None else None,
+    )
+
+
 def apply_happy_hour_control(control: Any, snapshot: Any, context: dict[str, Any]):
     """Overlay Happy Hour EV permission without widening normal cheap authority."""
     if not context.get("happy_hour_import_authority_active"):
