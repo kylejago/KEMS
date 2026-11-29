@@ -191,6 +191,8 @@ def test_happy_hour_ev_overlay_is_separate_from_normal_cheap_authority() -> None
             "happy_hour_import_authority_active": True,
             "ev_happy_hour_allowed": True,
             "charge_target_kw": 7.0,
+            "physical_charge_target_kw": 7.0,
+            "physical_house_grid_hold_authorised": True,
         },
     )
     assert active.desired_ev_charging_allowed is True
@@ -238,6 +240,7 @@ def test_happy_hour_overlay_cannot_unlock_alpha969_shadow_route() -> None:
             "happy_hour_import_authority_active": True,
             "ev_happy_hour_allowed": True,
             "charge_target_kw": 7.0,
+            "physical_charge_target_kw": 7.0,
         },
     )
     assert overlaid.operating_reason == "happy_hour_reward_hour"

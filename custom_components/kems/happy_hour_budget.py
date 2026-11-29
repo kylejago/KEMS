@@ -22,6 +22,7 @@ from .happy_hour_auto_join import booked_happy_hour_matches_plan
 from .happy_hour_soc_continuity import HappyHourChargeHeadroomContinuity
 from .kems_core.cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
+    bounded_reward_charge_kw,
     limited_cheap_charge_kw,
     observed_battery_power,
 )
@@ -812,6 +813,49 @@ def _corrected_soc_with_hourly_budget(
     return round(100.0 * corrected / capacity, 2)
 
 
+def _verified_current_reward_hour(
+    booking: dict[str, Any],
+    context: dict[str, Any],
+    now: datetime,
+    *,
+    power_down_active: bool,
+) -> tuple[datetime, datetime, float] | None:
+    """One independent joined-hour gate for all cheap reward actions."""
+    if (
+        now.tzinfo is None
+        or power_down_active
+        or context.get("mode") != "charging"
+        or context.get("happy_hour_import_authority_active") is not True
+        or context.get("current_reward_hour_ledger_complete") is not True
+        or context.get("current_reward_hour_cap_reached") is True
+        or not booked_happy_hour_matches_plan(booking, context, now)
+    ):
+        return None
+    begin = _dt(context.get("current_reward_hour_start"))
+    end = _dt(context.get("current_reward_hour_end"))
+    remaining = _number(context.get("current_reward_hour_remaining_kwh"))
+    if (
+        begin is None
+        or end is None
+        or (end - begin).total_seconds() != 3600
+        or not begin <= now.astimezone(UTC) < end
+        or remaining is None
+        or not 0.5 < remaining <= float(HAPPY_HOUR_FAIR_USE_KWH_PER_REWARD)
+    ):
+        return None
+    joined_hours = booking.get("bookings")
+    if not isinstance(joined_hours, list) or not any(
+        isinstance(item, dict)
+        and item.get("booking_source") == "octopus_joined_events"
+        and item.get("event_id")
+        and _dt(item.get("start")) == begin
+        and _dt(item.get("end")) == end
+        for item in joined_hours
+    ):
+        return None
+    return begin, end, remaining
+
+
 def verified_live_happy_hour_charge_kw(
     *,
     booking: dict[str, Any],
@@ -824,13 +868,17 @@ def verified_live_happy_hour_charge_kw(
     grid_available: bool,
 ) -> float:
     """Fail closed before granting physical grid charging for a booked event."""
-    joined = booked_happy_hour_matches_plan(booking, context, now)
-    if not joined or not context.get("happy_hour_import_authority_active"):
+    reward_hour = _verified_current_reward_hour(
+        booking,
+        context,
+        now,
+        power_down_active=(
+            power_down_active or bool(getattr(snapshot, "saving_session_active", False))
+        ),
+    )
+    if reward_hour is None:
         return 0.0
-    if not context.get("current_reward_hour_ledger_complete"):
-        return 0.0
-    if power_down_active or bool(getattr(snapshot, "saving_session_active", False)):
-        return 0.0
+    bucket_start, bucket_end, remaining = reward_hour
     if "battery_soc" in (getattr(snapshot, "stale_fields", ()) or ()):
         return 0.0
     ages = getattr(snapshot, "source_age_seconds", None)
@@ -857,9 +905,6 @@ def verified_live_happy_hour_charge_kw(
     ev = _number(getattr(snapshot, "ev_power_kw", None))
     grid = _number(getattr(snapshot, "grid_import_kw", None))
     target = _number(context.get("charge_target_kw"))
-    remaining = _number(context.get("current_reward_hour_remaining_kwh"))
-    bucket_start = _dt(context.get("current_reward_hour_start"))
-    bucket_end = _dt(context.get("current_reward_hour_end"))
     if any(
         value is None
         for value in (
@@ -903,7 +948,7 @@ def verified_live_happy_hour_charge_kw(
         return 0.0
     if min(capacity, max_charge, inverter, site_limit) <= 0.0:
         return 0.0
-    if min(house, ev, grid) < 0.0 or not 0.25 < remaining <= 16.0:
+    if min(house, ev, grid) < 0.0 or target <= 0.0:
         return 0.0
     # Never credit charging headroom that may have been consumed after the
     # reported SOC. Reserve extra space for delayed FoxESS/meter feedback.
@@ -941,8 +986,10 @@ def verified_live_happy_hour_charge_kw(
         base_grid_demand = max(grid - measured_battery_charge, 0.0)
     # Use the larger of measured non-charge import and observed household/EV
     # demand, then leave a further 0.5 kW for telemetry lag and losses.
+    # A positive allocation is permission to consider charging, not a
+    # requirement to stretch that energy over the entire hour.
     site_charge_kw = limited_cheap_charge_kw(
-        max(target, 0.0),
+        max_charge,
         min(max_charge, inverter),
         site_limit,
         max(base_grid_demand, house + ev),
@@ -950,13 +997,18 @@ def verified_live_happy_hour_charge_kw(
         ev_active=ev > 0.25,
         reserve_kw=0.5,
     )
-    safe_target = min(
-        site_charge_kw,
-        headroom / max(hours_left, 0.05),
-        (remaining - 0.25) / max(hours_left, 0.05),
+    # Reserve the remaining non-controllable demand without counting on
+    # unobserved solar generation. The next scan re-evaluates the independent
+    # hour ledger and physical headroom; the local BMS still owns its limits.
+    noncharge_reserve = max(
+        (house + ev) * hours_left,
+        _number(context.get("projected_home_import_kwh_remaining")) or 0.0,
+    )
+    safe_target = bounded_reward_charge_kw(
+        site_charge_kw, headroom, remaining, noncharge_reserve
     )
     safe = assess_happy_hour_charge_authority(
-        joined_event_active=joined,
+        joined_event_active=True,
         reward_ledger_complete=True,
         remaining_reward_kwh=remaining,
         battery_headroom_kwh=headroom,
@@ -984,39 +1036,14 @@ def verified_live_happy_hour_house_grid_hold(
     physical charge guard may command Force Charge. The ordinary site, EV,
     island, commissioning and FoxESS gates still own every actual write.
     """
-    if not booked_happy_hour_matches_plan(booking, context, now):
-        return False
-    if (
-        context.get("mode") != "charging"
-        or context.get("happy_hour_import_authority_active") is not True
-        or context.get("current_reward_hour_ledger_complete") is not True
-        or context.get("current_reward_hour_cap_reached") is True
-        or power_down_active
-        or getattr(snapshot, "saving_session_active", False)
-    ):
-        return False
-    begin = _dt(context.get("current_reward_hour_start"))
-    end = _dt(context.get("current_reward_hour_end"))
-    remaining = _number(context.get("current_reward_hour_remaining_kwh"))
-    if (
-        begin is None
-        or end is None
-        or not begin <= now.astimezone(UTC) < end
-        or remaining is None
-        or not 0.5 < remaining <= float(HAPPY_HOUR_FAIR_USE_KWH_PER_REWARD)
-    ):
-        return False
-    # Stored local booking metadata cannot alone authorise daytime importing.
-    # Match the *current individual reward hour* to a fresh joined Octopus
-    # observation, not merely to the parent two-hour planned window.
-    joined_hours = booking.get("bookings")
-    if not isinstance(joined_hours, list) or not any(
-        isinstance(item, dict)
-        and item.get("booking_source") == "octopus_joined_events"
-        and _dt(item.get("start")) == begin
-        and _dt(item.get("end")) == end
-        for item in joined_hours
-    ):
+    if _verified_current_reward_hour(
+        booking,
+        context,
+        now,
+        power_down_active=(
+            power_down_active or bool(getattr(snapshot, "saving_session_active", False))
+        ),
+    ) is None:
         return False
     if (
         getattr(control, "operating_mode", None) != "control"
@@ -1083,36 +1110,12 @@ def verified_happy_hour_automation_active(
     evidence or the hourly allowance is lost. A full battery can still
     expose On while the separately verified household hold prevents discharge.
     """
-    if (
-        power_down_active
-        or context.get("mode") != "charging"
-        or context.get("happy_hour_import_authority_active") is not True
-        or context.get("current_reward_hour_ledger_complete") is not True
-        or context.get("current_reward_hour_cap_reached") is True
-        or not (physical_house_grid_hold or physical_charge_target_kw > 0.001)
-        or not booked_happy_hour_matches_plan(booking, context, now)
-    ):
-        return False
-
-    start = _dt(context.get("current_reward_hour_start"))
-    end = _dt(context.get("current_reward_hour_end"))
-    remaining = _number(context.get("current_reward_hour_remaining_kwh"))
-    if (
-        start is None
-        or end is None
-        or not start <= now.astimezone(UTC) < end
-        or remaining is None
-        or not 0.0 < remaining <= float(HAPPY_HOUR_FAIR_USE_KWH_PER_REWARD)
-    ):
-        return False
-
-    return any(
-        isinstance(item, dict)
-        and item.get("booking_source") == "octopus_joined_events"
-        and item.get("event_id")
-        and _dt(item.get("start")) == start
-        and _dt(item.get("end")) == end
-        for item in booking.get("bookings", [])
+    return bool(
+        (physical_house_grid_hold or physical_charge_target_kw > 0.001)
+        and _verified_current_reward_hour(
+            booking, context, now, power_down_active=power_down_active
+        )
+        is not None
     )
 
 
@@ -1120,12 +1123,16 @@ def apply_happy_hour_control(control: Any, snapshot: Any, context: dict[str, Any
     """Overlay Happy Hour EV permission without widening normal cheap authority."""
     if not context.get("happy_hour_import_authority_active"):
         return control
+    live_charge_kw = _number(context.get("physical_charge_target_kw")) or 0.0
+    hold = context.get("physical_house_grid_hold_authorised") is True
+    if not hold and live_charge_kw <= 0.001:
+        # Never replace the normal paid-period policy with an unverified
+        # forecast charge, EV permission or apparent battery discharge hold.
+        return control
     ev_allowed = bool(
         getattr(snapshot, "ev_connected", False)
         and context.get("ev_happy_hour_allowed")
     )
-    live_charge_kw = _number(context.get("physical_charge_target_kw")) or 0.0
-    hold = context.get("physical_house_grid_hold_authorised") is True
     if hold:
         return replace(
             apply_verified_cheap_grid_hold(
@@ -1147,11 +1154,7 @@ def apply_happy_hour_control(control: Any, snapshot: Any, context: dict[str, Any
         # The backend may honour 100% only with a separately verified,
         # currently active Happy Hour household hold.
         desired_min_soc_percent=(100.0 if hold else control.desired_min_soc_percent),
-        desired_charge_power_kw=(
-            max(live_charge_kw, 0.0)
-            if hold or live_charge_kw > 0.001
-            else max(_number(context.get("charge_target_kw")) or 0.0, 0.0)
-        ),
+        desired_charge_power_kw=max(live_charge_kw, 0.0),
         desired_ev_charging_allowed=ev_allowed,
         desired_battery_to_home_power_kw=0.0,
         desired_battery_export_power_kw=0.0,

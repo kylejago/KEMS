@@ -3,6 +3,7 @@
 import pytest
 from kems_core.cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
+    bounded_reward_charge_kw,
     limited_cheap_charge_kw,
     observed_battery_power,
 )
@@ -103,3 +104,22 @@ def test_unavailable_battery_power_cannot_be_refreshed_by_components():
         },
     )
     assert observed_battery_power(snapshot) is None
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "headroom", "remaining", "reserve", "expected"),
+    [
+        (7.0, 6.0, 16.0, 2.0, 7.0),
+        (5.0, 6.0, 16.0, 9.0, 5.0),
+        (7.0, 0.0, 8.0, 1.0, 0.0),
+        (7.0, 0.1, 8.0, 1.0, 2.0),
+        (7.0, 6.0, 0.5, 1.0, 0.0),
+        (7.0, 6.0, 1.0, 0.65, 2.0),
+    ],
+)
+def test_reward_charge_uses_cheap_ceiling_without_spending_reserved_energy(
+    ceiling, headroom, remaining, reserve, expected
+):
+    assert bounded_reward_charge_kw(
+        ceiling, headroom, remaining, reserve
+    ) == pytest.approx(expected)

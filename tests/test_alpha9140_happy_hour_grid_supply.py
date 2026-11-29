@@ -598,3 +598,34 @@ def test_silent_pv_fallback_requires_fresh_correlated_battery_and_grid():
             "snapshot": replace(args["snapshot"], stale_fields=("solar_power_kw",)),
         }
     )
+
+
+def test_unverified_reward_forecast_leaves_normal_policy_unchanged():
+    args = _case()
+    args["context"].update(charge_target_kw=7.0, ev_happy_hour_allowed=True)
+    assert (
+        apply_happy_hour_control(args["control"], args["snapshot"], args["context"])
+        is args["control"]
+    )
+
+
+@pytest.mark.parametrize("change", ["missing_id", "aggregate", "expired", "cap_guard"])
+def test_all_reward_actions_share_the_independent_hour_gate(change):
+    args = _case()
+    if change == "missing_id":
+        args["booking"]["bookings"][0].pop("event_id")
+    elif change == "aggregate":
+        args["context"]["current_reward_hour_end"] = args["context"]["end"]
+    elif change == "expired":
+        args["now"] = START + timedelta(hours=1)
+    else:
+        args["context"]["current_reward_hour_remaining_kwh"] = 0.5
+    assert not verified_live_happy_hour_house_grid_hold(**args)
+    assert not _budget.verified_happy_hour_automation_active(
+        booking=args["booking"],
+        context=args["context"],
+        now=args["now"],
+        physical_charge_target_kw=7.0,
+        physical_house_grid_hold=True,
+        power_down_active=False,
+    )

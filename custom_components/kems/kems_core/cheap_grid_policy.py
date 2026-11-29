@@ -115,3 +115,33 @@ def observed_battery_power(
     ):
         return None
     return component, max(voltage_age, current_age)
+
+
+def bounded_reward_charge_kw(
+    site_charge_kw: float,
+    physical_headroom_kwh: float,
+    reward_remaining_kwh: float,
+    reserved_home_and_ev_kwh: float,
+) -> float:
+    """Use the cheap-period ceiling until the next conservative energy guard.
+
+    A reward hour is a kWh budget, not an instruction to spread battery
+    charging evenly over every remaining minute. Retain 0.25 kWh of meter
+    margin, the non-charge reserve, and at least three minutes of physical
+    headroom. No credit for future discharge or optimistic battery efficiency.
+    """
+    values = (
+        site_charge_kw,
+        physical_headroom_kwh,
+        reward_remaining_kwh,
+        reserved_home_and_ev_kwh,
+    )
+    if any(not isfinite(value) or value < 0.0 for value in values):
+        return 0.0
+    guard_hours = 0.05
+    return min(
+        site_charge_kw,
+        physical_headroom_kwh / guard_hours,
+        max(reward_remaining_kwh - reserved_home_and_ev_kwh - 0.25, 0.0)
+        / guard_hours,
+    )
