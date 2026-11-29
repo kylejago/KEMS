@@ -12,6 +12,13 @@ from __future__ import annotations
 from dataclasses import replace
 from math import ceil, isfinite
 
+from .cheap_grid_policy import (
+    EV_CHEAP_GRID_IMPORT_RESERVE_KW as _EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+)
+from .cheap_grid_policy import (
+    apply_verified_cheap_grid_hold,
+    limited_cheap_charge_kw,
+)
 from .models import ControlConfig, ControlState, Snapshot
 
 _MAX_OHME_AGE_SECONDS = 90.0
@@ -19,8 +26,6 @@ _EV_ACTIVE_KW = 0.25
 # During measured EV charging in an independently confirmed cheap window,
 # leave room for a 7.6 kW Ohme and normal household load. This is a battery
 # Force Charge setpoint cap, not an EV throttle or a grid import-limit write.
-_EV_CHEAP_BATTERY_CHARGE_CAP_KW = 5.0
-_EV_CHEAP_GRID_IMPORT_RESERVE_KW = 0.75
 
 
 def _nonnegative(value: float | None) -> float | None:
@@ -632,13 +637,11 @@ def protect_fixed_overnight_grid_supply(
             site_import_limit_exceeded=True,
             blocked_reason="Regular cheap-period physical site-import safety veto",
         )
-    charge = max(control.desired_charge_power_kw, 0.0)
+    held = apply_verified_cheap_grid_hold(
+        control, charge_kw=control.desired_charge_power_kw, hold_authorised=True
+    )
     return replace(
-        control,
-        desired_min_soc_percent=100.0,
-        desired_work_mode="Force Charge" if charge > 0.001 else "Self Use",
-        desired_battery_to_home_power_kw=0.0,
-        desired_total_discharge_power_kw=0.0,
+        held,
         next_action=(
             control.next_action
             + "; regular cheap window: maintain 100% on-grid MinSOC discharge hold"
@@ -828,15 +831,18 @@ def protect_live_cheap_ev(
         conservative_demand = balanced_hold_demand
     else:
         balanced_hold_demand = None
-    charge = min(
+    charge = limited_cheap_charge_kw(
         (
             0.0
             if observed_over_limit or balanced_hold_demand is not None
             else max(control.desired_charge_power_kw, 0.0)
         ),
         max(config.max_charge_kw, 0.0),
-        _EV_CHEAP_BATTERY_CHARGE_CAP_KW,
-        max(limit - conservative_demand - _EV_CHEAP_GRID_IMPORT_RESERVE_KW, 0.0),
+        limit,
+        conservative_demand,
+        observed_grid_kw=grid,
+        ev_active=True,
+        reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
     )
     total = conservative_demand + charge
     # The reviewed cheap planner may have rejected its *uncapped* 7 kW

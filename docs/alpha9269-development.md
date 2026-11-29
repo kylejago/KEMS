@@ -1,0 +1,33 @@
+# Alpha9.269 development — draft only
+
+This branch is not authorised for merge, publication or installation.
+
+## Workstream 1: shared cheap-rate controller
+
+- [x] Extract common authorised whole-bus grid-hold intent and charge setpoint site cap; wire regular overnight and Happy Hour hold paths to it.
+- [x] Apply the same 5 kW EV-active battery charge ceiling and minimum 0.75 kW reserve to the Happy Hour physical charge calculation; retain separate verified reward-hour authority and headroom.
+- [ ] Unify telemetry provenance and physical hold/charge qualification without fabricating per-register freshness. Preserve independent safety and outage checks.
+- [ ] Investigate 29 November second-hour taper: requested 7 kW first hour, then 6.371 kW at 11:00 and zero at 99% at 11:56. Physical charging about 7.7 kW first hour. Distinguish AC setpoint, DC power, BMS limits and overly conservative headroom. Never bypass BMS.
+- [ ] Correct FoxESS restoration ownership: saved Back-up/100% observed before event and after event despite correct eventual Self Use/10%. Preserve legitimate external override and emergency restoration. Do not assume a stored baseline was KEMS-owned without evidence.
+- [ ] Verify discharge hold persists until cheap authority expires independently of charge completion. At 11:56 request zero, desired discharge zero until 12:00:25, but diagnostic last write 11:56:31 Self Use/10%; physical mode during final minutes unproven.
+- [ ] Common EV permission and immediate outage handling; confirm actual Ohme capabilities and preserve supplier authority, separately verified EV-only tariff, Power Down priority, 14.5 kW site and 7 kW DNO limits, 10% household and 15% export floors.
+- [ ] End-to-end regression tests and physical acceptance.
+
+## Workstream 2: digital twin and Agile planner
+
+- [ ] 29 November physical 98% vs settled twin 72%; impossible 22.3 percentage point completed-flow boundary. Diagnose without rewriting unverified physical history.
+- [ ] Current-day booked Happy Hour forecast overlay missing raw house/PV forecast fields; no overlay applied; post-event SOC rebase unexercised.
+- [ ] Two of four completed reward half-hours have incomplete energy balances. Separate reporting from physical dispatch.
+
+## Workstream 3: autonomous financial reconciliation
+
+- [ ] Preserve complete retained price coverage, automatic supplier recovery and no recurring manual CSV requirement.
+- [ ] Supplier-settlement verification and safe dated financial correction including reward overlap; do not treat estimates as settlement. 29 November receipts 8.245 + 5.985 kWh, estimated £5.11, complete coverage, included ROI.
+- [ ] Review gas quarantine and remaining autonomous reconciliation.
+
+## Workstream 4: cleanup and testing
+
+- [ ] Review active backlog and remove obsolete code only after verifying no live dependencies.
+- [ ] Run full Python/HA validation and document exact results; do not release without explicit approval.
+
+Initial shared-policy extraction is an incremental implementation, NOT a completed rewrite. All authority checks and telemetry provenance remain separate until reviewed. The branch retains the installed manifest version until release scope is agreed.

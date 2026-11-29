@@ -20,6 +20,10 @@ from typing import Any
 from .happy_hour import HAPPY_HOUR_FAIR_USE_KWH_PER_REWARD
 from .happy_hour_auto_join import booked_happy_hour_matches_plan
 from .happy_hour_soc_continuity import HappyHourChargeHeadroomContinuity
+from .kems_core.cheap_grid_policy import (
+    apply_verified_cheap_grid_hold,
+    limited_cheap_charge_kw,
+)
 from .kems_core.control_write_authority import assess_happy_hour_charge_authority
 
 _EPSILON = 1e-6
@@ -935,12 +939,17 @@ def verified_live_happy_hour_charge_kw(
         base_grid_demand = max(grid - measured_battery_charge, 0.0)
     # Use the larger of measured non-charge import and observed household/EV
     # demand, then leave a further 0.5 kW for telemetry lag and losses.
-    site_headroom = max(site_limit - max(base_grid_demand, house + ev) - 0.5, 0.0)
+    site_charge_kw = limited_cheap_charge_kw(
+        max(target, 0.0),
+        min(max_charge, inverter),
+        site_limit,
+        max(base_grid_demand, house + ev),
+        observed_grid_kw=grid,
+        ev_active=ev > 0.25,
+        reserve_kw=0.5,
+    )
     safe_target = min(
-        target,
-        max_charge,
-        inverter,
-        site_headroom,
+        site_charge_kw,
         headroom / max(hours_left, 0.05),
         (remaining - 0.25) / max(hours_left, 0.05),
     )
@@ -1122,6 +1131,14 @@ def apply_happy_hour_control(control: Any, snapshot: Any, context: dict[str, Any
     )
     live_charge_kw = _number(context.get("physical_charge_target_kw")) or 0.0
     hold = context.get("physical_house_grid_hold_authorised") is True
+    if hold:
+        return replace(
+            apply_verified_cheap_grid_hold(
+                control, charge_kw=live_charge_kw, hold_authorised=True
+            ),
+            operating_reason="happy_hour_reward_hour",
+            desired_ev_charging_allowed=ev_allowed,
+        )
     return replace(
         control,
         operating_reason="happy_hour_reward_hour",
