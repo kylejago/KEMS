@@ -9,11 +9,18 @@ unchanged and simulation-only.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
 from . import agile_smart_export as agile
 from .kems_core import SimulationConfig, Snapshot
+from .kems_core.reward_replay import (
+    MAX_BOUNDARY_SAMPLE_SECONDS,
+    REWARD_CAP_KWH,
+    reward_replay_step,
+    reward_windows_for_records,
+)
 from .tariff import TariffSettings
 
 AGILE_TARGET_SOC_PERCENT = 10.0
@@ -136,9 +143,44 @@ def agile_day_with_deadline(
     plans: dict[str, dict[str, Any]] = {}
     last_timestamp = records[0].timestamp if records else datetime.now(agile.UTC)
 
-    for index, (current, following) in enumerate(
-        zip(records, records[1:], strict=False)
-    ):
+    reward_windows = reward_windows_for_records(
+        getattr(self, "_kems_reward_replay_windows", ()), records
+    )
+    reward_remaining = dict.fromkeys(reward_windows, REWARD_CAP_KWH)
+    reward_intervals = 0
+    reward_stored_kwh = 0.0
+
+    def segments():
+        for index, (current, following) in enumerate(
+            zip(records, records[1:], strict=False)
+        ):
+            # Split only short observed pairs at exact booking boundaries.
+            # Copies exist exclusively within the model, never physical history.
+            boundaries = sorted(
+                {
+                    point
+                    for window in reward_windows
+                    for point in window
+                    if current.timestamp < point < following.timestamp
+                }
+            )
+            if (
+                boundaries
+                and (following.timestamp - current.timestamp).total_seconds()
+                <= MAX_BOUNDARY_SAMPLE_SECONDS
+                and not current.stale_fields
+                and not following.stale_fields
+            ):
+                left = current
+                for point in boundaries:
+                    right = replace(current, timestamp=point)
+                    yield index, left, right
+                    left = right
+                yield index, left, following
+            else:
+                yield index, current, following
+
+    for index, current, following in segments():
         hours = min(
             max((following.timestamp - current.timestamp).total_seconds(), 0.0)
             / 3600.0,
@@ -173,7 +215,46 @@ def agile_day_with_deadline(
         grid_battery = battery_home = battery_export = curtailed = 0.0
         actions: list[str] = []
 
-        if current.cheap_period_confirmed:
+        reward_window = next(
+            (
+                window
+                for window in reward_windows
+                if window[0] <= current.timestamp < following.timestamp <= window[1]
+            ),
+            None,
+        )
+        reward = None
+        if (
+            reward_window is not None
+            and not current.saving_session_active
+            and current.house_load_kw is not None
+            and current.solar_power_kw is not None
+        ):
+            reward = reward_replay_step(
+                battery_kwh=battery,
+                capacity_kwh=capacity,
+                remaining_reward_kwh=reward_remaining[reward_window],
+                hours=hours,
+                load_kwh=load_kwh,
+                solar_kwh=solar_kwh,
+                charge_efficiency=config.charge_efficiency,
+                max_charge_kw=config.max_charge_kw,
+                inverter_limit_kw=config.inverter_limit_kw,
+                site_import_limit_kw=config.site_import_limit_kw,
+                ev_charging=current.ev_charging is True,
+            )
+        if reward is not None:
+            grid_import = reward["grid_import"]
+            solar_home = reward["solar_home"]
+            solar_battery = reward["solar_battery"]
+            grid_battery = reward["grid_battery"]
+            curtailed = reward["curtailed"]
+            battery += solar_battery + grid_battery
+            reward_remaining[reward_window] = reward["remaining_reward_kwh"]
+            reward_intervals += 1
+            reward_stored_kwh += solar_battery + grid_battery
+            actions.append("joined reward hour model")
+        elif current.cheap_period_confirmed:
             grid_import = load_kwh
             target = capacity * agile._overnight_target(current, config) / 100.0
             solar_left = solar_kwh
@@ -445,6 +526,9 @@ def agile_day_with_deadline(
         "highest_agile_rate_pence": round(max(values), 4) if values else None,
         "lowest_agile_rate_pence": round(min(values), 4) if values else None,
         "ending_soc_percent": round(100.0 * battery / capacity, 1),
+        "reward_replay_intervals": reward_intervals,
+        "reward_replay_stored_kwh": round(reward_stored_kwh, 3),
+        "reward_replay_basis": "independent model, gross import cost before refund",
         **_deadline_metrics(
             battery_kwh=battery,
             timestamp=last_timestamp,
@@ -507,6 +591,9 @@ def aggregate_with_deadline(
         "deadline_margin_kwh",
         "deadline_required_average_kw",
         "deadline_minimum_reachable_soc_percent",
+        "reward_replay_intervals",
+        "reward_replay_stored_kwh",
+        "reward_replay_basis",
     ):
         target[name] = source.get(name)
     return period
