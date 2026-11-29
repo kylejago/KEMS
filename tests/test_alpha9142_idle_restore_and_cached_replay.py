@@ -198,8 +198,7 @@ def test_pending_restore_survives_restart_without_changing_original_baseline():
         for node in ast.parse(code).body
         if isinstance(node, ast.ClassDef)
         and any(
-            isinstance(method, ast.AsyncFunctionDef)
-            and method.name == "_async_restore"
+            isinstance(method, ast.AsyncFunctionDef) and method.name == "_async_restore"
             for method in node.body
         )
     )
@@ -229,9 +228,7 @@ def test_pending_restore_survives_restart_without_changing_original_baseline():
     async def save(payload):
         saved.update(payload)
 
-    instance = SimpleNamespace(
-        _store=SimpleNamespace(async_load=load, async_save=save)
-    )
+    instance = SimpleNamespace(_store=SimpleNamespace(async_load=load, async_save=save))
     asyncio.run(ns["async_setup"](instance))
     assert instance._commissioning_restore_pending is True
     assert instance._previous_work_mode == "Back-up"

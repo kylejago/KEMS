@@ -96,7 +96,9 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
     clock = SimpleNamespace(now=lambda tz: base)
     monkeypatch.setattr(module, "datetime", clock)
     keys = module._NATIVE_KEYS
-    entities = SimpleNamespace(**{key: "sensor." + native for key, native in keys.items()})
+    entities = SimpleNamespace(
+        **{key: "sensor." + native for key, native in keys.items()}
+    )
     entries = {
         getattr(entities, key): SimpleNamespace(
             device_id="device",
