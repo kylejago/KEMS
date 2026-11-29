@@ -149,6 +149,11 @@ class OhmeHappyHourController:
         self._status: dict[str, Any] = {}
 
     @property
+    def previous_owned_mode(self) -> str | None:
+        """Retain the pre-boost mode if the outage pause owner takes over."""
+        return self._previous_mode if self._owned else None
+
+    @property
     def status(self) -> dict[str, Any]:
         return dict(self._status)
 
@@ -310,6 +315,7 @@ class OhmeHappyHourController:
         scan_interval_seconds: int,
         emergency_stop: bool,
         foxess_control: dict[str, Any] | None = None,
+        external_pause_guard: bool = False,
     ) -> dict[str, Any]:
         enabled = bool(
             self._entry.options.get(
@@ -408,6 +414,9 @@ class OhmeHappyHourController:
         ):
             allow = False
             reason = "Prospective EV boost site demand is unsafe or unverified"
+        if external_pause_guard:
+            allow = False
+            reason = "Ohme pause owner has priority over Happy Hour boost"
         if allow and entity_id is None:
             allow = False
             reason = "Ohme charge-mode entity unavailable"
@@ -436,7 +445,7 @@ class OhmeHappyHourController:
                     if not await self._async_set_mode(entity_id, "Max charge"):
                         allow = False
                         reason = "Ohme Max charge command not confirmed"
-        elif self._owned:
+        elif self._owned and not external_pause_guard:
             await self._async_restore(entity_id)
 
         payload = {
@@ -464,6 +473,6 @@ class OhmeHappyHourController:
         self._publish(payload)
         return payload
 
-    async def async_shutdown(self) -> None:
-        if self._owned:
+    async def async_shutdown(self, *, external_pause_guard: bool = False) -> None:
+        if self._owned and not external_pause_guard:
             await self._async_restore(self._charge_mode_entity())
