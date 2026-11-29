@@ -478,6 +478,24 @@ class FoxESSControlBackend:
     def status(self) -> dict[str, Any]:
         return dict(self._status)
 
+    @property
+    def ohme_outage_pause_owned(self) -> bool:
+        return self._ohme_idle_bridge.outage_owned
+
+    async def async_ohme_outage_pause(
+        self,
+        *,
+        snapshot: Any,
+        entities: Any,
+        happy_hour_previous_mode: str | None,
+    ) -> None:
+        await self._ohme_idle_bridge.async_outage_pause(
+            snapshot=snapshot,
+            ev_status_entity=entities.ev_status,
+            ev_power_entity=entities.ev_power_kw,
+            happy_hour_previous_mode=happy_hour_previous_mode,
+        )
+
     async def async_setup(self) -> None:
         # Existing isolated backend tests supply a partial mock, not __init__.
         bridge = getattr(self, "_ohme_idle_bridge", None)
@@ -2389,6 +2407,25 @@ class FoxESSControlBackend:
                         # current hardware state and retry on a later scan.
 
         # Hardware floor must be raised and read back BEFORE resuming Ohme.
+        # An outage-owned pause has a stronger release gate than idle bridging.
+        outage_resume_allowed = bool(
+            cheap_period_confirmed
+            and control.grid_available
+            and not control.island_mode_active
+            and not physical_grid_dispatch_blocked(snapshot)
+            and control.data_fresh
+            and control.plan_safe
+            and control.desired_ev_charging_allowed
+            and not snapshot.saving_session_active
+            and not power_down_export_authorised
+            and not coordinator.settings.control.emergency_stop
+            and decision.commands_permitted
+            and applied
+            and decision.action in {"self_use", "force_charge"}
+            and observed_min_soc == 100.0
+            and self._last_verified_min_soc_on_grid == 100.0
+            and self._ohme_idle_bridge.status.get("outage_pause_verified") is True
+        )
         await self._ohme_idle_bridge.async_restore_if_safe(
             keep_paused=(
                 bridge_candidate
@@ -2398,6 +2435,7 @@ class FoxESSControlBackend:
             ),
             min_soc_entity=min_soc_entity_id,
             battery_soc=snapshot.battery_soc,
+            outage_resume_allowed=outage_resume_allowed,
         )
 
         if not self._paid_export_live_proven and (
