@@ -248,6 +248,31 @@ class EfficientAgileSmartExportManager(AgileSmartExportManager):
         needs_backfill = any(
             day.isoformat() not in self._daily for day in historical_days
         )
+        # Newly recovered historical joined receipts must also reopen a day
+        # already present in the summary ledger, when source history remains.
+        # Compare exact day-local identity; do not mutate missing older days.
+        reward_windows = getattr(self, "_kems_reward_replay_windows", ())
+        if reward_windows and not needs_backfill:
+            grouped: dict[date, list[Snapshot]] = {}
+            for record in records:
+                day = record.timestamp.astimezone(LONDON).date()
+                if day < today:
+                    grouped.setdefault(day, []).append(record)
+            for day, day_records in grouped.items():
+                expected = [
+                    [start.isoformat(), end.isoformat()]
+                    for start, end in reward_windows_for_records(
+                        reward_windows, day_records
+                    )
+                ]
+                if not expected:
+                    continue
+                prior = self._daily.get(day.isoformat(), {}).get(
+                    "agile_smart_export", {}
+                )
+                if prior.get("reward_replay_window_keys") != expected:
+                    needs_backfill = True
+                    break
         if needs_backfill:
             replay_records = records
         else:
