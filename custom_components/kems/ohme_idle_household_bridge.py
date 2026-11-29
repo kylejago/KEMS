@@ -2,8 +2,9 @@
 
 The whole-house FoxESS Min SoC is not circuit-specific. A plugged-in EV
 cannot share a 10% household floor unless its charger has been paused and
-verified; 0 kW alone is not sufficient. The household bridge is separately opt-in; the native outage pause is a
-safety veto in live control mode and cannot authorise charging.
+verified; 0 kW alone is not sufficient. The household bridge is separately
+opt-in; the native outage pause is a safety veto in live control mode and
+cannot authorise charging.
 """
 
 from __future__ import annotations
