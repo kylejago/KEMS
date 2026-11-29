@@ -289,9 +289,7 @@ def test_reviewed_idle_handoff_preserves_baseline_and_finished_ev_reserve():
         )
         ns = {
             "_number": lambda value: (
-                float(value)
-                if value is not None and isfinite(float(value))
-                else None
+                float(value) if value is not None and isfinite(float(value)) else None
             ),
             "self": state,
             "decision": decision,
@@ -312,9 +310,7 @@ def test_reviewed_idle_handoff_preserves_baseline_and_finished_ev_reserve():
             "minimum_min_soc_on_grid": 10.0,
             "effective_export_limit_kw": 7.0,
             "coordinator": SimpleNamespace(
-                settings=SimpleNamespace(
-                    control=SimpleNamespace(max_discharge_kw=7.0)
-                )
+                settings=SimpleNamespace(control=SimpleNamespace(max_discharge_kw=7.0))
             ),
         }
         for field, value in updates.items():
