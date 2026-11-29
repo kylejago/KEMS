@@ -12,6 +12,7 @@ Import Power Limit is never written.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from math import ceil, isfinite
 from typing import Any
@@ -199,6 +200,72 @@ def _bounded_paid_export_discharge_setpoint(
     if ac_output + 1e-6 < house_load + _PAID_EXPORT_MIN_GRID_EXPORT_KW:
         return None
     return round(ac_output, 3)
+
+
+def _subthreshold_paid_export_household_plan(
+    control: Any,
+    snapshot: Any,
+    decision: FoxESSControlDecision,
+    *,
+    ordinary_paid_period: bool,
+    ev_connected: bool | None,
+    ev_status: str,
+    minimum_min_soc: float | None,
+) -> Any:
+    """Convert a valid tiny paid export to household-only, not a release.
+
+    This is not permission to recover from missing telemetry, an export
+    proof lockout, or a hardware failure. The existing Self Use/floor
+    readback path must still succeed before claiming applied control.
+    """
+    target = _number(control.desired_battery_export_power_kw)
+    bounded = _number(decision.force_discharge_power_kw)
+    power = _number(snapshot.ev_power_kw)
+    age = _number(snapshot.ev_power_age_seconds)
+    if not (
+        ordinary_paid_period
+        and decision.commands_permitted
+        and decision.action == "force_discharge"
+        and target is not None
+        and 0.001 < target < _PAID_EXPORT_MIN_GRID_EXPORT_KW
+        and bounded is not None
+        and 0.0 < bounded < _PAID_EXPORT_MIN_GRID_EXPORT_KW
+        and control.data_fresh
+        and control.plan_safe
+        and control.grid_available
+        and not control.island_mode_active
+        and not control.eps_critical
+        and not control.site_import_limit_exceeded
+        and control.ev_grid_guard_status == "inactive"
+        and snapshot.off_peak is False
+        and not snapshot.saving_session_active
+        and not snapshot.stale_fields
+        and not snapshot.tariff_stale_fields
+        and not physical_grid_dispatch_blocked(snapshot)
+        and ev_connected is False
+        and snapshot.ev_connected is False
+        and snapshot.ev_charging is False
+        and ev_status in {"unplugged", "disconnected"}
+        and power is not None
+        and abs(power) <= 0.05
+        and age is not None
+        and 0 <= age <= 90
+        and minimum_min_soc is not None
+        and 0 <= minimum_min_soc <= 10.05
+    ):
+        return control
+    # No deliberate export or charge. The independent 10% household floor
+    # is applied only after the existing Self Use mode verification.
+    return replace(
+        control,
+        desired_work_mode="Self Use",
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=control.desired_battery_to_home_power_kw,
+        desired_grid_export_allowed=False,
+        desired_charge_power_kw=0.0,
+        desired_ev_charging_allowed=False,
+        desired_min_soc_percent=10.0,
+    )
 
 
 def _commissioning_restore_readback_matches(
@@ -1457,6 +1524,61 @@ class FoxESSControlBackend:
                 min_soc_on_grid_percent=decision.min_soc_on_grid_percent,
             )
 
+        ev_status_id = getattr(
+            getattr(coordinator, "entities", None), "ev_status", None
+        )
+        ev_status_state = (
+            self._hass.states.get(ev_status_id)
+            if isinstance(ev_status_id, str) and ev_status_id
+            else None
+        )
+        original_control = control
+        control = _subthreshold_paid_export_household_plan(
+            control,
+            snapshot,
+            decision,
+            ordinary_paid_period=bool(
+                not no_paid_export_mode
+                and not cheap_period_confirmed
+                and not commissioning_export_test
+                and not force_restore
+                and not power_down_export_authorised
+                and not happy_hour_charge_authorised
+                and not happy_hour_house_grid_hold_authorised
+                and not hold_only_ev_active
+                and not ev_hold_source_grace_active
+                and ev_hold_floor_percent is None
+                and not paid_activation_baseline_blocked
+                and not self._paid_export_stage_blocked
+            ),
+            ev_connected=ev_connected,
+            ev_status=(
+                str(ev_status_state.state).strip().lower()
+                if ev_status_state is not None
+                else ""
+            ),
+            minimum_min_soc=minimum_min_soc_on_grid,
+        )
+        subthreshold_export_household_fallback = control is not original_control
+        if subthreshold_export_household_fallback:
+            # The original export authority already passed all common gates.
+            # Reassess the less permissive household plan through the same
+            # reviewed authority instead of manufacturing a hardware grant.
+            decision = assess_foxess_control_write_authority(
+                control,
+                technical_ready=technical_ready,
+                binding_ready=binding_ready,
+                reviewed_version_matches=version_matches,
+                no_paid_export_mode=False,
+                cheap_period_confirmed=False,
+                user_commissioned=bool(coordinator.settings.control.commissioned),
+                master_control_enabled=bool(
+                    coordinator.settings.control.control_enabled
+                ),
+                emergency_stop=bool(coordinator.settings.control.emergency_stop),
+                effective_export_limit_kw=effective_export_limit_kw,
+            )
+
         # Alpha9.186: plugged-in zero power alone cannot lower FoxESS MinSOC.
         # Require a separately opted-in, physically verified Paused charger.
         bridge_candidate = household_bridge_eligible(
@@ -2558,6 +2680,14 @@ class FoxESSControlBackend:
             self._paid_export_last_physical_at = None
 
         payload = {
+            "subthreshold_export_household_fallback": (
+                subthreshold_export_household_fallback
+            ),
+            "subthreshold_original_export_kw": (
+                original_control.desired_battery_export_power_kw
+                if subthreshold_export_household_fallback
+                else None
+            ),
             "regular_overnight_hold_frozen": frozen_regular_overnight,
             "scope": "alpha9.83_bounded_control_with_export_commissioning",
             "reviewed_foxess_modbus_version": FOXESS_MODBUS_REVIEWED_VERSION,
