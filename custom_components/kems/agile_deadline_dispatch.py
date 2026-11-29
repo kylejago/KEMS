@@ -480,6 +480,28 @@ def agile_day_with_deadline(
             ("battery_export_kwh", battery_export),
         ):
             plan[name] += value
+        if reward_windows:
+            # Keep the actual replay-owned routing, including any paid portion
+            # of a mixed slot. The old display estimator assumes only overnight
+            # imports may charge a battery and would misclassify reward imports.
+            model = plan.setdefault(
+                "_reward_model_routing",
+                {
+                    "house_load_kwh": 0.0,
+                    "solar_generation_kwh": 0.0,
+                    "solar_to_home_kwh": 0.0,
+                    "grid_to_battery_kwh": 0.0,
+                    "covered_seconds": 0.0,
+                    "reward_seconds": 0.0,
+                },
+            )
+            model["house_load_kwh"] += load_kwh
+            model["solar_generation_kwh"] += solar_kwh
+            model["solar_to_home_kwh"] += solar_home
+            model["grid_to_battery_kwh"] += grid_battery
+            model["covered_seconds"] += hours * 3600
+            if reward is not None:
+                model["reward_seconds"] += hours * 3600
         plan["ending_soc_percent"] = round(100.0 * battery / capacity, 1)
         plan["actions"].extend(
             action for action in actions if action not in plan["actions"]
@@ -546,6 +568,11 @@ def agile_day_with_deadline(
         item = plans.get(slot.valid_from.isoformat())
         if item:
             item = dict(item)
+            model = item.pop("_reward_model_routing", None)
+            if model is not None and model["reward_seconds"] > 0:
+                item["reward_model_routing"] = {
+                    name: round(value, 3) for name, value in model.items()
+                }
             for name in (
                 "grid_import_kwh",
                 "grid_export_kwh",
