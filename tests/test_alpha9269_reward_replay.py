@@ -310,3 +310,79 @@ def test_model_refund_preview_is_complete_separate_and_never_double_counts_ev():
     assert unknown["reward_model_refund_preview_hours"] == 0
     assert unknown["reward_model_refund_unresolved_hours"] == 2
     assert unknown["reward_model_refund_preview_pence"] == 0
+
+
+def test_legacy_shadow_settlement_cannot_debit_canonical_reward_model():
+    source = (
+        Path(__file__).parents[1]
+        / "custom_components"
+        / "kems"
+        / "agile_current_day_settlement.py"
+    ).read_text()
+    functions = [
+        node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)
+    ]
+    namespace = {
+        "datetime": datetime,
+        "Any": object,
+        "_EPSILON": 1e-9,
+        "FIXED_EXPORT_BENCHMARK_PENCE": 12.0,
+        "DEFAULT_BATTERY_WEAR_PENCE_PER_KWH": 2.0,
+        "SETTLEMENT_SOURCE": "settled",
+        "REPLAY_SOURCE": "replay",
+    }
+    exec(
+        compile(ast.Module(body=functions, type_ignores=[]), "<settlement>", "exec"),
+        namespace,
+    )
+    slots = []
+    settlements = []
+    for i in range(2):
+        start = START + timedelta(minutes=30 * i)
+        end = start + timedelta(minutes=30)
+        slot = {
+            "valid_from": start.isoformat(),
+            "local_from": start.isoformat(),
+            "valid_to": end.isoformat(),
+            "grid_export_kwh": i * 0.5,
+            "solar_export_kwh": 0.0,
+            "battery_export_kwh": i * 0.5,
+            "rate_pence": 20.0,
+        }
+        if i == 0:
+            slot["reward_model_routing"] = {"reward_seconds": 1800.0}
+        slots.append(slot)
+        settlements.append(
+            {
+                "slot": start.isoformat(),
+                "basis": "digital_twin",
+                "samples": 10,
+                "outcome": {"battery_export_kw": 4.0 if i == 0 else 2.0},
+            }
+        )
+    agile = {
+        "ready": True,
+        "ending_soc_percent": 80.0,
+        "battery_to_home_kwh": 0.0,
+        "import_cost_pence": 100.0,
+        "export_income_pence": 0.0,
+        "energy_net_cost_pence": 110.0,
+        "reward_model_refund_preview_pence": 50.0,
+    }
+    state = {
+        "today_slots": slots,
+        "periods": {"today": {"agile_smart_export": agile}},
+    }
+    result = namespace["reconcile_current_day_settlements"](
+        state,
+        settlements,
+        START + timedelta(hours=1),
+        battery_capacity_kwh=10.0,
+        discharge_efficiency=1.0,
+    )
+    assert result["reward_model_slots_preserved"] == 1
+    assert result["settled_slots_applied"] == 1
+    assert slots[0]["battery_export_kwh"] == 0.0
+    assert slots[1]["battery_export_kwh"] == 1.0
+    assert agile["ending_soc_percent"] == 75.0
+    assert agile["reward_model_net_cost_preview_pence"] == 40.0
