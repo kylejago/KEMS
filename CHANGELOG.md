@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.270
+
+- Retain reviewed household Self Use when a valid ordinary paid-export target falls below the 200 W physical export proof threshold. Require fresh confirmed disconnected EV, normal paid period and all existing authority gates. Confirm Self Use before lowering MinSOC to the 10% household floor; preserve the 15% deliberate export reserve and original rollback baseline. No changes to tariff, import limits or optional components.
+
 ## 0.9.0-alpha9.269
 
 - Share bounded whole-home grid supply and charge limits for confirmed regular cheap import and independently joined Happy Hours, including full-battery Self Use protection, EV-active charging cap and exact-window checks. Preserve the existing 15% export reserve, 10% household floor, 7 kW DNO ceiling, 14.5 kW site ceiling and commissioning vetoes.
