@@ -770,6 +770,18 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         try:
             snapshot = self._collector.collect()
             await self._collector.async_persist_grid_transfer_latch()
+            # Outage stop precedes forecasting/reporting and inverter dispatch.
+            # Recovery keeps verifying the pause until cheap supply and the
+            # physical FoxESS discharge hold independently permit restoration.
+            if self.settings.control.operating_mode == "control" and (
+                physical_grid_dispatch_blocked(snapshot)
+                or self._foxess_control.ohme_outage_pause_owned
+            ):
+                await self._foxess_control.async_ohme_outage_pause(
+                    snapshot=snapshot,
+                    entities=self.entities,
+                    happy_hour_previous_mode=self._happy_hour_ohme.previous_owned_mode,
+                )
             # Capture mode and tariff evidence alongside the physical snapshot,
             # before the asynchronous control and reporting stages.
             extra_slot_policy = None
@@ -2038,6 +2050,10 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 scan_interval_seconds=self.settings.scan_interval_seconds,
                 emergency_stop=self.settings.control.emergency_stop,
                 foxess_control=foxess_control,
+                external_pause_guard=(
+                    physical_grid_dispatch_blocked(snapshot)
+                    or self._foxess_control.ohme_pause_owned
+                ),
             )
             promoted_to_stress = (
                 await self._export_commissioning_test.async_after_backend(
@@ -2296,7 +2312,12 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         await self._foxess_control.async_shutdown(self)
         await self._ev_soc_sync.async_shutdown()
         await self._ohme_charge_plan.async_shutdown()
-        await self._happy_hour_ohme.async_shutdown()
+        await self._happy_hour_ohme.async_shutdown(
+            external_pause_guard=(
+                physical_grid_dispatch_blocked(self.data.snapshot)
+                or self._foxess_control.ohme_pause_owned
+            )
+        )
         await self._history.async_save()
         await self._counter_evidence.async_shutdown()
         await self._export_counter_evidence.async_shutdown()
