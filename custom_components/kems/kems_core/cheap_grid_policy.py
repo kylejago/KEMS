@@ -142,6 +142,5 @@ def bounded_reward_charge_kw(
     return min(
         site_charge_kw,
         physical_headroom_kwh / guard_hours,
-        max(reward_remaining_kwh - reserved_home_and_ev_kwh - 0.25, 0.0)
-        / guard_hours,
+        max(reward_remaining_kwh - reserved_home_and_ev_kwh - 0.25, 0.0) / guard_hours,
     )

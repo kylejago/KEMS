@@ -609,11 +609,11 @@ def test_unverified_reward_forecast_leaves_normal_policy_unchanged():
     )
 
 
-@pytest.mark.parametrize("change", ["missing_id", "aggregate", "expired", "cap_guard"])
+@pytest.mark.parametrize("change", ["unconfirmed", "aggregate", "expired", "cap_guard"])
 def test_all_reward_actions_share_the_independent_hour_gate(change):
     args = _case()
-    if change == "missing_id":
-        args["booking"]["bookings"][0].pop("event_id")
+    if change == "unconfirmed":
+        args["booking"]["bookings"][0]["booking_source"] = "local_unverified"
     elif change == "aggregate":
         args["context"]["current_reward_hour_end"] = args["context"]["end"]
     elif change == "expired":
@@ -626,6 +626,20 @@ def test_all_reward_actions_share_the_independent_hour_gate(change):
         context=args["context"],
         now=args["now"],
         physical_charge_target_kw=7.0,
+        physical_house_grid_hold=True,
+        power_down_active=False,
+    )
+
+
+def test_independent_code_less_octopus_reward_window_remains_valid():
+    args = _case()
+    args["booking"]["bookings"][0].pop("event_id")
+    assert verified_live_happy_hour_house_grid_hold(**args)
+    assert _budget.verified_happy_hour_automation_active(
+        booking=args["booking"],
+        context=args["context"],
+        now=args["now"],
+        physical_charge_target_kw=0.0,
         physical_house_grid_hold=True,
         power_down_active=False,
     )

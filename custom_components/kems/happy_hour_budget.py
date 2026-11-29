@@ -823,6 +823,7 @@ def _verified_current_reward_hour(
     """One independent joined-hour gate for all cheap reward actions."""
     if (
         now.tzinfo is None
+        or booking.get("status") != "booked"
         or power_down_active
         or context.get("mode") != "charging"
         or context.get("happy_hour_import_authority_active") is not True
@@ -847,7 +848,6 @@ def _verified_current_reward_hour(
     if not isinstance(joined_hours, list) or not any(
         isinstance(item, dict)
         and item.get("booking_source") == "octopus_joined_events"
-        and item.get("event_id")
         and _dt(item.get("start")) == begin
         and _dt(item.get("end")) == end
         for item in joined_hours
@@ -1036,14 +1036,15 @@ def verified_live_happy_hour_house_grid_hold(
     physical charge guard may command Force Charge. The ordinary site, EV,
     island, commissioning and FoxESS gates still own every actual write.
     """
-    if _verified_current_reward_hour(
+    reward_hour = _verified_current_reward_hour(
         booking,
         context,
         now,
         power_down_active=(
             power_down_active or bool(getattr(snapshot, "saving_session_active", False))
         ),
-    ) is None:
+    )
+    if reward_hour is None:
         return False
     if (
         getattr(control, "operating_mode", None) != "control"
