@@ -988,6 +988,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 snapshot,
                 now=now,
                 confirmed_windows=[*independent_hours, *external_hours],
+                historical_windows=historical_reward_bookings,
             )
             # Only independently joined Octopus hours may change the
             # customer-facing Happy Hour forecast. This is reporting-only:
@@ -1011,12 +1012,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
 
             self._agile_smart_export._kems_reward_replay_windows = (
                 confirmed_reward_replay_windows(
-                    [
-                        *historical_reward_bookings,
-                        *self._happy_hour_import_ledger.status.get(
-                            "persisted_reward_windows", []
-                        ),
-                    ],
+                    self._happy_hour_import_ledger.replay_bookings,
                     now=now,
                 )
             )
