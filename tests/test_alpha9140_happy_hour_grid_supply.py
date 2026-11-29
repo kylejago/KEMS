@@ -643,3 +643,38 @@ def test_independent_code_less_octopus_reward_window_remains_valid():
         physical_house_grid_hold=True,
         power_down_active=False,
     )
+
+
+def test_full_battery_hold_expires_at_exact_reward_hour_boundary():
+    args = _case()
+    end = START + timedelta(hours=1)
+    args["now"] = end - timedelta(microseconds=1)
+    args["snapshot"] = replace(args["snapshot"], timestamp=args["now"])
+    assert verified_live_happy_hour_house_grid_hold(**args)
+    args["context"]["physical_house_grid_hold_authorised"] = True
+    held = apply_happy_hour_control(args["control"], args["snapshot"], args["context"])
+    assert held.desired_charge_power_kw == 0.0
+    assert _decision(held, hold=True).min_soc_on_grid_percent == 100.0
+
+    # The next hour is booked, but the old hour ledger is not transferable.
+    for now, expected in ((args["now"], True), (end, False)):
+        assert (
+            _budget.verified_happy_hour_automation_active(
+                booking=args["booking"],
+                context=args["context"],
+                now=now,
+                physical_charge_target_kw=0.0,
+                physical_house_grid_hold=True,
+                power_down_active=False,
+            )
+            is expected
+        )
+
+    args["now"] = end
+    args["snapshot"] = replace(args["snapshot"], timestamp=end)
+    assert not verified_live_happy_hour_house_grid_hold(**args)
+    args["context"].update(
+        current_reward_hour_start=end.isoformat(),
+        current_reward_hour_end=(end + timedelta(hours=1)).isoformat(),
+    )
+    assert verified_live_happy_hour_house_grid_hold(**args)
