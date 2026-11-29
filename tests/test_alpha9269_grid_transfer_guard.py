@@ -92,13 +92,11 @@ def test_delayed_outage_proof_cannot_rewind_recovery_floor():
     assert guard.observe(delayed, received_at, 300)["blocks_grid_dispatch"]
 
     early = delayed_at + timedelta(seconds=300)
-    assert guard.observe(_proof(early, 3, delayed_at), early, 300)[
-        "blocks_grid_dispatch"
-    ]
+    result = guard.observe(_proof(early, 3, delayed_at), early, 300)
+    assert result["blocks_grid_dispatch"]
     recovered = loss + timedelta(seconds=300)
-    assert not guard.observe(_proof(recovered, 3, loss), recovered, 300)[
-        "blocks_grid_dispatch"
-    ]
+    result = guard.observe(_proof(recovered, 3, loss), recovered, 300)
+    assert not result["blocks_grid_dispatch"]
 
 
 def test_repeated_cached_on_grid_proof_cannot_advance_recovery():
