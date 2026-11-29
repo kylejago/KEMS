@@ -53,7 +53,13 @@ class GridTransferGuard:
         if code == 4:
             self._blocked = True
             self._on_grid_since = None
-            self._recovery_not_before = completed
+            # A delayed off-grid sample must not rewind the recovery floor
+            # established by a more recent telemetry loss or restart.
+            self._recovery_not_before = (
+                max(self._recovery_not_before, completed)
+                if self._recovery_not_before is not None
+                else completed
+            )
             status = "off_grid_eps"
         elif code == 3:
             status = "on_grid"
