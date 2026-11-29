@@ -1,6 +1,9 @@
 """Shared cheap-rate intent must never equate charge completion with expiry."""
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from kems_core.cheap_grid_policy import (
@@ -8,6 +11,7 @@ from kems_core.cheap_grid_policy import (
     bounded_reward_charge_kw,
     limited_cheap_charge_kw,
     observed_battery_power,
+    regular_cheap_window_expired,
 )
 from kems_core.models import ControlState, Snapshot
 
@@ -178,4 +182,57 @@ def test_prospective_ev_import_checks_incremental_ct_and_full_load_sum():
             projected_home_kw=2.0,
         )
         is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("offset", "expired"),
+    [(-1, False), (0, True), (1, True)],
+)
+def test_regular_cheap_window_exact_boundary(offset, expired):
+    end = datetime(2026, 11, 30, 5, 30, tzinfo=UTC)
+    snapshot = Snapshot(
+        timestamp=end - timedelta(minutes=1),
+        off_peak=True,
+        offpeak_end=end,
+    )
+    assert (
+        regular_cheap_window_expired(snapshot, now=end + timedelta(seconds=offset))
+        is expired
+    )
+
+
+def test_expiry_uses_absolute_instants_and_does_not_revoke_extra_slot():
+    end = datetime(2026, 7, 1, 5, 30, tzinfo=ZoneInfo("Europe/London"))
+    now = datetime(2026, 7, 1, 4, 30, tzinfo=UTC)
+    snapshot = Snapshot(off_peak=True, offpeak_end=end)
+    assert regular_cheap_window_expired(snapshot, now=now)
+    assert not regular_cheap_window_expired(
+        replace(snapshot, off_peak=False, intelligent_slot=True), now=now
+    )
+    assert not regular_cheap_window_expired(
+        replace(snapshot, offpeak_end=None), now=now
+    )
+
+
+def test_expiry_guard_surrounds_force_charge_services_and_resume():
+    root = Path(__file__).parents[1] / "custom_components" / "kems"
+    backend = (root / "foxess_control_backend.py").read_text()
+    coordinator = (root / "coordinator.py").read_text()
+    start = backend.index("power_ok = False", backend.index("action_ok = False"))
+    stop = backend.index('and decision.action == "force_discharge"', start)
+    charge_path = backend[start:stop]
+    assert charge_path.index("if not regular_window_expired():") < (
+        charge_path.index("await self._async_number")
+    )
+    assert charge_path.index("if power_ok and not regular_window_expired():") < (
+        charge_path.index('"Force Charge"')
+    )
+    assert charge_path.index('"Force Charge"') < (
+        charge_path.index("if regular_window_expired():")
+    )
+    assert "await self._async_wait_state(" in charge_path
+    assert "and not regular_cheap_window_expired(snapshot" in backend
+    assert 'if foxess_control.get("regular_cheap_window_expired") is True:' in (
+        coordinator
     )
