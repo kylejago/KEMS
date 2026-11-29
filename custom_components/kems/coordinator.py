@@ -1005,6 +1005,21 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
             self._agile_smart_export._kems_happy_hour_meter_samples = (
                 self._happy_hour_import_ledger.samples
             )
+            # Model replay consumes only independent exact booking identity,
+            # never the physical import ledger's consumed kWh or battery SOC.
+            from .kems_core.reward_replay import confirmed_reward_replay_windows
+
+            self._agile_smart_export._kems_reward_replay_windows = (
+                confirmed_reward_replay_windows(
+                    [
+                        *historical_reward_bookings,
+                        *self._happy_hour_import_ledger.status.get(
+                            "persisted_reward_windows", []
+                        ),
+                    ],
+                    now=now,
+                )
+            )
             self._agile_smart_export._kems_completed_happy_hour_bookings = [
                 dict(record)
                 for record in self._happy_hour_import_ledger.status.get(
