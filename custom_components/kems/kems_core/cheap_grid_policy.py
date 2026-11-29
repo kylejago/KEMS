@@ -201,3 +201,55 @@ def bounded_reward_charge_kw(
         physical_headroom_kwh / guard_hours,
         max(reward_remaining_kwh - reserved_home_and_ev_kwh - 0.25, 0.0) / guard_hours,
     )
+
+
+def prospective_ev_site_import_kw(
+    snapshot: Any,
+    *,
+    battery_charge_target_kw: float,
+    maximum_ev_kw: float,
+    projected_home_kw: float,
+) -> float | None:
+    """Conservative bound before starting or continuing a discretionary EV boost.
+
+    The current CT already includes current EV and battery import. Test
+    incremental EV demand against CT independently of the projected load
+    sum. Subtract existing EV from house load only if its membership has
+    been independently established. No optimistic credit for future solar
+    generation, and no inferred charging power from a stale report.
+    """
+    stale = set(getattr(snapshot, "stale_fields", ()) or ())
+    if {"house_load_kw", "grid_import_kw", "ev_power_kw"} & stale:
+        return None
+    house = _finite_number(getattr(snapshot, "house_load_kw", None))
+    grid = _finite_number(getattr(snapshot, "grid_import_kw", None))
+    ev = _finite_number(getattr(snapshot, "ev_power_kw", None))
+    ev_age = _finite_number(getattr(snapshot, "ev_power_age_seconds", None))
+    house_age = physical_source_age(snapshot, "house_load_kw")
+    grid_age = physical_source_age(snapshot, "grid_import_kw")
+    battery = observed_battery_power(snapshot, max_age_seconds=30.0)
+    values = (house, grid, ev, battery_charge_target_kw, maximum_ev_kw, projected_home_kw)
+    if (
+        any(v is None or not isfinite(v) or v < 0.0 for v in values)
+        or any(
+            a is None or not 0 <= a <= 30.0
+            for a in (house_age, grid_age, ev_age)
+        )
+        or battery is None
+        or battery[0] > 0.15
+    ):
+        return None
+    if max(house_age, grid_age, ev_age, battery[1]) - min(
+        house_age, grid_age, ev_age, battery[1]
+    ) > 15.0:
+        return None
+    if getattr(snapshot, "ev_load_in_house_load", None) is True:
+        if ev > house + 0.05:
+            return None
+        house = max(house - ev, 0.0)
+    ev_max = max(maximum_ev_kw, ev)
+    charge = max(battery_charge_target_kw, -battery[0], 0.0)
+    return max(
+        grid + max(ev_max - ev, 0.0),
+        max(house, projected_home_kw) + charge + ev_max,
+    ) + EV_CHEAP_GRID_IMPORT_RESERVE_KW

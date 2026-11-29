@@ -123,3 +123,54 @@ def test_reward_charge_uses_cheap_ceiling_without_spending_reserved_energy(
     assert bounded_reward_charge_kw(
         ceiling, headroom, remaining, reserve
     ) == pytest.approx(expected)
+
+
+def test_prospective_ev_import_checks_incremental_ct_and_full_load_sum():
+    from kems_core.cheap_grid_policy import prospective_ev_site_import_kw
+
+    snapshot = Snapshot(
+        house_load_kw=2.0,
+        grid_import_kw=9.0,
+        battery_power_kw=-7.0,
+        ev_power_kw=0.0,
+        ev_power_age_seconds=5.0,
+        source_age_seconds={
+            "house_load_kw": 5.0,
+            "grid_import_kw": 5.0,
+            "battery_power_kw": 5.0,
+        },
+    )
+    assert prospective_ev_site_import_kw(
+        snapshot,
+        battery_charge_target_kw=7.0,
+        maximum_ev_kw=7.6,
+        projected_home_kw=2.0,
+    ) == pytest.approx(17.35)
+    # At full battery the same site has ample EV capacity.
+    full = replace(snapshot, battery_power_kw=0.0, grid_import_kw=2.0)
+    assert prospective_ev_site_import_kw(
+        full,
+        battery_charge_target_kw=0.0,
+        maximum_ev_kw=7.6,
+        projected_home_kw=2.0,
+    ) == pytest.approx(10.35)
+    # A whole-site meter includes the EV only when membership is proven.
+    active = replace(
+        full,
+        ev_power_kw=7.6,
+        house_load_kw=9.6,
+        grid_import_kw=9.6,
+        ev_load_in_house_load=True,
+    )
+    assert prospective_ev_site_import_kw(
+        active,
+        battery_charge_target_kw=0.0,
+        maximum_ev_kw=7.6,
+        projected_home_kw=2.0,
+    ) == pytest.approx(10.35)
+    assert prospective_ev_site_import_kw(
+        replace(active, ev_power_age_seconds=31.0),
+        battery_charge_target_kw=0.0,
+        maximum_ev_kw=7.6,
+        projected_home_kw=2.0,
+    ) is None

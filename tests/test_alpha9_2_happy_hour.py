@@ -743,7 +743,15 @@ def test_alpha9114_ohme_must_wait_for_confirmed_foxess_grid_charge() -> None:
     snap = SimpleNamespace(
         ev_connected=True,
         battery_power_kw=2.0,
-        source_age_seconds={"battery_power_kw": 9.0},
+        house_load_kw=2.0,
+        grid_import_kw=4.0,
+        ev_power_kw=0.0,
+        ev_power_age_seconds=9.0,
+        source_age_seconds={
+            "battery_power_kw": 9.0,
+            "house_load_kw": 9.0,
+            "grid_import_kw": 9.0,
+        },
         stale_fields=(),
     )
     control = SimpleNamespace(
@@ -752,6 +760,7 @@ def test_alpha9114_ohme_must_wait_for_confirmed_foxess_grid_charge() -> None:
         grid_available=True,
         island_mode_active=False,
         desired_ev_charging_allowed=True,
+        site_import_limit_kw=14.5,
     )
     happy = dict(
         source="octopus_energy",
@@ -762,11 +771,17 @@ def test_alpha9114_ohme_must_wait_for_confirmed_foxess_grid_charge() -> None:
         ev_allowance_kwh_remaining=10.0,
         projected_non_ev_home_grid_kw=2.0,
         charge_target_kw=4.0,
+        physical_charge_target_kw=4.0,
         start="2026-10-18T10:00:00+00:00",
     )
     foxess = dict(
         happy_hour_charge_authorised=True,
+        happy_hour_house_grid_hold_authorised=True,
         commands_permitted=True,
+        ev_restart_protective_floor_verified=True,
+        observed_min_soc_on_grid=100.0,
+        last_verified_min_soc_on_grid=100.0,
+        effective_min_soc_on_grid=100.0,
         decision_action="force_charge",
         last_applied_action="force_charge",
     )
@@ -798,8 +813,32 @@ def test_alpha9114_ohme_must_wait_for_confirmed_foxess_grid_charge() -> None:
     assert calls == []
 
     control.desired_ev_charging_allowed = True
+    happy["physical_charge_target_kw"] = 7.0
+    assert not asyncio.run(scan())["max_charge_allowed_this_scan"]
+    assert calls == []
+
+    # At full SOC the physical discharge hold is still sufficient; there is
+    # no need to manufacture battery charge merely to enable EV charging.
+    happy["physical_charge_target_kw"] = 0.0
+    snap.battery_power_kw = 0.0
+    snap.grid_import_kw = 2.0
+    foxess.update(
+        happy_hour_charge_authorised=False,
+        decision_action="self_use",
+        last_applied_action="self_use",
+    )
+    foxess["ev_restart_protective_floor_verified"] = False
+    assert not asyncio.run(scan())["max_charge_allowed_this_scan"]
+    assert calls == []
+    foxess["ev_restart_protective_floor_verified"] = True
     assert asyncio.run(scan())["max_charge_allowed_this_scan"]
     assert calls[-1]["option"] == "max_charge"
+
+    # Loss of cheap-grid safety cancels the KEMS-owned boost.
+    control.grid_available = False
+    assert not asyncio.run(scan())["max_charge_allowed_this_scan"]
+    assert calls[-1]["option"] == "smart_charge"
+    assert controller._owned is False
 
 
 def test_alpha9115_happy_hour_import_recorder_survives_restart_and_separates_hours(

@@ -17,7 +17,8 @@ This branch is not authorised for merge, publication or installation.
 - [ ] General rollback provenance and true-release paths need further review; do not assume the external baseline was KEMS-owned without evidence.
 - [x] Share the independently verified 100% hardware floor readback path for overnight and authorised Happy Hour holds.
 - [ ] Verify discharge hold persists until cheap authority expires independently of charge completion. At 11:56 request zero, desired discharge zero until 12:00:25, but diagnostic last write 11:56:31 Self Use/10%; physical mode during final minutes unproven.
-- [ ] Common EV permission and immediate outage handling; confirm actual Ohme capabilities and preserve supplier authority, separately verified EV-only tariff, Power Down priority, 14.5 kW site and 7 kW DNO limits, 10% household and 15% export floors.
+- [x] Happy Hour EV boost requires current independent 100% MinSOC hold, including Self Use when battery charge is zero; conservative prospective CT/load/EV cap and persisted pre-write mode ownership. Validation pending.
+- [ ] Common EV permission and immediate outage handling: core grid availability currently reflects virtual scenarios only; independent physical mains-loss evidence and real charger stop/readback are still needed; confirm actual Ohme capabilities and preserve supplier authority, separately verified EV-only tariff, Power Down priority, 14.5 kW site and 7 kW DNO limits, 10% household and 15% export floors.
 - [ ] End-to-end regression tests and physical acceptance.
 
 ## Workstream 2: digital twin and Agile planner
