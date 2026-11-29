@@ -1394,5 +1394,18 @@ def test_outage_storage_failure_cannot_prevent_pause_or_allow_resume(monkeypatch
         assert bridge.status["outage_ownership_persisted"]
         await restore(second)
         assert calls == ["Paused", "Smart charge"]
+        assert bridge.status["outage_resume_pending"]
+
+        # A second outage can arrive while the cloud resume is in flight.
+        # Even a cached Paused state must not suppress the corrective stop.
+        FailingStore.fail = True
+        third = second + timedelta(seconds=1)
+        report(third, "Paused", "Paused", 0)
+        await scan(third, 0)
+        assert calls == ["Paused", "Smart charge", "Paused"]
+        assert not bridge.status["outage_resume_pending"]
+        assert not bridge.status["outage_ownership_persisted"]
+        await restore(third)
+        assert calls == ["Paused", "Smart charge", "Paused"]
 
     asyncio.run(exercise())
