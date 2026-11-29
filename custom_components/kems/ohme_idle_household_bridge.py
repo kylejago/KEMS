@@ -273,12 +273,14 @@ class OhmeIdleHouseholdBridge:
         if not self._outage_owned:
             self._outage_owned = True
             self._outage_zero_report = None
-            self._pause_requested_at = now
+            # The initial request is not a retry. Discard any prior idle
+            # bridge throttle, and persist ownership before the new command.
+            self._pause_requested_at = None
             await self._save()
         if current != "paused":
             self._outage_zero_report = None
             last = self._pause_requested_at
-            if last is not None and 0 < (now - last).total_seconds() < 20:
+            if last is not None and 0 <= (now - last).total_seconds() < 20:
                 return
             self._pause_requested_at = now
             await self._set_mode("paused", mode)
