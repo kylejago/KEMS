@@ -547,8 +547,7 @@ def agile_day_with_deadline(
     completed_reward_hours = [
         window
         for window in reward_windows
-        if reward_cursor[window] == window[1]
-        and window not in reward_refund_ambiguous
+        if reward_cursor[window] == window[1] and window not in reward_refund_ambiguous
     ]
     model_credit = sum(reward_refund[window] for window in completed_reward_hours)
     summary = {
