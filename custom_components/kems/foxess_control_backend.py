@@ -38,6 +38,7 @@ from .kems_core.control_write_authority import (
     should_freeze_owned_ev_hold,
 )
 from .kems_core.foxess_ac_balance import paid_export_stage_ct_conflict
+from .kems_core.grid_transfer_guard import physical_grid_dispatch_blocked
 from .ohme_idle_household_bridge import (
     OhmeIdleHouseholdBridge,
     household_bridge_eligible,
@@ -1126,6 +1127,8 @@ class FoxESSControlBackend:
     async def async_shutdown(self, coordinator: Any) -> None:
         """Restore FoxESS protection before resuming a KEMS-paused Ohme."""
         min_soc_entity: str | None = None
+        # Unloading must not resume a charger during a latched grid transfer.
+        keep_paused = physical_grid_dispatch_blocked(coordinator.data.snapshot)
         if not self._owned:
             shadow = build_foxess_command_shadow_snapshot(
                 self._hass,
@@ -1136,7 +1139,7 @@ class FoxESSControlBackend:
                 self._binding_entities(shadow), "min_soc_on_grid"
             )
             await self._ohme_idle_bridge.async_restore_if_safe(
-                keep_paused=False,
+                keep_paused=keep_paused,
                 min_soc_entity=min_soc_entity,
                 battery_soc=coordinator.data.snapshot.battery_soc,
             )
@@ -1178,7 +1181,7 @@ class FoxESSControlBackend:
                 "upstream_watchdog_fallback": True,
             }
         await self._ohme_idle_bridge.async_restore_if_safe(
-            keep_paused=False,
+            keep_paused=keep_paused,
             min_soc_entity=min_soc_entity,
             battery_soc=coordinator.data.snapshot.battery_soc,
         )
