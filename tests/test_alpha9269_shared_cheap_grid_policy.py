@@ -4,8 +4,9 @@ import pytest
 from kems_core.cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
     limited_cheap_charge_kw,
+    observed_battery_power,
 )
-from kems_core.models import ControlState
+from kems_core.models import ControlState, Snapshot
 
 
 @pytest.mark.parametrize("charge_kw", [7.0, 4.146, 0.0])
@@ -62,3 +63,44 @@ def test_shared_site_limit_does_not_double_count_existing_charge(
         )
         == expected
     )
+
+
+
+@pytest.mark.parametrize(
+    ("volts_age", "amps_age", "component", "expected"),
+    [
+        (10.0, 15.0, -7.0, (-7.0, 15.0)),
+        (10.0, 95.0, -7.0, None),
+        (10.0, 50.0, -7.0, None),
+        (10.0, 15.0, -2.0, None),
+        (10.0, 15.0, 7.0, None),
+    ],
+)
+def test_constant_battery_power_needs_matching_direct_component_reports(
+    volts_age, amps_age, component, expected
+):
+    snapshot = Snapshot(
+        battery_power_kw=-7.0,
+        source_age_seconds={"battery_power_kw": 120.0},
+        battery_power_corroboration={
+            "component_power_kw": component,
+            "voltage_report_age_seconds": volts_age,
+            "current_report_age_seconds": amps_age,
+        },
+    )
+    assert observed_battery_power(snapshot) == expected
+    assert snapshot.source_age_seconds["battery_power_kw"] == 120.0
+
+
+def test_unavailable_battery_power_cannot_be_refreshed_by_components():
+    snapshot = Snapshot(
+        battery_power_kw=-7.0,
+        source_age_seconds={"battery_power_kw": 120.0},
+        stale_fields=("battery_power_kw",),
+        battery_power_corroboration={
+            "component_power_kw": -7.0,
+            "voltage_report_age_seconds": 10.0,
+            "current_report_age_seconds": 10.0,
+        },
+    )
+    assert observed_battery_power(snapshot) is None

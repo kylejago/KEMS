@@ -15,6 +15,8 @@ from datetime import datetime, timedelta
 from math import isfinite
 from typing import Any
 
+from .kems_core.cheap_grid_policy import observed_battery_power
+
 _MAX_SEED_AGE_S = 3600.0
 _MAX_INTERVAL_S = 120.0
 _MAX_CONTINUITY_GAP_S = 900.0
@@ -63,8 +65,8 @@ class HappyHourChargeHeadroomContinuity:
         stale = set(getattr(snapshot, "stale_fields", ()) or ())
         soc = _n(getattr(snapshot, "battery_soc", None))
         soc_age = _n(ages.get("battery_soc"))
-        power = _n(getattr(snapshot, "battery_power_kw", None))
-        power_age = _n(ages.get("battery_power_kw"))
+        power_evidence = observed_battery_power(snapshot)
+        power, power_age = power_evidence or (None, None)
         timestamp = getattr(snapshot, "timestamp", None)
         grid_fresh = any(
             field not in stale

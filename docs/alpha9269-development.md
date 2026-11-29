@@ -6,7 +6,8 @@ This branch is not authorised for merge, publication or installation.
 
 - [x] Extract common authorised whole-bus grid-hold intent and charge setpoint site cap; wire regular overnight and Happy Hour hold paths to it.
 - [x] Apply the same 5 kW EV-active battery charge ceiling and minimum 0.75 kW reserve to the Happy Hour physical charge calculation; retain separate verified reward-hour authority and headroom.
-- [ ] Unify telemetry provenance and physical hold/charge qualification without fabricating per-register freshness. Preserve independent safety and outage checks.
+- [x] Reuse independently fresh, matching same-device voltage/current measurements when the direct battery-power report is unchanged; preserve original raw ages and reject contradictory, stale or cross-device pairs. Regression validation pending.
+- [ ] Remaining all-register-constant case: investigate actual successful full-poll witness (not mere device heartbeat), and common physical hold qualification. Preserve independent safety and outage checks.
 - [ ] Investigate 29 November second-hour taper: requested 7 kW first hour, then 6.371 kW at 11:00 and zero at 99% at 11:56. Physical charging about 7.7 kW first hour. Distinguish AC setpoint, DC power, BMS limits and overly conservative headroom. Never bypass BMS.
 - [ ] Correct FoxESS restoration ownership: saved Back-up/100% observed before event and after event despite correct eventual Self Use/10%. Preserve legitimate external override and emergency restoration. Do not assume a stored baseline was KEMS-owned without evidence.
 - [ ] Verify discharge hold persists until cheap authority expires independently of charge completion. At 11:56 request zero, desired discharge zero until 12:00:25, but diagnostic last write 11:56:31 Self Use/10%; physical mode during final minutes unproven.

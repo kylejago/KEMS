@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from math import isfinite
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -28,6 +29,7 @@ class FoxESSState:
     raw_grid_export_kw: float | None = None
     grid_flow_mode: str = "no_grid_source"
     source_age_seconds: dict[str, float] = field(default_factory=dict)
+    battery_power_corroboration: dict[str, float] = field(default_factory=dict)
     stale_fields: tuple[str, ...] = ()
     source_data_age_seconds: float | None = None
 
@@ -196,6 +198,55 @@ class FoxESSProvider(HomeAssistantStateReader):
                 effective_ages["battery_power_kw"] = round(max(component_ages), 1)
                 stale.add("battery_power_kw")
 
+        # A directly reported voltage/current pair can independently corroborate
+        # a constant battery-power value. Never refresh invbatpower's timestamp.
+        # Only use the configured native sensors from the very same device and
+        # config entry; derived/foreign mappings do not provide this proof.
+        corroboration: dict[str, float] = {}
+        if battery_power is not None and isfinite(battery_power):
+            ids = (
+                self._entities.battery_power_kw,
+                self._entities.battery_voltage,
+                self._entities.battery_current,
+            )
+            if all(ids) and len(set(ids)) == 3:
+                entries = [registry.async_get(entity_id) for entity_id in ids]
+                origin = entries[0]
+                device = getattr(origin, "device_id", None)
+                entry_id = getattr(origin, "config_entry_id", None)
+                if device and entry_id and all(
+                    getattr(item, "platform", None) == "foxess_modbus"
+                    and getattr(item, "device_id", None) == device
+                    and getattr(item, "config_entry_id", None) == entry_id
+                    for item in entries
+                ):
+                    volts = self._float(ids[1])
+                    amps = self._float(ids[2])
+                    v_age = self._report_age_seconds(ids[1], reference)
+                    a_age = self._report_age_seconds(ids[2], reference)
+                    v_state = self._hass.states.get(ids[1])
+                    a_state = self._hass.states.get(ids[2])
+                    if (
+                        volts is not None
+                        and amps is not None
+                        and isfinite(volts)
+                        and isfinite(amps)
+                        and volts > 0.0
+                        and v_state is not None
+                        and a_state is not None
+                        and v_state.attributes.get("unit_of_measurement") == "V"
+                        and a_state.attributes.get("unit_of_measurement") == "A"
+                        and v_age is not None
+                        and a_age is not None
+                        and 0.0 <= v_age <= 90.0
+                        and 0.0 <= a_age <= 90.0
+                        and abs(v_age - a_age) <= 30.0
+                    ):
+                        corroboration = {
+                            "component_power_kw": volts * amps / 1000.0,
+                            "voltage_report_age_seconds": round(v_age, 1),
+                            "current_report_age_seconds": round(a_age, 1),
+                        }
         grid = normalise_grid_power(raw_grid_import, raw_grid_export)
         max_age = max(effective_ages.values()) if effective_ages else None
         return FoxESSState(
@@ -209,6 +260,7 @@ class FoxESSProvider(HomeAssistantStateReader):
             raw_grid_export_kw=grid.raw_export_kw,
             grid_flow_mode=grid.mode,
             source_age_seconds=ages,
+            battery_power_corroboration=corroboration,
             stale_fields=tuple(sorted(stale)),
             source_data_age_seconds=max_age,
         )

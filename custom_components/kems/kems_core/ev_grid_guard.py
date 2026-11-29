@@ -13,9 +13,6 @@ from dataclasses import replace
 from math import ceil, isfinite
 
 from .cheap_grid_policy import (
-    EV_CHEAP_BATTERY_CHARGE_CAP_KW as _EV_CHEAP_BATTERY_CHARGE_CAP_KW,
-)
-from .cheap_grid_policy import (
     EV_CHEAP_GRID_IMPORT_RESERVE_KW as _EV_CHEAP_GRID_IMPORT_RESERVE_KW,
 )
 from .cheap_grid_policy import (
@@ -562,22 +559,21 @@ def regular_overnight_grid_supply(
                 site_import_limit_exceeded=True,
                 blocked_reason="Regular cheap-period replacement demand unverified",
             )
-    charge = min(
+    charge = limited_cheap_charge_kw(
         0.0 if hold_only else max(control.desired_charge_power_kw, 0.0),
         max(config.max_charge_kw, 0.0),
-        _EV_CHEAP_BATTERY_CHARGE_CAP_KW if ev_active else config.max_charge_kw,
-        max(limit - demand - _EV_CHEAP_GRID_IMPORT_RESERVE_KW, 0.0),
+        limit,
+        demand,
+        observed_grid_kw=grid,
+        ev_active=ev_active,
+        reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+    )
+    held = apply_verified_cheap_grid_hold(
+        control, charge_kw=round(charge, 3), hold_authorised=True
     )
     return replace(
-        control,
+        held,
         ev_grid_guard_status="regular_overnight_grid_supply",
-        desired_min_soc_percent=100.0,
-        desired_work_mode="Force Charge" if charge > 0.001 else "Self Use",
-        desired_charge_power_kw=round(charge, 3),
-        desired_battery_to_home_power_kw=0.0,
-        desired_battery_export_power_kw=0.0,
-        desired_total_discharge_power_kw=0.0,
-        desired_grid_export_allowed=False,
         grid_bypass_power_kw=round(demand, 3),
         total_site_import_kw=round(demand + charge, 3),
         site_import_headroom_kw=round(limit - demand - charge, 3),

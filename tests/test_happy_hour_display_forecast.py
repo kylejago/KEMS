@@ -154,7 +154,7 @@ def test_incomplete_house_forecast_fails_closed_for_that_slot():
     state = _state()
     state["tomorrow_slots"][1]["house_load_kwh"] = None
     report = _run(state)
-    assert report["status"] == "booked_happy_hour_flow_projected"
+    assert report["status"] == "partially_projected_incomplete_slot_forecast"
     assert report["slots_overlaid"] == 3
     assert "flow_happy_hour_booking_id" not in state["tomorrow_slots"][1]
 

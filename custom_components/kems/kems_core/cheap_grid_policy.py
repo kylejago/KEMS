@@ -65,3 +65,54 @@ def apply_verified_cheap_grid_hold(
         desired_total_discharge_power_kw=0.0,
         desired_grid_export_allowed=False,
     )
+
+
+
+def _finite_number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if isfinite(result) else None
+
+
+def observed_battery_power(
+    snapshot: Any, *, max_age_seconds: float = 90.0
+) -> tuple[float, float] | None:
+    """Return direct power evidence or a matching fresh native V/I pair.
+
+    The second element is the oldest actual report contributing to this
+    observation, not a replacement invbatpower timestamp. The provider checks
+    same-device/config-entry provenance and unit identity before publishing
+    the pair. A sibling heartbeat alone is insufficient for this calculation.
+    """
+    stale = set(getattr(snapshot, "stale_fields", ()) or ())
+    ages = getattr(snapshot, "source_age_seconds", None)
+    if "battery_power_kw" in stale or not isinstance(ages, dict):
+        return None
+    power = _finite_number(getattr(snapshot, "battery_power_kw", None))
+    raw_age = _finite_number(ages.get("battery_power_kw"))
+    if power is None or raw_age is None or raw_age < 0.0:
+        return None
+    if raw_age <= max_age_seconds:
+        return power, raw_age
+    pair = getattr(snapshot, "battery_power_corroboration", None)
+    if not isinstance(pair, dict):
+        return None
+    component = _finite_number(pair.get("component_power_kw"))
+    voltage_age = _finite_number(pair.get("voltage_report_age_seconds"))
+    current_age = _finite_number(pair.get("current_report_age_seconds"))
+    if (
+        component is None
+        or voltage_age is None
+        or current_age is None
+        or not 0.0 <= voltage_age <= max_age_seconds
+        or not 0.0 <= current_age <= max_age_seconds
+        or abs(voltage_age - current_age) > 30.0
+        or abs(component - power) > max(0.1, abs(power) * 0.05)
+        or component * power < 0.0
+    ):
+        return None
+    return component, max(voltage_age, current_age)

@@ -174,6 +174,9 @@ class Collector:
             raw_grid_export_kw=foxess.raw_grid_export_kw,
             grid_flow_mode=foxess.grid_flow_mode,
             source_age_seconds=demand.source_age_seconds,
+            battery_power_corroboration=getattr(
+                foxess, "battery_power_corroboration", {}
+            ),
             stale_fields=demand.stale_fields,
             source_data_age_seconds=foxess.source_data_age_seconds,
             tariff_source_age_seconds=octopus.source_age_seconds,

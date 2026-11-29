@@ -23,6 +23,7 @@ from .happy_hour_soc_continuity import HappyHourChargeHeadroomContinuity
 from .kems_core.cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
     limited_cheap_charge_kw,
+    observed_battery_power,
 )
 from .kems_core.control_write_authority import assess_happy_hour_charge_authority
 
@@ -398,16 +399,17 @@ def _bounded_happy_hour_charge_headroom(
         # healthy export session. A fresh export register corroborates the
         # same grid interface without requiring the zero register to change.
         # Continue to require fresh battery and household power evidence.
-        for field in ("battery_power_kw", "house_load_kw"):
-            value = _number(getattr(snapshot, field, None))
-            age = _number(ages.get(field))
-            if (
-                value is None
-                or age is None
-                or not 0.0 <= age <= _HAPPY_HOUR_CORRELATED_POWER_MAX_AGE_SECONDS
-                or field in stale
-            ):
-                return None
+        if observed_battery_power(snapshot) is None:
+            return None
+        house = _number(getattr(snapshot, "house_load_kw", None))
+        house_age = _number(ages.get("house_load_kw"))
+        if (
+            house is None
+            or house_age is None
+            or not 0.0 <= house_age <= _HAPPY_HOUR_CORRELATED_POWER_MAX_AGE_SECONDS
+            or "house_load_kw" in stale
+        ):
+            return None
         grid_fresh = any(
             field not in stale
             and _number(getattr(snapshot, field, None)) is not None
@@ -915,8 +917,8 @@ def verified_live_happy_hour_charge_kw(
     # Otherwise retain the prior conservative, no-credit limit.
     base_grid_demand = grid
     stale = set(getattr(snapshot, "stale_fields", ()) or ())
-    battery_power = _number(getattr(snapshot, "battery_power_kw", None))
-    battery_age = _number(ages.get("battery_power_kw"))
+    battery_evidence = observed_battery_power(snapshot)
+    battery_power, battery_age = battery_evidence or (None, None)
     grid_age = _number(ages.get("grid_import_kw"))
     if (
         battery_power is not None
@@ -1053,14 +1055,7 @@ def verified_live_happy_hour_house_grid_hold(
     # A silent PV register needs independent corroboration from the same
     # FoxESS site: live battery and import/export direction power, not a
     # fabricated new PV reading. Any stale/missing corroboration fails shut.
-    battery_age = _number(ages.get("battery_power_kw"))
-    battery_kw = _number(getattr(snapshot, "battery_power_kw", None))
-    if (
-        "battery_power_kw" in stale
-        or battery_age is None
-        or not 0.0 <= battery_age <= 90.0
-        or battery_kw is None
-    ):
+    if observed_battery_power(snapshot) is None:
         return False
     return any(
         field not in stale
