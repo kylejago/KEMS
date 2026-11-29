@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 from datetime import date
 from math import isfinite
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from kems_core.agile_historical_replay_cache import HistoricalReplayCache
@@ -187,3 +189,55 @@ def test_active_policy_handover_does_not_replay_external_backup_baseline():
     assert "active_policy_handoff=active_policy_handoff" in source
     assert "and _commissioning_restore_readback_matches(" in source
     assert "active_daytime_policy_handoff_verified" in source
+
+
+def test_pending_restore_survives_restart_without_changing_original_baseline():
+    code = (ROOT / "foxess_control_backend.py").read_text()
+    backend = next(
+        node
+        for node in ast.parse(code).body
+        if isinstance(node, ast.ClassDef)
+        and any(
+            isinstance(method, ast.AsyncFunctionDef)
+            and method.name == "_async_restore"
+            for method in node.body
+        )
+    )
+    methods = [
+        node
+        for node in backend.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name in {"async_setup", "_async_save"}
+    ]
+    ns = {
+        "_number": lambda v: float(v) if v is not None else None,
+        "_LOCAL_WORK_MODES": {"Self Use", "Back-up"},
+        "_PAID_EXPORT_PROOF_PROTOCOL": "test-protocol",
+    }
+    exec(compile(ast.Module(body=methods, type_ignores=[]), "<store>", "exec"), ns)
+    saved = {
+        "owned": True,
+        "commissioning_restore_pending": True,
+        "previous_work_mode": "Back-up",
+        "previous_min_soc_on_grid": 100.0,
+        "paid_export_proof_protocol": "test-protocol",
+    }
+
+    async def load():
+        return dict(saved)
+
+    async def save(payload):
+        saved.update(payload)
+
+    instance = SimpleNamespace(
+        _store=SimpleNamespace(async_load=load, async_save=save)
+    )
+    asyncio.run(ns["async_setup"](instance))
+    assert instance._commissioning_restore_pending is True
+    assert instance._previous_work_mode == "Back-up"
+    assert instance._previous_min_soc_on_grid == 100.0
+    asyncio.run(ns["_async_save"](instance))
+    assert saved["commissioning_restore_pending"] is True
+    saved["owned"] = False
+    asyncio.run(ns["async_setup"](instance))
+    assert instance._commissioning_restore_pending is False

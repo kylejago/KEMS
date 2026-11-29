@@ -1,6 +1,6 @@
 """Exact-version native poll evidence is distinct from raw HA timestamps."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,13 +29,16 @@ def _witness_module():
 
 
 def test_native_poll_evidence_is_separate_from_unchanged_state_report():
+    now = datetime(2026, 11, 29, 10, tzinfo=UTC)
     snapshot = Snapshot(
+        timestamp=now,
         battery_soc=86,
         battery_power_kw=-7.0,
         source_age_seconds={"battery_soc": 600.0, "battery_power_kw": 300.0},
         native_poll_evidence={
             "source": "foxess_modbus_1.16.0_KH_133",
             "oldest_observation_age_seconds": 12.0,
+            "completed_at": (now - timedelta(seconds=5)).isoformat(),
             "values": {"battery_soc": 86.0, "battery_power_kw": -7.0},
         },
     )
@@ -53,8 +56,6 @@ def test_native_poll_evidence_is_separate_from_unchanged_state_report():
 
 def test_native_witness_requires_complete_read_only_register_cohort(monkeypatch):
     module = _witness_module()
-    from datetime import timedelta
-
     base = datetime(2026, 11, 29, 10, tzinfo=UTC)
     clock = SimpleNamespace(now=lambda tz: base)
     monkeypatch.setattr(module, "datetime", clock)
@@ -87,3 +88,102 @@ def test_native_witness_requires_complete_read_only_register_cohort(monkeypatch)
     witness.update_callback(set(module._REQUIRED_REGISTERS))
     assert not witness._values
     assert witness._previous_at is None
+
+
+def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatch):
+    module = _witness_module()
+    base = datetime(2026, 11, 29, 10, tzinfo=UTC)
+    clock = SimpleNamespace(now=lambda tz: base)
+    monkeypatch.setattr(module, "datetime", clock)
+    keys = module._NATIVE_KEYS
+    entities = SimpleNamespace(**{key: "sensor." + native for key, native in keys.items()})
+    entries = {
+        getattr(entities, key): SimpleNamespace(
+            device_id="device",
+            config_entry_id="entry",
+            platform="foxess_modbus",
+            unique_id="foxess_modbus_kh7_" + native,
+        )
+        for key, native in keys.items()
+    }
+    raw = {
+        31016: 2000,
+        31022: -7000,
+        31024: 86,
+        37002: 1,
+        (39169, 39168): -9000,
+    }
+    states = {
+        getattr(entities, key): SimpleNamespace(
+            state=str(value),
+            attributes={"unit_of_measurement": "%" if key == "battery_soc" else "kW"},
+        )
+        for key, value in {
+            "house_load_kw": 2.0,
+            "battery_power_kw": -7.0,
+            "battery_soc": 86.0,
+            "grid_import_kw": 9.0,
+            "grid_export_kw": 0.0,
+        }.items()
+    }
+    controller_type = type(
+        "ModbusController",
+        (),
+        {"__module__": "custom_components.foxess_modbus.modbus_controller"},
+    )
+
+    def controller():
+        instance = controller_type()
+        instance.inverter_details = {
+            "inverter_base": "KH",
+            "unique_id_prefix": "kh7",
+        }
+        instance._connection_type_profile = SimpleNamespace(
+            register_type=SimpleNamespace(name="HOLDING"),
+            _get_inv=lambda c: SimpleNamespace(name="KH_133"),
+        )
+        instance.is_connected = True
+        instance._num_failed_poll_attempts = 0
+        instance.listeners = set()
+        instance.register_modbus_entity = instance.listeners.add
+        instance.remove_modbus_entity = instance.listeners.discard
+        instance.read = lambda address, signed: raw[
+            tuple(address) if isinstance(address, list) else address
+        ]
+        return instance
+
+    native = controller()
+    hass = SimpleNamespace(
+        data={"foxess_modbus": {"entry": {"controllers": [native]}}},
+        states=SimpleNamespace(get=states.get),
+    )
+    registry = SimpleNamespace(async_get=entries.get)
+    witness = module.FoxESSNativePollWitness(hass, entities, "1.16.0")
+    assert not witness.observe(base, registry)
+    assert witness in native.listeners
+    assert witness.addresses == []
+    witness.update_callback(set(module._REQUIRED_REGISTERS))
+    next_poll = base + timedelta(seconds=10)
+    clock.now = lambda tz: next_poll
+    witness.update_callback(set(module._REQUIRED_REGISTERS))
+    proof = witness.observe(next_poll, registry)
+    assert proof["oldest_observation_age_seconds"] == 10.0
+    assert proof["values"]["battery_power_kw"] == -7.0
+    native._num_failed_poll_attempts = 1
+    assert not witness.observe(next_poll, registry)
+    native._num_failed_poll_attempts = 0
+    states[entities.battery_power_kw].state = "7"
+    assert not witness.observe(next_poll, registry)
+    states[entities.battery_power_kw].state = "-7"
+    assert not witness.observe(base + timedelta(seconds=61), registry)
+    new = controller()
+    hass.data["foxess_modbus"]["entry"]["controllers"] = [new]
+    assert not witness.observe(next_poll, registry)
+    assert witness not in native.listeners
+    assert witness in new.listeners
+    entries[entities.battery_power_kw].device_id = "another-device"
+    assert not witness.observe(next_poll, registry)
+    assert witness not in new.listeners
+    unsupported = module.FoxESSNativePollWitness(hass, entities, "1.17.0")
+    assert not unsupported.observe(next_poll, registry)
+    assert not new.listeners

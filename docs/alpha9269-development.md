@@ -13,7 +13,8 @@ This branch is not authorised for merge, publication or installation.
 - [x] Replace whole-hour average live charge taper with a conservative three-minute headroom and remaining reward-energy bound (reserve household/EV demand and retain meter margin); local BMS remains in charge. Validation pending.
 - [ ] Investigate 29 November second-hour taper: requested 7 kW first hour, then 6.371 kW at 11:00 and zero at 99% at 11:56. Physical charging about 7.7 kW first hour. Distinguish AC setpoint, DC power, BMS limits and overly conservative headroom. Never bypass BMS.
 - [x] Prevent the observed Back-up/100% pending rollback from overriding independently authorised, EV-unplugged paid-daytime Self Use. Retain genuine external release baseline, validate paid register limits and require distinct pre-write readback before clearing pending state. Exact-head validation at 1b977d9 passed.
-- [ ] General rollback provenance and restart/true-release paths need further review; do not assume the external baseline was KEMS-owned without evidence.
+- [x] Persist pending physical restore across restart, retaining original baseline and requiring reviewed readback. Regression validation pending.
+- [ ] General rollback provenance and true-release paths need further review; do not assume the external baseline was KEMS-owned without evidence.
 - [x] Share the independently verified 100% hardware floor readback path for overnight and authorised Happy Hour holds.
 - [ ] Verify discharge hold persists until cheap authority expires independently of charge completion. At 11:56 request zero, desired discharge zero until 12:00:25, but diagnostic last write 11:56:31 Self Use/10%; physical mode during final minutes unproven.
 - [ ] Common EV permission and immediate outage handling; confirm actual Ohme capabilities and preserve supplier authority, separately verified EV-only tariff, Power Down priority, 14.5 kW site and 7 kW DNO limits, 10% household and 15% export floors.

@@ -72,11 +72,15 @@ class FoxESSNativePollWitness:
         origin = entries["battery_power_kw"]
         device = getattr(origin, "device_id", None)
         entry_id = getattr(origin, "config_entry_id", None)
-        if not device or not entry_id or not all(
-            getattr(item, "platform", None) == "foxess_modbus"
-            and getattr(item, "device_id", None) == device
-            and getattr(item, "config_entry_id", None) == entry_id
-            for item in entries.values()
+        if (
+            not device
+            or not entry_id
+            or not all(
+                getattr(item, "platform", None) == "foxess_modbus"
+                and getattr(item, "device_id", None) == device
+                and getattr(item, "config_entry_id", None) == entry_id
+                for item in entries.values()
+            )
         ):
             return None
         data = self._hass.data.get("foxess_modbus", {}).get(entry_id, {})

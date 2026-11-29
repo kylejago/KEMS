@@ -8,6 +8,7 @@ end an authorised household grid hold. This module performs no hardware I/O.
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
 from math import isfinite
 from typing import Any
 
@@ -77,9 +78,7 @@ def _finite_number(value: Any) -> float | None:
     return result if isfinite(result) else None
 
 
-def native_poll_observation(
-    snapshot: Any, field: str
-) -> tuple[float, float] | None:
+def native_poll_observation(snapshot: Any, field: str) -> tuple[float, float] | None:
     """Use only the explicitly reviewed, matching native telemetry proof."""
     evidence = getattr(snapshot, "native_poll_evidence", None)
     if (
@@ -89,7 +88,17 @@ def native_poll_observation(
     ):
         return None
     values = evidence.get("values")
-    if not isinstance(values, dict):
+    timestamp = getattr(snapshot, "timestamp", None)
+    try:
+        completed = datetime.fromisoformat(evidence.get("completed_at", ""))
+    except (TypeError, ValueError):
+        return None
+    if (
+        not isinstance(values, dict)
+        or not isinstance(timestamp, datetime)
+        or timestamp.tzinfo is None
+        or completed.tzinfo is None
+    ):
         return None
     value = _finite_number(values.get(field))
     actual = _finite_number(getattr(snapshot, field, None))
@@ -99,6 +108,7 @@ def native_poll_observation(
         or actual is None
         or age is None
         or not 0 <= age <= 60
+        or not 0 <= (timestamp - completed).total_seconds() <= age + 0.001
         or abs(value - actual) > (0.0 if field == "battery_soc" else 0.05)
     ):
         return None
@@ -131,13 +141,19 @@ def observed_battery_power(
         return None
     power = _finite_number(getattr(snapshot, "battery_power_kw", None))
     raw_age = _finite_number(ages.get("battery_power_kw"))
-    if power is None or raw_age is None or raw_age < 0.0:
+    if power is None:
+        return None
+    native = native_poll_observation(snapshot, "battery_power_kw")
+    if (
+        native is not None
+        and native[1] <= max_age_seconds
+        and (raw_age is None or raw_age < 0.0 or native[1] < raw_age)
+    ):
+        return native
+    if raw_age is None or raw_age < 0.0:
         return None
     if raw_age <= max_age_seconds:
         return power, raw_age
-    native = native_poll_observation(snapshot, "battery_power_kw")
-    if native is not None and native[1] <= max_age_seconds:
-        return native
     pair = getattr(snapshot, "battery_power_corroboration", None)
     if not isinstance(pair, dict):
         return None

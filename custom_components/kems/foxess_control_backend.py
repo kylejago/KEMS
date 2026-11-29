@@ -485,6 +485,11 @@ class FoxESSControlBackend:
         data = await self._store.async_load()
         if isinstance(data, dict):
             self._owned = bool(data.get("owned"))
+            # Preserve an interrupted restore across restart. A restart
+            # never upgrades optimistic readback into physical verification.
+            self._commissioning_restore_pending = bool(
+                self._owned and data.get("commissioning_restore_pending") is True
+            )
             previous_mode = data.get("previous_work_mode")
             self._previous_work_mode = (
                 str(previous_mode) if previous_mode in _LOCAL_WORK_MODES else None
@@ -536,6 +541,9 @@ class FoxESSControlBackend:
         await self._store.async_save(
             {
                 "owned": self._owned,
+                "commissioning_restore_pending": bool(
+                    getattr(self, "_commissioning_restore_pending", False)
+                ),
                 "previous_work_mode": self._previous_work_mode,
                 "previous_min_soc_on_grid": self._previous_min_soc_on_grid,
                 "previous_force_discharge_power_kw": (

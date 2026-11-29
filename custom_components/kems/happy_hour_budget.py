@@ -382,8 +382,6 @@ def _bounded_happy_hour_charge_headroom(
     result is a conservative capacity bound, never a fabricated fresh SOC.
     """
     soc = _number(getattr(snapshot, "battery_soc", None))
-    ages = getattr(snapshot, "source_age_seconds", None)
-    ages = ages if isinstance(ages, dict) else {}
     soc_age = physical_source_age(snapshot, "battery_soc")
     stale = set(getattr(snapshot, "stale_fields", ()) or ())
     if (
@@ -512,9 +510,10 @@ def verified_happy_hour_physical_headroom(
         }
     headroom, headroom_basis = bounded
     return {
+        # Export preparation still needs its independent lower energy proof.
+        # Native polling provides upper charge headroom, not export authority.
         "physical_soc_verified": bool(
-            native_soc is not None
-            or (physical_lower is not None and evidence.get("available"))
+            physical_lower is not None and evidence.get("available")
         ),
         "physical_charge_headroom_verified": True,
         "current_physical_soc_percent": round(report, 2),
@@ -601,7 +600,11 @@ def decorate_happy_hour_context(
     context["headroom_forecast_basis"] = (
         "physical FoxESS verified"
         if physical["physical_soc_verified"]
-        else "physical estimate unavailable; simulated forecast separate"
+        else (
+            "native charge headroom only; export lower bound unavailable"
+            if physical.get("physical_soc_native_poll_verified")
+            else "physical estimate unavailable; simulated forecast separate"
+        )
     )
     context["physical_required_headroom_export_kwh"] = None
     context["physical_event_entry_soc_percent"] = None
@@ -886,7 +889,6 @@ def verified_live_happy_hour_charge_kw(
     bucket_start, bucket_end, remaining = reward_hour
     if "battery_soc" in (getattr(snapshot, "stale_fields", ()) or ()):
         return 0.0
-    ages = getattr(snapshot, "source_age_seconds", None)
     soc_age = physical_source_age(snapshot, "battery_soc")
     house_age = physical_source_age(snapshot, "house_load_kw")
     ev_age = _number(getattr(snapshot, "ev_power_age_seconds", None))
@@ -931,7 +933,10 @@ def verified_live_happy_hour_charge_kw(
         return 0.0
     continuous_upper = (
         _number(context.get("physical_headroom_continuity_upper_kwh"))
-        if context.get("physical_soc_verified") is True
+        if (
+            context.get("physical_soc_verified") is True
+            or native_poll_observation(snapshot, "battery_soc") is not None
+        )
         and context.get("physical_charge_headroom_verified") is True
         and context.get("physical_headroom_continuity_snapshot_at")
         == (
