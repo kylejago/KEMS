@@ -2,9 +2,9 @@
 
 from datetime import UTC, datetime, timedelta
 
+from kems_core.control import ControlEngine
 from kems_core.grid_transfer_guard import GridTransferGuard
 from kems_core.models import ControlConfig, SimulationState, Snapshot
-from kems_core.control import ControlEngine
 
 NOW = datetime(2026, 11, 29, 23, 30, tzinfo=UTC)
 
