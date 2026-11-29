@@ -78,6 +78,7 @@ class HappyHourImportLedgerRecorder:
         self._samples: list[GridImportReading] = []
         self._windows: list[tuple[datetime, datetime]] = []
         self._confirmation_sources: dict[tuple[datetime, datetime], dict[str, Any]] = {}
+        self._replay_archive: dict[tuple[datetime, datetime], dict[str, str]] = {}
         self._load_status = "not_loaded"
         self._last_saved_at: datetime | None = None
 
@@ -86,11 +87,42 @@ class HappyHourImportLedgerRecorder:
         return list(self._samples)
 
     @property
+    def replay_bookings(self) -> list[dict[str, str]]:
+        """Return durable model-only identity, never live meter authority."""
+        return [
+            {"start": start.isoformat(), "end": end.isoformat(), **details}
+            for (start, end), details in sorted(self._replay_archive.items())
+        ]
+
+    def _archive_joined(self, items: list[dict[str, Any]], now: datetime) -> None:
+        """Keep exact supplier provenance beyond the short physical trace."""
+        for item in items:
+            if (
+                not isinstance(item, dict)
+                or item.get("booking_source") != "octopus_joined_events"
+            ):
+                continue
+            start, end = _utc(item.get("start")), _utc(item.get("end"))
+            if (
+                start is None
+                or end is None
+                or end - start != timedelta(hours=1)
+                or start > now
+            ):
+                continue
+            window = (start, end)
+            details = self._replay_archive.setdefault(window, {})
+            for key in ("booking_source", "event_id", "event_code", "source_entity"):
+                if item.get(key):
+                    details.setdefault(key, str(item[key]))
+
+    @property
     def status(self) -> dict[str, Any]:
         return {
             "source_entity": self._grid_import_entity,
             "load_status": self._load_status,
             "retention_days": _RETENTION.days,
+            "historical_replay_booking_count": len(self._replay_archive),
             "last_saved_sample": (
                 self._last_saved_at.isoformat() if self._last_saved_at else None
             ),
@@ -135,6 +167,14 @@ class HappyHourImportLedgerRecorder:
         if not data:
             self._load_status = "no_saved_evidence"
             return
+        now = datetime.now(UTC)
+        self._replay_archive = {}
+        # Booking identity is not tied to the configured CT. A rebound CT
+        # invalidates physical samples but cannot erase supplier-joined history.
+        for key in ("replay_bookings", "windows"):
+            items = data.get(key, [])
+            if isinstance(items, list):
+                self._archive_joined(items, now)
         if data.get("source_entity") != self._grid_import_entity:
             self._load_status = "different_meter_source"
             # A changed/rebound physical source cannot reuse an earlier
@@ -143,7 +183,6 @@ class HappyHourImportLedgerRecorder:
             self._windows = []
             self._confirmation_sources = {}
             return
-        now = datetime.now(UTC)
         recovered: dict[datetime, GridImportReading] = {}
         for item in data.get("samples", []):
             if not isinstance(item, dict):
@@ -192,6 +231,7 @@ class HappyHourImportLedgerRecorder:
         *,
         now: datetime,
         confirmed_windows: list[dict[str, Any]],
+        historical_windows: list[dict[str, Any]] | None = None,
     ) -> bool:
         """Durably save individual booking proof even if the meter is stale.
 
@@ -204,6 +244,11 @@ class HappyHourImportLedgerRecorder:
         old_windows = list(self._windows)
         old_sources = dict(self._confirmation_sources)
         old_samples = list(self._samples)
+        old_archive = {key: dict(value) for key, value in self._replay_archive.items()}
+        self._archive_joined(
+            [*confirmed_windows, *(historical_windows or [])], now_utc
+        )
+        archive_changed = old_archive != self._replay_archive
         newly_confirmed = False
         for item in confirmed_windows:
             if not isinstance(item, dict):
@@ -243,7 +288,7 @@ class HappyHourImportLedgerRecorder:
             start - _PRE_EVENT_SEED <= now_utc < end + _POST_EVENT_EVIDENCE_GRACE
             for start, end in self._windows
         )
-        if not within_window and not newly_confirmed:
+        if not within_window and not newly_confirmed and not archive_changed:
             return False
 
         timestamp = _utc(getattr(snapshot, "timestamp", None))
@@ -279,13 +324,14 @@ class HappyHourImportLedgerRecorder:
             )
             self._samples.append(GridImportReading(timestamp, power, observed_rate))
             self._prune(now_utc)
-        if not newly_confirmed and not sample_valid:
+        if not newly_confirmed and not sample_valid and not archive_changed:
             return False
 
         try:
             await self._store.async_save(
                 {
                     "source_entity": self._grid_import_entity,
+                    "replay_bookings": self.replay_bookings,
                     "windows": [
                         {
                             "start": start.isoformat(),
@@ -309,6 +355,7 @@ class HappyHourImportLedgerRecorder:
             self._windows = old_windows
             self._confirmation_sources = old_sources
             self._samples = old_samples
+            self._replay_archive = old_archive
             return False
         if sample_valid:
             self._load_status = "recording"
