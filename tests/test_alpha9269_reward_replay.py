@@ -293,8 +293,7 @@ def test_model_refund_preview_is_complete_separate_and_never_double_counts_ev():
     assert summary["reward_model_refund_unresolved_hours"] == 0
     assert summary["reward_model_refund_preview_pence"] == pytest.approx(531.07)
     assert summary["reward_model_net_cost_preview_pence"] == pytest.approx(
-        summary["energy_net_cost_pence"]
-        - summary["reward_model_refund_preview_pence"],
+        summary["energy_net_cost_pence"] - summary["reward_model_refund_preview_pence"],
         abs=0.011,
     )
     # The gross accounting remains unchanged by a preview.
