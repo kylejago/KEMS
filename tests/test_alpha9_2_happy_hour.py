@@ -1156,6 +1156,8 @@ def test_native_outage_pause_persists_and_waits_for_independent_readback(monkeyp
         assert calls == ["Paused"]
         assert not bridge.status["outage_pause_verified"]
         assert saved["previous_mode"] == "Smart charge"
+        await scan(start, 7.6)
+        assert calls == ["Paused"]  # Identical scan is not a new request.
 
         first = start + timedelta(seconds=10)
         mode("Paused", first)
@@ -1300,5 +1302,97 @@ def test_reward_replay_archive_survives_meter_retention_and_rebinding(monkeypatc
             historical_windows=[additional],
         )
         assert second.replay_bookings == [booked, additional]
+
+    asyncio.run(exercise())
+
+
+def test_outage_storage_failure_cannot_prevent_pause_or_allow_resume(monkeypatch):
+    module = _load_kems_module("ohme_idle_household_bridge")
+    start = datetime(2026, 11, 29, 23, 35, tzinfo=UTC)
+    states = {}
+    calls = []
+
+    class FailingStore:
+        fail = True
+
+        def __init__(self, *args):
+            pass
+
+        async def async_save(self, data):
+            if self.fail:
+                raise OSError("storage unavailable")
+
+    monkeypatch.setattr(module, "Store", FailingStore)
+    mode_entity = "select.ohme_epod_charge_mode"
+    status_entity = "sensor.ohme_epod_status"
+    power_entity = "sensor.ohme_epod_power"
+    floor_entity = "number.foxess_min_soc"
+
+    def report(at, mode, status, power):
+        for entity, value in (
+            (mode_entity, mode),
+            (status_entity, status),
+            (power_entity, str(power)),
+            (floor_entity, "100"),
+        ):
+            states[entity] = SimpleNamespace(
+                state=value,
+                last_reported=at,
+                attributes={"options": ["Smart charge", "Max charge", "Paused"]},
+            )
+
+    async def command(domain, service, data, **kwargs):
+        calls.append(data["option"])
+
+    bridge = module.OhmeIdleHouseholdBridge(
+        SimpleNamespace(
+            states=SimpleNamespace(get=states.get),
+            services=SimpleNamespace(async_call=command),
+        ),
+        SimpleNamespace(entry_id="storage-failure", options={}),
+    )
+
+    async def scan(at, power):
+        await bridge.async_outage_pause(
+            snapshot=Snapshot(
+                timestamp=at,
+                ev_connected=True,
+                ev_power_kw=power,
+                ev_power_age_seconds=0.0,
+            ),
+            ev_status_entity=status_entity,
+            ev_power_entity=power_entity,
+            happy_hour_previous_mode=None,
+            now=at,
+        )
+
+    async def restore(at):
+        await bridge.async_restore_if_safe(
+            keep_paused=False,
+            min_soc_entity=floor_entity,
+            battery_soc=70.0,
+            outage_resume_allowed=True,
+            now=at,
+        )
+
+    async def exercise():
+        report(start, "Smart charge", "Charging", 7.6)
+        await scan(start, 7.6)
+        assert calls == ["Paused"]
+        assert not bridge.status["outage_ownership_persisted"]
+        first = start + timedelta(seconds=10)
+        report(first, "Paused", "Paused", 0)
+        await scan(first, 0)
+        second = first + timedelta(seconds=20)
+        report(second, "Paused", "Paused", 0)
+        await scan(second, 0)
+        assert bridge.status["outage_pause_verified"]
+        await restore(second)
+        assert calls == ["Paused"]
+        FailingStore.fail = False
+        await scan(second, 0)
+        assert bridge.status["outage_ownership_persisted"]
+        await restore(second)
+        assert calls == ["Paused", "Smart charge"]
 
     asyncio.run(exercise())
