@@ -51,3 +51,26 @@ Initial shared-policy extraction is an incremental implementation, NOT a complet
 - The existing idle-household Ohme writer in `ohme_idle_household_bridge.py` is owned by `FoxESSControlBackend`; its normal scan respects grid/island vetoes, but shutdown previously supplied `keep_paused=False`. Both shutdown paths now retain an owned pause during a latched physical grid transfer, with regression coverage.
 - This is not the physical outage pause implementation. Happy Hour Max charge and the idle-household pause still have separate ownership stores; coordinate these before adding a new outage command, and require independent zero-power proof and qualified recovery. Do not interpret service acceptance as physical isolation.
 - New regression tests and exact-head CI remain to be verified; no publication or installation authorised.
+
+
+## Native outage charger control continuation
+
+- The existing idle-household bridge owns the native-grid outage pause. It is
+  invoked before forecasting and reporting in live control mode on the reviewed
+  charger binding. It persists the obligation before sending the command;
+  service acceptance is not proof of zero charger load.
+- Happy Hour boost/restore and shutdown paths cannot override that owner or
+  the native grid veto. Existing external pauses are not claimed as KEMS-owned.
+- Automatic resume requires a confirmed cheap period, fresh positive native
+  on-grid evidence, a safe current plan, and verified 100% FoxESS floor.
+  Distinct post-pause zero-power reports are required for the initial resume.
+  A delayed resume command retains persisted ownership, and loss of safety
+  cancels that request and reasserts pause. A previously paused baseline is
+  preserved; a manually forced Max charge is not automatically reinstated.
+- This is a software safety action, not a hardwired transfer interlock.
+  Real Ohme command/readback latency, native register availability and outage
+  operation remain to be qualified on the installed system.
+- At revision ca9b9ab518e9c74da3aefca9498bd86fe20744fb, 3,106 Python 3.14
+  unit tests, Home Assistant import smoke, source syntax, HACS and hassfest
+  passed. Black reported two overlong lines; subsequent formatting fixes
+  require exact-head validation. Other workstreams remain open.
