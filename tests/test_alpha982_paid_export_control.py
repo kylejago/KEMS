@@ -524,7 +524,7 @@ def _delivery_snapshot(**overrides):
 
 def test_field_diagnostic_proves_no_delivery_not_household_absorption():
     snapshot = _delivery_snapshot()
-    assert _no_delivery_observer()(snapshot, positive_is_discharge=True) == (
+    assert _no_delivery_observer()(snapshot) == (
         snapshot.timestamp - timedelta(seconds=15.9)
     )
 
@@ -551,9 +551,31 @@ def test_field_diagnostic_proves_no_delivery_not_household_absorption():
     ],
 )
 def test_delivery_watchdog_rejects_inconclusive_measurements(overrides):
-    assert (
-        _no_delivery_observer()(
-            _delivery_snapshot(**overrides), positive_is_discharge=True
-        )
-        is None
+    assert _no_delivery_observer()(_delivery_snapshot(**overrides)) is None
+
+
+def test_live_delivery_watchdog_call_needs_no_control_config_sign_attribute():
+    # Execute the actual backend call expression with the field snapshot.
+    # ControlConfig has no battery_power_positive_is_discharge attribute.
+    source = ast.parse(BACKEND.read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(source)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_paid_export_no_delivery_observed_at"
+    ]
+    assert len(calls) == 1
+    snapshot = _delivery_snapshot()
+    expression = ast.Expression(body=calls[0])
+    result = eval(
+        compile(ast.fix_missing_locations(expression), "<live-watchdog>", "eval"),
+        {
+            "_paid_export_no_delivery_observed_at": _no_delivery_observer(),
+            "snapshot": snapshot,
+            "coordinator": SimpleNamespace(
+                settings=SimpleNamespace(control=SimpleNamespace())
+            ),
+        },
     )
+    assert result == snapshot.timestamp - timedelta(seconds=15.9)
