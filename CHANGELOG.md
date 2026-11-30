@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.275
+
+- Fix the live zero-output watchdog crash caused by accessing a nonexistent ControlConfig sign attribute. Absolute near-zero power does not depend on sign. Exercise the actual backend call in regression tests. All prior hardware safety gates remain unchanged.
+
 ## 0.9.0-alpha9.274
 
 - Detect sustained coherent zero battery delivery during ordinary paid Force Discharge, including previously proven export. Latch failed delivery until a confirmed cheap or no-paid period; recover through the existing reviewed household Self Use and EV pause/readback path when eligible, otherwise release. Preserve physical limits and cheap/reward safety gates. Hardware validation remains required.

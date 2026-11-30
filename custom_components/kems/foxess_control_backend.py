@@ -131,9 +131,7 @@ def _paid_export_physical_observed_at(snapshot: Any) -> datetime | None:
     return captured - timedelta(seconds=max(readings))
 
 
-def _paid_export_no_delivery_observed_at(
-    snapshot: Any, *, positive_is_discharge: bool
-) -> datetime | None:
+def _paid_export_no_delivery_observed_at(snapshot: Any) -> datetime | None:
     """Prove household import with absent battery delivery, not net-export lag."""
     captured = getattr(snapshot, "timestamp", None)
     ages = getattr(snapshot, "source_age_seconds", None)
@@ -157,8 +155,7 @@ def _paid_export_no_delivery_observed_at(
         for value in (battery, grid, house, solar, export)
     ):
         return None
-    if not positive_is_discharge:
-        battery = -battery
+    # Absolute near-zero power is independent of the configured sign.
     if not (
         abs(battery) <= 0.05
         and 0 <= solar <= 0.05
@@ -1623,12 +1620,7 @@ class FoxESSControlBackend:
             == "Force Discharge"
             and not getattr(self, "_paid_export_no_delivery_blocked", False)
         ):
-            observed_at = _paid_export_no_delivery_observed_at(
-                snapshot,
-                positive_is_discharge=bool(
-                    coordinator.settings.control.battery_power_positive_is_discharge
-                ),
-            )
+            observed_at = _paid_export_no_delivery_observed_at(snapshot)
             first_at = getattr(self, "_paid_export_no_delivery_first_at", None)
             if observed_at is None:
                 self._paid_export_no_delivery_first_at = None
