@@ -96,9 +96,7 @@ def qualified_dynamic_ev_charge_kw(
         non_charge_demand_kw,
         reserve_kw,
     )
-    if any(
-        _finite_number(value) is None or value < 0.0 for value in values
-    ):
+    if any(not isfinite(value) or value < 0.0 for value in values):
         return None
     if (
         site_limit_kw <= 14.5
@@ -118,16 +116,17 @@ def qualified_dynamic_ev_charge_kw(
     stale = set(getattr(snapshot, "stale_fields", ()) or ())
     if (
         any(value is None or value < 0.0 for value in (grid, house, ev))
-        or any(age is None or not 0.0 <= age <= 30.0 for age in (
-            grid_age, house_age, ev_age
-        ))
+        or any(
+            age is None or not 0.0 <= age <= 30.0
+            for age in (grid_age, house_age, ev_age)
+        )
         or battery is None
         or membership is None
         or getattr(snapshot, "ev_connected", None) is not True
         or getattr(snapshot, "ev_charging", None) is not True
         or ev <= 0.25
-        or stale & {"grid_import_kw", "house_load_kw", "battery_power_kw",
-                    "ev_power_kw"}
+        or stale
+        & {"grid_import_kw", "house_load_kw", "battery_power_kw", "ev_power_kw"}
     ):
         return None
     if (

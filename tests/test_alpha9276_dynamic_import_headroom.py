@@ -49,8 +49,13 @@ def test_existing_charge_not_counted_again_and_legacy_cap_unchanged():
     assert _ceiling() == 7.0
     assert _ceiling(_snapshot(battery_power_kw=-7.0, grid_import_kw=16.1)) == 7.0
     assert limited_cheap_charge_kw(
-        7.0, 7.0, 14.5, 9.1, observed_grid_kw=14.1,
-        ev_active=True, reserve_kw=0.75,
+        7.0,
+        7.0,
+        14.5,
+        9.1,
+        observed_grid_kw=14.1,
+        ev_active=True,
+        reserve_kw=0.75,
     ) == pytest.approx(4.65)
 
 
@@ -85,9 +90,13 @@ def test_ct_overload_veto_and_conservative_measured_import_bound():
         {"battery_power_kw": 1.0},
         {"grid_import_kw": None},
         {"stale_fields": ("grid_import_kw",)},
-        {"source_age_seconds": {"grid_import_kw": 30.0,
-                                "house_load_kw": 1.0,
-                                "battery_power_kw": 1.0}},
+        {
+            "source_age_seconds": {
+                "grid_import_kw": 30.0,
+                "house_load_kw": 1.0,
+                "battery_power_kw": 1.0,
+            }
+        },
         {"ev_load_in_house_load": True, "house_load_kw": 1.0},
     ],
 )
