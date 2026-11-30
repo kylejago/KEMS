@@ -77,8 +77,8 @@ def test_alpha949_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.270"
-    assert reason.startswith("Alpha9.270:")
+    assert manifest["version"] == "0.9.0-alpha9.271"
+    assert reason.startswith("Alpha9.271:")
     assert "Power Down" in reason
     assert "dashboard/observability" in reason
     assert "joining" in reason
