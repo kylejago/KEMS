@@ -1692,7 +1692,8 @@ class FoxESSControlBackend:
             and effective_export_limit_kw is not None
             and 0.0 < effective_export_limit_kw
             and self._previous_export_power_limit_w is not None
-            and 0.0 <= self._previous_export_power_limit_w
+            and 0.0
+            <= self._previous_export_power_limit_w
             <= effective_export_limit_kw * 1000.0
         ):
             restart_household_control = replace(
@@ -1713,7 +1714,9 @@ class FoxESSControlBackend:
                 no_paid_export_mode=False,
                 cheap_period_confirmed=False,
                 user_commissioned=bool(coordinator.settings.control.commissioned),
-                master_control_enabled=bool(coordinator.settings.control.control_enabled),
+                master_control_enabled=bool(
+                    coordinator.settings.control.control_enabled
+                ),
                 emergency_stop=bool(coordinator.settings.control.emergency_stop),
                 effective_export_limit_kw=effective_export_limit_kw,
             )
