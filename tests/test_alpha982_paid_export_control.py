@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from pathlib import Path
 from types import SimpleNamespace
@@ -478,3 +479,81 @@ def test_verified_no_delivery_reuses_household_only_authority(
         assert not result.desired_grid_export_allowed
         assert not result.desired_ev_charging_allowed
         assert result.desired_min_soc_percent == (15.0 if ev_connected else 10.0)
+
+
+def _no_delivery_observer():
+    source = ast.parse(BACKEND.read_text(encoding="utf-8"))
+    functions = [
+        node
+        for node in source.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in {"_number", "_paid_export_no_delivery_observed_at"}
+    ]
+    ns = {
+        "Any": object,
+        "datetime": datetime,
+        "timedelta": timedelta,
+        "isfinite": isfinite,
+    }
+    module = ast.Module(body=functions, type_ignores=[])
+    exec(compile(ast.fix_missing_locations(module), "<delivery>", "exec"), ns)
+    return ns["_paid_export_no_delivery_observed_at"]
+
+
+def _delivery_snapshot(**overrides):
+    return SimpleNamespace(
+        **(
+            {
+                "timestamp": datetime(2026, 11, 30, 22, 41, 34, tzinfo=UTC),
+                "source_age_seconds": {
+                    "battery_power_kw": 15.9,
+                    "grid_import_kw": 15.9,
+                    "house_load_kw": 15.9,
+                },
+                "stale_fields": (),
+                "battery_power_kw": -0.001,
+                "grid_import_kw": 1.320,
+                "house_load_kw": 1.319,
+                "solar_power_kw": 0.0,
+                "grid_export_kw": 0.0,
+            }
+            | overrides
+        )
+    )
+
+
+def test_field_diagnostic_proves_no_delivery_not_household_absorption():
+    snapshot = _delivery_snapshot()
+    assert _no_delivery_observer()(snapshot, positive_is_discharge=True) == (
+        snapshot.timestamp - timedelta(seconds=15.9)
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"battery_power_kw": 1.32, "grid_import_kw": 0.0},
+        {"battery_power_kw": 0.6, "grid_import_kw": 0.72},
+        {"grid_import_kw": 0.0},
+        {"grid_import_kw": 3.0},
+        {"solar_power_kw": 0.2},
+        {"grid_export_kw": 0.2},
+        {"stale_fields": ("battery_power_kw",)},
+        {"source_age_seconds": {}},
+        {
+            "source_age_seconds": {
+                "battery_power_kw": 61,
+                "grid_import_kw": 0,
+                "house_load_kw": 0,
+            }
+        },
+        {"battery_power_kw": float("nan")},
+    ],
+)
+def test_delivery_watchdog_rejects_inconclusive_measurements(overrides):
+    assert (
+        _no_delivery_observer()(
+            _delivery_snapshot(**overrides), positive_is_discharge=True
+        )
+        is None
+    )
