@@ -182,14 +182,10 @@ def _recovery_records():
 
 def test_independent_recovery_retains_failed_original_window() -> None:
     records = _recovery_records()
-    original = assess_foxess_telemetry_stability(
-        records, expected_interval_seconds=30
-    )
+    original = assess_foxess_telemetry_stability(records, expected_interval_seconds=30)
     assert original.state == "incomplete"
     assert not original.ready
-    recovery = assess_foxess_telemetry_recovery(
-        records, expected_interval_seconds=30
-    )
+    recovery = assess_foxess_telemetry_recovery(records, expected_interval_seconds=30)
     assert recovery is not None
     assert recovery.ready
     assert recovery.samples == 12
