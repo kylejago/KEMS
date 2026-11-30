@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.274
+
+- Detect sustained coherent zero battery delivery during ordinary paid Force Discharge, including previously proven export. Latch failed delivery until a confirmed cheap or no-paid period; recover through the existing reviewed household Self Use and EV pause/readback path when eligible, otherwise release. Preserve physical limits and cheap/reward safety gates. Hardware validation remains required.
+
 ## 0.9.0-alpha9.273
 
 - Recover local household Self Use during restart-only commissioning WAIT with an exact prior proof, current balanced telemetry, verified opted-in Ohme pause and existing mode/floor readback. No new forced export or charge authority. Retain cheap-period, reward, emergency and physical-limit gates. Hardware validation remains required.
