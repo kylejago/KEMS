@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import replace
+from math import isfinite
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -258,6 +259,7 @@ def _subthreshold_plan():
     ]
     ns = {
         "replace": replace,
+        "isfinite": isfinite,
         "_PAID_EXPORT_MIN_GRID_EXPORT_KW": 0.2,
         "physical_grid_dispatch_blocked": lambda snapshot: snapshot.grid_blocked,
     }
@@ -389,3 +391,52 @@ def test_subthreshold_fallback_reuses_verified_mode_before_lower_floor():
     )[0]
     assert floor.index("self._async_wait_state(") < floor.index("10.0,\n")
     assert "or (household_floor_transition and household_mode_verified)" in live
+
+
+def test_connected_idle_export_headroom_recovery_requires_existing_pause_opt_in():
+    control = _control(desired_battery_export_power_kw=0.347)
+    args = dict(
+        ordinary_paid_period=True,
+        ev_connected=True,
+        ev_status="plugged_in",
+        minimum_min_soc=10.0,
+        insufficient_ac_headroom=True,
+    )
+    snapshot = _headroom_snapshot(ev_connected=True)
+    assert _subthreshold_plan()(control, snapshot, _decision(control), **args) is control
+    result = _subthreshold_plan()(
+        control, snapshot, _decision(control), high_rollback_floor_recovery=True, **args
+    )
+    assert result.desired_work_mode == "Self Use"
+    assert result.desired_min_soc_percent == 15.0
+    assert result.desired_battery_export_power_kw == 0.0
+    assert not result.desired_ev_charging_allowed
+    assert not result.desired_grid_export_allowed
+    assert _decision(result).commands_permitted
+    assert (
+        resolve_live_min_soc_on_grid(
+            _decision(result),
+            cheap_period_confirmed=False,
+            previous_min_soc_on_grid=100.0,
+        )
+        == 100.0
+    )
+    assert (
+        resolve_live_min_soc_on_grid(
+            _decision(result),
+            cheap_period_confirmed=False,
+            previous_min_soc_on_grid=100.0,
+            paid_idle_household_10_percent_authorised=True,
+        )
+        == 10.0
+    )
+
+
+def test_infeasible_export_is_rejected_before_reserve_write():
+    source = BACKEND.read_text(encoding="utf-8")
+    guard = source.split('and planned_discharge is None', 1)[1].split(
+        "elif effective_min_soc is None:", 1
+    )[0]
+    assert "min_soc_ok = False" in guard
+    assert "_async_number" not in guard
+    assert "if min_soc_ok and decision.action" in source

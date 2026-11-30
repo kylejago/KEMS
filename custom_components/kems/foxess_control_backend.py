@@ -246,7 +246,10 @@ def _subthreshold_paid_export_household_plan(
         and isfinite(bounded)
         and bounded > 0.0
         and (
-            (target < _PAID_EXPORT_MIN_GRID_EXPORT_KW and bounded < _PAID_EXPORT_MIN_GRID_EXPORT_KW)
+            (
+                target < _PAID_EXPORT_MIN_GRID_EXPORT_KW
+                and bounded < _PAID_EXPORT_MIN_GRID_EXPORT_KW
+            )
             or (connected_recovery and insufficient_ac_headroom)
         )
         and control.data_fresh
@@ -1558,11 +1561,13 @@ class FoxESSControlBackend:
         high_rollback_floor_recovery = bool(
             self._entry.options.get(CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED, False)
             and _number(self._previous_min_soc_on_grid) is not None
-            and self._previous_min_soc_on_grid > 15.05
+            and self._previous_min_soc_on_grid == 100.0
+            and self._previous_work_mode in {"Back-up", "Self Use"}
         )
         planned_discharge = None
         if decision.action == "force_discharge" and not {
-            "house_load_kw", "solar_power_kw"
+            "house_load_kw",
+            "solar_power_kw",
         } & set(snapshot.stale_fields):
             planned_discharge = _bounded_paid_export_discharge_setpoint(
                 requested_grid_export_kw=decision.force_discharge_power_kw,
@@ -1602,10 +1607,20 @@ class FoxESSControlBackend:
             high_rollback_floor_recovery=high_rollback_floor_recovery,
             insufficient_ac_headroom=bool(
                 planned_discharge is None
-                and _number(snapshot.house_load_kw) is not None
-                and _number(snapshot.solar_power_kw) is not None
-                and _number(control.desired_total_discharge_power_kw) is not None
-                and _number(decision.export_power_limit_kw) is not None
+                and all(
+                    value is not None and isfinite(value) and value >= 0.0
+                    for value in map(
+                        _number,
+                        (
+                            snapshot.house_load_kw,
+                            snapshot.solar_power_kw,
+                            control.desired_total_discharge_power_kw,
+                            decision.export_power_limit_kw,
+                            coordinator.settings.control.max_discharge_kw,
+                            coordinator.settings.control.inverter_limit_kw,
+                        ),
+                    )
+                )
             ),
         )
         subthreshold_export_household_fallback = control is not original_control
