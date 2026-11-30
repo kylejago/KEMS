@@ -297,6 +297,7 @@ def test_reviewed_idle_handoff_preserves_baseline_and_finished_ev_reserve():
             "snapshot": snapshot,
             "ev_status_state": SimpleNamespace(state="unplugged"),
             "ev_connected": False,
+            "bridge_paused_verified": False,
             "no_paid_export_mode": False,
             "commissioning_export_test": False,
             "force_restore": False,
@@ -331,6 +332,12 @@ def test_reviewed_idle_handoff_preserves_baseline_and_finished_ev_reserve():
         "ev_connected": True,
     }
     assert allowed(**finished)
+    plugged = {**finished, "ev_status_state.state": "plugged_in"}
+    assert not allowed(**plugged)
+    assert allowed(**plugged, bridge_paused_verified=True)
+    assert not allowed(
+        **plugged, bridge_paused_verified=True, **{"snapshot.ev_charging": True}
+    )
     assert not allowed(**finished, **{"decision.min_soc_on_grid_percent": 10})
     for field, value in (
         ("self._previous_work_mode", "Feed-in First"),

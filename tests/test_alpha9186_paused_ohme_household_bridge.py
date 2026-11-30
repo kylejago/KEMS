@@ -446,5 +446,17 @@ def test_release_metadata_pin():
     bundle = json.loads(
         (ROOT / "release" / "kems-bundle.template.json").read_text(encoding="utf-8")
     )
-    assert manifest["version"] == "0.9.0-alpha9.271"
-    assert bundle["maintenance"]["reason"].startswith("Alpha9.271:")
+    assert manifest["version"] == "0.9.0-alpha9.272"
+    assert bundle["maintenance"]["reason"].startswith("Alpha9.272:")
+
+
+def test_high_rollback_floor_can_prearm_existing_opt_in_bridge():
+    module, _ = _bridge_module()
+    assert not _eligible(module, battery_soc=21.0)
+    assert _eligible(module, battery_soc=21.0, high_rollback_floor_recovery=True)
+    assert not _eligible(
+        module, battery_soc=21.0, high_rollback_floor_recovery=True, opted_in=False
+    )
+    assert not _eligible(
+        module, battery_soc=21.0, high_rollback_floor_recovery=True, ev_charging=True
+    )

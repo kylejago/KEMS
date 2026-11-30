@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.272
+
+- Recover the ordinary paid-period idle Ohme/Back-up 100% rollback conflict using the existing opted-in bridge, two distinct fresh paused/zero-power observations and verified Self Use before the 10% household floor. Preserve rollback on genuine release; do not lower the floor on idle power alone. Reject infeasible paid export before writing MinSOC. Preserve existing cheap/reward controls and physical limits.
+
 ## 0.9.0-alpha9.271
 
 - Recover commissioning after an incomplete historical telemetry window only with an exact matching prior certificate, current physical consistency and at least 12 consecutive complete, finite, correctly timed observations. Keep original failure evidence, independent runtime gates and existing physical limits; no new hardware-write authority.
