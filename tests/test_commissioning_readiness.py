@@ -6,7 +6,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from kems_core.commissioning_evidence import assess_foxess_telemetry_stability
+from kems_core.commissioning_evidence import (
+    assess_foxess_telemetry_recovery,
+    assess_foxess_telemetry_stability,
+)
 
 ROOT = Path(__file__).parents[1]
 COMMISSIONING = ROOT / "custom_components" / "kems" / "commissioning.py"
@@ -167,3 +170,81 @@ def test_panel_health_is_persistent_and_diagnostic_visible() -> None:
         "commissioning = build_commissioning_snapshot(hass, coordinator)" in diagnostics
     )
     assert '"panel_health": panel_health_snapshot' in diagnostics
+
+
+def _recovery_records():
+    start = datetime(2026, 11, 30, 6, 0, tzinfo=UTC)
+    records = [_record(start + timedelta(seconds=30 * i)) for i in range(15)]
+    for record in records[:3]:
+        record.stale_fields = ("battery_power_kw",)
+    return records
+
+
+def test_independent_recovery_retains_failed_original_window() -> None:
+    records = _recovery_records()
+    original = assess_foxess_telemetry_stability(records, expected_interval_seconds=30)
+    assert original.state == "incomplete"
+    assert not original.ready
+    recovery = assess_foxess_telemetry_recovery(records, expected_interval_seconds=30)
+    assert recovery is not None
+    assert recovery.ready
+    assert recovery.samples == 12
+    assert recovery.completeness_percent == 100
+    assert not assess_foxess_telemetry_stability(
+        records, expected_interval_seconds=30
+    ).ready
+
+
+def test_recovery_rejects_short_or_interrupted_clean_suffix() -> None:
+    records = _recovery_records()
+    assert (
+        assess_foxess_telemetry_recovery(records[:-1], expected_interval_seconds=30)
+        is None
+    )
+    for value in (None, float("nan"), float("inf")):
+        records[-1].battery_soc = value
+        assert (
+            assess_foxess_telemetry_recovery(records, expected_interval_seconds=30)
+            is None
+        )
+    records[-1].battery_soc = 50
+    records[-1].stale_fields = ("grid_export_kw",)
+    assert (
+        assess_foxess_telemetry_recovery(records, expected_interval_seconds=30) is None
+    )
+
+
+def test_recovery_rejects_bad_timing_even_before_clean_suffix() -> None:
+    for offset in (0, -30, 120):
+        records = _recovery_records()
+        records[1].timestamp = records[0].timestamp + timedelta(seconds=offset)
+        assert (
+            assess_foxess_telemetry_recovery(records, expected_interval_seconds=30)
+            is None
+        )
+    records = _recovery_records()
+    records[1].timestamp = None
+    assert (
+        assess_foxess_telemetry_recovery(records, expected_interval_seconds=30) is None
+    )
+
+
+def test_recovery_wiring_is_identity_and_live_evidence_gated() -> None:
+    source = COMMISSIONING.read_text(encoding="utf-8")
+    block = source.split("restart_bridge_checks: list[str] = []", 1)[1].split(
+        "    limits = {", 1
+    )[0]
+    assert "restart_proof_match" in block
+    assert "and restart_live_evidence_consistent" in block
+    assert "and commissioning_evidence_sources_ready" in block
+    assert "and foxess_evidence_sources_ready" in block
+    assert 'telemetry_check["status"] == FAIL' in block
+    assert "and not solar_only_commissioning" in block
+    assert "records[-1].timestamp == data.snapshot.timestamp" in block
+    assert "assess_foxess_telemetry_recovery(" in block
+    assert "if recovery is not None:" in block
+    assert "telemetry_recovery_payload = recovery.to_dict()" in block
+    assert "telemetry_evidence_payload =" not in block
+    assert source.index("fresh_foxess_telemetry_proof_ready = bool(") < source.index(
+        "restart_bridge_checks: list[str] = []"
+    )

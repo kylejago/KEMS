@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.271
+
+- Recover commissioning after an incomplete historical telemetry window only with an exact matching prior certificate, current physical consistency and at least 12 consecutive complete, finite, correctly timed observations. Keep original failure evidence, independent runtime gates and existing physical limits; no new hardware-write authority.
+
 ## 0.9.0-alpha9.270
 
 - Retain reviewed household Self Use when a valid ordinary paid-export target falls below the 200 W physical export proof threshold. Require fresh confirmed disconnected EV, normal paid period and all existing authority gates. Confirm Self Use before lowering MinSOC to the 10% household floor; preserve the 15% deliberate export reserve and original rollback baseline. No changes to tariff, import limits or optional components.

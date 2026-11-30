@@ -394,6 +394,69 @@ def assess_foxess_telemetry_stability(
     )
 
 
+def assess_foxess_telemetry_recovery(
+    records: tuple[Any, ...] | list[Any],
+    *,
+    expected_interval_seconds: float,
+) -> TelemetryStabilityEvidence | None:
+    """Independently qualify a consecutive clean window after an incomplete one.
+
+    Keep the original evidence and its thresholds intact. Only an incomplete
+    window with no timing violation is eligible; this is not a recovery from
+    an unstable clock or cadence. The caller must independently verify the
+    restart certificate, current physical balance and source identity.
+    """
+    original = assess_foxess_telemetry_stability(
+        records, expected_interval_seconds=expected_interval_seconds
+    )
+    if (
+        original.state != "incomplete"
+        or original.maximum_gap_seconds is None
+        or original.maximum_gap_seconds > original.allowed_gap_seconds
+    ):
+        return None
+    recent = list(records)[-60:]
+    timestamps = [getattr(record, "timestamp", None) for record in recent]
+    if any(
+        not isinstance(stamp, datetime) or stamp.utcoffset() is None
+        for stamp in timestamps
+    ):
+        return None
+    if any(
+        not 0 < (later - earlier).total_seconds() <= original.allowed_gap_seconds
+        for earlier, later in zip(timestamps, timestamps[1:], strict=False)
+    ):
+        return None
+    required = set(FOXESS_REQUIRED_TELEMETRY_FIELDS)
+    clean = []
+    for record in reversed(recent):
+        if required & set(getattr(record, "stale_fields", ()) or ()):
+            break
+        try:
+            if not all(
+                isfinite(float(getattr(record, field, None))) for field in required
+            ):
+                break
+        except (TypeError, ValueError, OverflowError):
+            break
+        stamp = getattr(record, "timestamp", None)
+        if not isinstance(stamp, datetime) or stamp.utcoffset() is None:
+            break
+        if clean:
+            gap = (clean[-1].timestamp - stamp).total_seconds()
+            if not 0 < gap <= original.allowed_gap_seconds:
+                break
+        clean.append(record)
+    if len(clean) < 12:
+        return None
+    recovered = assess_foxess_telemetry_stability(
+        list(reversed(clean)),
+        expected_interval_seconds=expected_interval_seconds,
+        minimum_completeness_percent=100.0,
+    )
+    return recovered if recovered.ready else None
+
+
 def assess_battery_power_direction(
     records: tuple[Any, ...] | list[Any],
     *,
