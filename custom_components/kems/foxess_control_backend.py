@@ -1649,10 +1649,23 @@ class FoxESSControlBackend:
         # An independently verified Ohme pause is required before lowering SOC.
         restart_household_control = None
         restart_household_decision = None
+
+        def restart_household_daytime_window_open() -> bool:
+            # Leave time for the existing mode/number readback operations and
+            # never start this recovery when the regular cheap window is near.
+            next_start = getattr(snapshot, "next_offpeak_start", None)
+            return bool(
+                isinstance(next_start, datetime)
+                and next_start.tzinfo is not None
+                and next_start > datetime.now(UTC) + timedelta(minutes=2)
+            )
+
         if (
             restart_local_recovery_ready
             and not technical_ready
-            and decision.reason == "Control-critical commissioning evidence is not ready"
+            and decision.reason
+            == "Control-critical commissioning evidence is not ready"
+            and restart_household_daytime_window_open()
             and high_rollback_floor_recovery
             and not no_paid_export_mode
             and not cheap_period_confirmed
@@ -1768,6 +1781,7 @@ class FoxESSControlBackend:
             restart_household_decision is not None
             and bridge_paused_verified
             and bridge_candidate
+            and restart_household_daytime_window_open()
         )
         if restart_household_fallback:
             control = restart_household_control
@@ -2841,7 +2855,9 @@ class FoxESSControlBackend:
         payload = {
             "high_rollback_floor_recovery": high_rollback_floor_recovery,
             "restart_household_fallback": restart_household_fallback,
-            "restart_household_fallback_candidate": restart_household_decision is not None,
+            "restart_household_fallback_candidate": (
+                restart_household_decision is not None
+            ),
             "subthreshold_export_household_fallback": (
                 subthreshold_export_household_fallback
             ),
