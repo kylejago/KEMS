@@ -1690,7 +1690,7 @@ class FoxESSControlBackend:
             and minimum_min_soc_on_grid is not None
             and minimum_min_soc_on_grid <= 10.05
             and effective_export_limit_kw is not None
-            and 0.0 < effective_export_limit_kw
+            and effective_export_limit_kw > 0.0
             and self._previous_export_power_limit_w is not None
             and 0.0
             <= self._previous_export_power_limit_w
