@@ -403,7 +403,9 @@ def test_connected_idle_export_headroom_recovery_requires_existing_pause_opt_in(
         insufficient_ac_headroom=True,
     )
     snapshot = _headroom_snapshot(ev_connected=True)
-    assert _subthreshold_plan()(control, snapshot, _decision(control), **args) is control
+    assert (
+        _subthreshold_plan()(control, snapshot, _decision(control), **args) is control
+    )
     result = _subthreshold_plan()(
         control, snapshot, _decision(control), high_rollback_floor_recovery=True, **args
     )
@@ -434,7 +436,7 @@ def test_connected_idle_export_headroom_recovery_requires_existing_pause_opt_in(
 
 def test_infeasible_export_is_rejected_before_reserve_write():
     source = BACKEND.read_text(encoding="utf-8")
-    guard = source.split('and planned_discharge is None', 1)[1].split(
+    guard = source.split("and planned_discharge is None", 1)[1].split(
         "elif effective_min_soc is None:", 1
     )[0]
     assert "min_soc_ok = False" in guard
