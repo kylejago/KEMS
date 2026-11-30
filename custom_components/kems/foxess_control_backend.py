@@ -1323,6 +1323,7 @@ class FoxESSControlBackend:
         observed_ohme_hold_active: bool = False,
         commissioning_export_test: bool = False,
         force_restore: bool = False,
+        restart_local_recovery_ready: bool = False,
         power_down_export_authorised: bool = False,
         happy_hour_charge_authorised: bool = False,
         happy_hour_house_grid_hold_authorised: bool = False,
@@ -1643,19 +1644,104 @@ class FoxESSControlBackend:
                 effective_export_limit_kw=effective_export_limit_kw,
             )
 
+        # A matching prior proof with fresh balanced telemetry permits only
+        # local household recovery, never Force Charge or Force Discharge.
+        # An independently verified Ohme pause is required before lowering SOC.
+        restart_household_control = None
+        restart_household_decision = None
+
+        def restart_household_daytime_window_open() -> bool:
+            # Leave time for the existing mode/number readback operations and
+            # never start this recovery when the regular cheap window is near.
+            next_start = getattr(snapshot, "next_offpeak_start", None)
+            return bool(
+                isinstance(next_start, datetime)
+                and next_start.tzinfo is not None
+                and next_start > datetime.now(UTC) + timedelta(minutes=2)
+            )
+
+        if (
+            restart_local_recovery_ready
+            and not technical_ready
+            and decision.reason
+            == "Control-critical commissioning evidence is not ready"
+            and restart_household_daytime_window_open()
+            and high_rollback_floor_recovery
+            and not no_paid_export_mode
+            and not cheap_period_confirmed
+            and snapshot.off_peak is False
+            and not snapshot.tariff_stale_fields
+            and not snapshot.saving_session_active
+            and not commissioning_export_test
+            and not force_restore
+            and not power_down_export_authorised
+            and not happy_hour_charge_authorised
+            and not happy_hour_house_grid_hold_authorised
+            and not hold_only_ev_active
+            and not ev_hold_source_grace_active
+            and ev_hold_floor_percent is None
+            and control.ev_grid_guard_status == "inactive"
+            and control.grid_available
+            and not control.island_mode_active
+            and not control.eps_critical
+            and not control.site_import_limit_exceeded
+            and not physical_grid_dispatch_blocked(snapshot)
+            and control.operating_reason == "agile_rolling_price_optimised"
+            and minimum_min_soc_on_grid is not None
+            and minimum_min_soc_on_grid <= 10.05
+            and effective_export_limit_kw is not None
+            and effective_export_limit_kw > 0.0
+            and self._previous_export_power_limit_w is not None
+            and 0.0
+            <= self._previous_export_power_limit_w
+            <= effective_export_limit_kw * 1000.0
+        ):
+            restart_household_control = replace(
+                control,
+                desired_work_mode="Self Use",
+                desired_charge_power_kw=0.0,
+                desired_battery_export_power_kw=0.0,
+                desired_total_discharge_power_kw=0.0,
+                desired_grid_export_allowed=False,
+                desired_ev_charging_allowed=False,
+                desired_min_soc_percent=10.0,
+            )
+            restart_household_decision = assess_foxess_control_write_authority(
+                restart_household_control,
+                technical_ready=restart_local_recovery_ready,
+                binding_ready=binding_ready,
+                reviewed_version_matches=version_matches,
+                no_paid_export_mode=False,
+                cheap_period_confirmed=False,
+                user_commissioned=bool(coordinator.settings.control.commissioned),
+                master_control_enabled=bool(
+                    coordinator.settings.control.control_enabled
+                ),
+                emergency_stop=bool(coordinator.settings.control.emergency_stop),
+                effective_export_limit_kw=effective_export_limit_kw,
+            )
+            if not (
+                restart_household_decision.commands_permitted
+                and restart_household_decision.action == "self_use"
+            ):
+                restart_household_decision = None
+                restart_household_control = None
+
         # Alpha9.186: plugged-in zero power alone cannot lower FoxESS MinSOC.
         # Require a separately opted-in, physically verified Paused charger.
+        bridge_control = restart_household_control or control
+        bridge_decision = restart_household_decision or decision
         bridge_candidate = household_bridge_eligible(
             opted_in=bool(
                 self._entry.options.get(CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED, False)
             ),
             control_authorised=bool(
-                decision.commands_permitted
-                and decision.action == "self_use"
-                and decision.reason
+                bridge_decision.commands_permitted
+                and bridge_decision.action == "self_use"
+                and bridge_decision.reason
                 == "Paid-export idle Self Use is inside the bounded live scope"
-                and control.plan_safe
-                and control.data_fresh
+                and bridge_control.plan_safe
+                and bridge_control.data_fresh
                 and not force_restore
                 and not commissioning_export_test
                 and not ev_hold_source_grace_active
@@ -1681,7 +1767,7 @@ class FoxESSControlBackend:
             ev_power_kw=snapshot.ev_power_kw,
             ev_power_age_seconds=snapshot.ev_power_age_seconds,
             battery_soc=snapshot.battery_soc,
-            desired_export_kw=control.desired_battery_export_power_kw,
+            desired_export_kw=bridge_control.desired_battery_export_power_kw,
             normal_reserve_percent=coordinator.settings.control.normal_reserve_percent,
             # At the 10% cutoff, only an already KEMS-owned charger pause may
             # stay eligible; async_prepare re-checks fresh physical proof.
@@ -1694,6 +1780,16 @@ class FoxESSControlBackend:
             ev_status_entity=getattr(coordinator.entities, "ev_status", None),
             ev_power_entity=getattr(coordinator.entities, "ev_power_kw", None),
         )
+        restart_household_fallback = bool(
+            restart_household_decision is not None
+            and bridge_paused_verified
+            and bridge_candidate
+            and restart_household_daytime_window_open()
+        )
+        if restart_household_fallback:
+            control = restart_household_control
+            decision = restart_household_decision
+            planned_discharge = None
         # A resolved regular tariff snapshot can expire while reporting,
         # commissioning and the charger bridge await I/O.
 
@@ -2761,6 +2857,10 @@ class FoxESSControlBackend:
 
         payload = {
             "high_rollback_floor_recovery": high_rollback_floor_recovery,
+            "restart_household_fallback": restart_household_fallback,
+            "restart_household_fallback_candidate": (
+                restart_household_decision is not None
+            ),
             "subthreshold_export_household_fallback": (
                 subthreshold_export_household_fallback
             ),

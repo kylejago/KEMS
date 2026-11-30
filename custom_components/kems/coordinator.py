@@ -26,7 +26,10 @@ from .agile_history_backfill import AgileHistoryBackfill
 from .agile_smart_export_runtime import EfficientAgileSmartExportManager
 from .collector import Collector
 from .commissioning import build_commissioning_snapshot
-from .commissioning_restart_proof import CommissioningRestartProof
+from .commissioning_restart_proof import (
+    CommissioningRestartProof,
+    restart_local_household_recovery_ready,
+)
 from .const import CONF_DETAILED_COMPARISONS_ENABLED, NAME
 from .entity_discovery import SourceValidationResult
 from .ev_charge_trace import EVChargeTraceRecorder
@@ -2088,6 +2091,9 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 control=control,
                 snapshot=snapshot,
                 technical_ready=bool(commissioning.get("ready_for_control")),
+                restart_local_recovery_ready=restart_local_household_recovery_ready(
+                    commissioning
+                ),
                 no_paid_export_mode=bool(simulation.no_export_mode_active),
                 cheap_period_confirmed=bool(snapshot.cheap_period_confirmed),
                 ev_hold_floor_percent=ev_hold_state.get("latched_min_soc_percent"),
