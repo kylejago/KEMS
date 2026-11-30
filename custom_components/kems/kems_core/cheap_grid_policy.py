@@ -68,6 +68,109 @@ def limited_cheap_charge_kw(
     )
 
 
+def qualified_dynamic_ev_charge_kw(
+    snapshot: Any,
+    *,
+    requested_kw: float,
+    max_charge_kw: float,
+    site_limit_kw: float,
+    approved_site_limit_kw: float,
+    maximum_ev_kw: float,
+    non_charge_demand_kw: float,
+    reserve_kw: float,
+    positive_is_discharge: bool,
+) -> float | None:
+    """Candidate charge ceiling for an explicitly approved higher-capacity site.
+
+    None means evidence is insufficient; callers must keep the conservative
+    legacy policy. A result is a ceiling, not tariff or hardware authority.
+    The approved site limit must already account for actual supply current,
+    voltage range, circuit and independent protective-device constraints.
+    """
+    values = (
+        requested_kw,
+        max_charge_kw,
+        site_limit_kw,
+        approved_site_limit_kw,
+        maximum_ev_kw,
+        non_charge_demand_kw,
+        reserve_kw,
+    )
+    if any(
+        _finite_number(value) is None or value < 0.0 for value in values
+    ):
+        return None
+    if (
+        site_limit_kw <= 14.5
+        or site_limit_kw > approved_site_limit_kw
+        or maximum_ev_kw <= 0.0
+        or not isinstance(positive_is_discharge, bool)
+    ):
+        return None
+    grid = _finite_number(getattr(snapshot, "grid_import_kw", None))
+    house = _finite_number(getattr(snapshot, "house_load_kw", None))
+    ev = _finite_number(getattr(snapshot, "ev_power_kw", None))
+    ev_age = _finite_number(getattr(snapshot, "ev_power_age_seconds", None))
+    grid_age = physical_source_age(snapshot, "grid_import_kw")
+    house_age = physical_source_age(snapshot, "house_load_kw")
+    battery = observed_battery_power(snapshot, max_age_seconds=30.0)
+    membership = getattr(snapshot, "ev_load_in_house_load", None)
+    stale = set(getattr(snapshot, "stale_fields", ()) or ())
+    if (
+        any(value is None or value < 0.0 for value in (grid, house, ev))
+        or any(age is None or not 0.0 <= age <= 30.0 for age in (
+            grid_age, house_age, ev_age
+        ))
+        or battery is None
+        or membership is None
+        or getattr(snapshot, "ev_connected", None) is not True
+        or getattr(snapshot, "ev_charging", None) is not True
+        or ev <= 0.25
+        or stale & {"grid_import_kw", "house_load_kw", "battery_power_kw",
+                    "ev_power_kw"}
+    ):
+        return None
+    if (
+        max(grid_age, house_age, ev_age, battery[1])
+        - min(grid_age, house_age, ev_age, battery[1])
+        > 15.0
+    ):
+        return None
+    # The current CT is the independent overload veto, including existing
+    # charging. Never increase charge against an actual overload.
+    if grid > site_limit_kw + 0.001:
+        return 0.0
+    power = battery[0] if positive_is_discharge else -battery[0]
+    if power > 0.15:
+        return None
+    if membership is True:
+        if ev > house + 0.05:
+            return None
+        measured_load = house
+    elif membership is False:
+        measured_load = house + ev
+    else:
+        return None
+    # Use both independent load bounds. Subtract only measured battery
+    # charging, and never take credit for future PV or reduced EV demand.
+    base_demand = max(
+        non_charge_demand_kw,
+        measured_load,
+        grid - max(-power, 0.0),
+    )
+    prospective_demand = base_demand + max(maximum_ev_kw - ev, 0.0)
+    return min(
+        requested_kw,
+        max_charge_kw,
+        max(
+            site_limit_kw
+            - prospective_demand
+            - max(reserve_kw, EV_CHEAP_GRID_IMPORT_RESERVE_KW),
+            0.0,
+        ),
+    )
+
+
 def apply_verified_cheap_grid_hold(
     control: Any, *, charge_kw: float, hold_authorised: bool
 ) -> Any:
