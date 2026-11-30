@@ -442,3 +442,39 @@ def test_infeasible_export_is_rejected_before_reserve_write():
     assert "min_soc_ok = False" in guard
     assert "_async_number" not in guard
     assert "if min_soc_ok and decision.action" in source
+
+
+@pytest.mark.parametrize(
+    "ev_connected,ev_status,high_rollback,expected",
+    [
+        (False, "unplugged", False, "Self Use"),
+        (True, "paused", True, "Self Use"),
+        (True, "paused", False, "Feed-in First"),
+        (True, "charging", True, "Feed-in First"),
+    ],
+)
+def test_verified_no_delivery_reuses_household_only_authority(
+    ev_connected, ev_status, high_rollback, expected
+):
+    control = _control(
+        desired_battery_export_power_kw=2.334,
+        desired_battery_to_home_power_kw=1.319,
+        desired_total_discharge_power_kw=3.653,
+    )
+    result = _subthreshold_plan()(
+        control,
+        _headroom_snapshot(ev_connected=ev_connected),
+        _decision(control),
+        ordinary_paid_period=True,
+        ev_connected=ev_connected,
+        ev_status=ev_status,
+        minimum_min_soc=10.0,
+        high_rollback_floor_recovery=high_rollback,
+        verified_no_delivery=True,
+    )
+    assert result.desired_work_mode == expected
+    if expected == "Self Use":
+        assert result.desired_battery_export_power_kw == 0.0
+        assert not result.desired_grid_export_allowed
+        assert not result.desired_ev_charging_allowed
+        assert result.desired_min_soc_percent == (15.0 if ev_connected else 10.0)
