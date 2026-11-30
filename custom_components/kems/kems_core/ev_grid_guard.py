@@ -742,6 +742,33 @@ def protect_live_cheap_ev(
         ),
     )
     if ev_prearm and not ev_active:
+        if (
+            config.site_import_limit_kw is not None
+            and config.site_import_limit_kw > 14.5
+            and config.approved_dynamic_site_import_limit_kw > 14.5
+        ):
+            house = _nonnegative(snapshot.house_load_kw)
+            grid = _nonnegative(snapshot.grid_import_kw)
+            charge = 0.0
+            if house is not None and grid is not None:
+                charge = shared_cheap_charge_kw(
+                    snapshot,
+                    requested_kw=max(control.desired_charge_power_kw, 0.0),
+                    max_charge_kw=max(config.max_charge_kw, 0.0),
+                    site_limit_kw=config.site_import_limit_kw,
+                    non_charge_demand_kw=max(house, control.grid_bypass_power_kw),
+                    observed_grid_kw=grid,
+                    ev_active=False,
+                    reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+                    approved_site_limit_kw=config.approved_dynamic_site_import_limit_kw,
+                    approved_ev_max_kw=config.approved_ev_max_charge_kw,
+                    positive_is_discharge=config.battery_power_positive_is_discharge,
+                )
+            control = replace(
+                control,
+                desired_charge_power_kw=round(charge, 3),
+                desired_work_mode="Force Charge" if charge > 0.001 else "Self Use",
+            )
         # Arm the physical floor before Ohme begins drawing.  Preserve the
         # existing confirmed-cheap battery charge decision; only the MinSOC
         # floor changes, so a later EV ramp cannot immediately pull energy

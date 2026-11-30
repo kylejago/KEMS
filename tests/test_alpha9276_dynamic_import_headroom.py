@@ -6,8 +6,10 @@ import pytest
 from kems_core.cheap_grid_policy import (
     limited_cheap_charge_kw,
     qualified_dynamic_ev_charge_kw,
+    shared_cheap_charge_kw,
 )
-from kems_core.models import Snapshot
+from kems_core.ev_grid_guard import regular_overnight_grid_supply
+from kems_core.models import ControlConfig, ControlState, Snapshot
 
 
 def _snapshot(**overrides):
@@ -117,3 +119,97 @@ def test_sign_configuration_uses_explicit_simulation_setting():
     snapshot = replace(_snapshot(), battery_power_kw=5.0)
     assert _ceiling(snapshot, positive_is_discharge=False) == 7.0
     assert _ceiling(snapshot, positive_is_discharge=True) is None
+
+
+def _regular_plan():
+    return ControlState(
+        operating_mode="control",
+        operating_reason="agile_rolling_cheap_charge",
+        desired_work_mode="Force Charge",
+        desired_charge_power_kw=7.0,
+        desired_grid_export_allowed=False,
+        grid_bypass_power_kw=1.5,
+        data_fresh=True,
+        plan_safe=True,
+    )
+
+
+def _approved_config(**overrides):
+    values = {
+        "operating_mode": "control",
+        "control_enabled": True,
+        "commissioned": True,
+        "site_import_limit_kw": 18.4,
+        "approved_dynamic_site_import_limit_kw": 18.4,
+        "approved_ev_max_charge_kw": 7.6,
+    }
+    values.update(overrides)
+    return ControlConfig(**values)
+
+
+def test_regular_overnight_runtime_uses_dynamic_profile_and_legacy_fallback():
+    snapshot = _snapshot(off_peak=True)
+    state = regular_overnight_grid_supply(snapshot, _regular_plan(), _approved_config())
+    assert state.desired_charge_power_kw == 7.0
+    assert state.desired_min_soc_percent == 100.0
+    assert state.desired_battery_to_home_power_kw == 0.0
+    assert not state.desired_grid_export_allowed
+    legacy = regular_overnight_grid_supply(
+        snapshot,
+        _regular_plan(),
+        _approved_config(
+            site_import_limit_kw=14.5,
+            approved_dynamic_site_import_limit_kw=0.0,
+            approved_ev_max_charge_kw=0.0,
+        ),
+    )
+    assert legacy.desired_charge_power_kw == pytest.approx(4.65)
+
+
+def test_regular_overnight_runtime_stale_ev_and_overload_do_not_allow_charge():
+    stale = regular_overnight_grid_supply(
+        _snapshot(off_peak=True, ev_power_age_seconds=31.0),
+        _regular_plan(),
+        _approved_config(),
+    )
+    assert stale.desired_charge_power_kw == 0.0
+    assert stale.desired_min_soc_percent == 100.0
+    overload = regular_overnight_grid_supply(
+        _snapshot(off_peak=True, grid_import_kw=18.5),
+        _regular_plan(),
+        _approved_config(),
+    )
+    assert overload.desired_charge_power_kw == 0.0
+    assert overload.site_import_limit_exceeded
+
+
+def test_idle_connected_reserves_ramp_and_disconnected_requires_fresh_ct():
+    idle = _snapshot(
+        off_peak=True,
+        ev_charging=False,
+        ev_power_kw=0.0,
+        house_load_kw=5.0,
+        battery_power_kw=-5.0,
+        grid_import_kw=10.0,
+        ev_load_in_house_load=None,
+    )
+    state = regular_overnight_grid_supply(idle, _regular_plan(), _approved_config())
+    assert state.desired_charge_power_kw == pytest.approx(5.05)
+    assert _ceiling(replace(idle, ev_connected=False)) == 7.0
+    assert _ceiling(replace(idle, ev_connected=False, source_age_seconds={})) is None
+    assert _ceiling(_snapshot(ev_power_kw=8.0)) is None
+
+
+def test_invalid_approved_profile_cannot_fall_back_to_uncapped_charge():
+    assert shared_cheap_charge_kw(
+        _snapshot(),
+        requested_kw=7.0,
+        max_charge_kw=7.0,
+        site_limit_kw=18.4,
+        non_charge_demand_kw=9.1,
+        observed_grid_kw=14.1,
+        ev_active=True,
+        reserve_kw=0.75,
+        approved_site_limit_kw=18.0,
+        approved_ev_max_kw=7.6,
+    ) == 0.0
