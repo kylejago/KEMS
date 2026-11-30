@@ -258,8 +258,9 @@ def _subthreshold_paid_export_household_plan(
     """Convert a valid tiny paid export to household-only, not a release.
 
     A separate verified no-delivery latch may select local household use.
-    This is not permission to recover from missing telemetry or a proof lockout. The existing Self Use/floor
-    readback path must still succeed before claiming applied control.
+    This is not permission to recover from missing telemetry or a proof lockout.
+    The existing Self Use/floor readback path must still succeed before claiming
+    applied control.
     """
     target = _number(control.desired_battery_export_power_kw)
     bounded = _number(decision.force_discharge_power_kw)
@@ -1606,11 +1607,12 @@ class FoxESSControlBackend:
             and not snapshot.saving_session_active
             and not snapshot.tariff_stale_fields
         )
-        if cheap_period_confirmed or no_paid_export_mode:
-            if getattr(self, "_paid_export_no_delivery_blocked", False):
-                self._paid_export_no_delivery_blocked = False
-                self._paid_export_live_proven = False
-                await self._async_save()
+        if (cheap_period_confirmed or no_paid_export_mode) and getattr(
+            self, "_paid_export_no_delivery_blocked", False
+        ):
+            self._paid_export_no_delivery_blocked = False
+            self._paid_export_live_proven = False
+            await self._async_save()
         if (
             ordinary_delivery_window
             and decision.commands_permitted
@@ -1761,7 +1763,7 @@ class FoxESSControlBackend:
                 backend_available=decision.backend_available,
                 commands_permitted=False,
                 action="release",
-                reason="Paid export delivery failed; safe household fallback unavailable",
+                reason="Paid export delivery failed; safe fallback unavailable",
                 min_soc_on_grid_percent=decision.min_soc_on_grid_percent,
             )
 
