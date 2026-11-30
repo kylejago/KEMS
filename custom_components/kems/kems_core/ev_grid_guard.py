@@ -17,8 +17,8 @@ from .cheap_grid_policy import (
 )
 from .cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
-    limited_cheap_charge_kw,
     physical_source_age,
+    shared_cheap_charge_kw,
 )
 from .models import ControlConfig, ControlState, Snapshot
 
@@ -559,14 +559,18 @@ def regular_overnight_grid_supply(
                 site_import_limit_exceeded=True,
                 blocked_reason="Regular cheap-period replacement demand unverified",
             )
-    charge = limited_cheap_charge_kw(
-        0.0 if hold_only else max(control.desired_charge_power_kw, 0.0),
-        max(config.max_charge_kw, 0.0),
-        limit,
-        demand,
+    charge = shared_cheap_charge_kw(
+        snapshot,
+        requested_kw=0.0 if hold_only else max(control.desired_charge_power_kw, 0.0),
+        max_charge_kw=max(config.max_charge_kw, 0.0),
+        site_limit_kw=limit,
+        non_charge_demand_kw=demand,
         observed_grid_kw=grid,
         ev_active=ev_active,
         reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+        approved_site_limit_kw=config.approved_dynamic_site_import_limit_kw,
+        approved_ev_max_kw=config.approved_ev_max_charge_kw,
+        positive_is_discharge=config.battery_power_positive_is_discharge,
     )
     held = apply_verified_cheap_grid_hold(
         control, charge_kw=round(charge, 3), hold_authorised=True
@@ -830,18 +834,22 @@ def protect_live_cheap_ev(
         conservative_demand = balanced_hold_demand
     else:
         balanced_hold_demand = None
-    charge = limited_cheap_charge_kw(
-        (
+    charge = shared_cheap_charge_kw(
+        snapshot,
+        requested_kw=(
             0.0
             if observed_over_limit or balanced_hold_demand is not None
             else max(control.desired_charge_power_kw, 0.0)
         ),
-        max(config.max_charge_kw, 0.0),
-        limit,
-        conservative_demand,
+        max_charge_kw=max(config.max_charge_kw, 0.0),
+        site_limit_kw=limit,
+        non_charge_demand_kw=conservative_demand,
         observed_grid_kw=grid,
         ev_active=True,
         reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+        approved_site_limit_kw=config.approved_dynamic_site_import_limit_kw,
+        approved_ev_max_kw=config.approved_ev_max_charge_kw,
+        positive_is_discharge=config.battery_power_positive_is_discharge,
     )
     total = conservative_demand + charge
     # The reviewed cheap planner may have rejected its *uncapped* 7 kW

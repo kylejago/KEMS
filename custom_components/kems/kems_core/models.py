@@ -957,6 +957,9 @@ class ControlConfig:
     export_limit_kw: float = 7.0
     inverter_limit_kw: float = 7.0
     site_import_limit_kw: float | None = None
+    approved_dynamic_site_import_limit_kw: float = 0.0
+    approved_ev_max_charge_kw: float = 0.0
+    battery_power_positive_is_discharge: bool = True
 
 
 @dataclass(frozen=True, slots=True)

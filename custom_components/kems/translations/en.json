@@ -271,6 +271,8 @@
           "inverter_ac_limit_kw": "Inverter AC limit (kW)",
           "export_limit_kw": "KEMS maximum export (kW)",
           "site_import_limit_kw": "Site import limit (kW, 0 = not configured)",
+          "approved_dynamic_site_import_limit_kw": "Approved dynamic charging site limit (kW, 0 = disabled)",
+          "approved_ev_max_charge_kw": "Verified maximum EV charging demand (kW, 0 = disabled)",
           "charge_efficiency": "Charge efficiency (0.50-1.00)",
           "discharge_efficiency": "Discharge efficiency (0.50-1.00)",
           "battery_power_positive_is_discharge": "Positive battery power means discharge"
@@ -284,6 +286,8 @@
           "inverter_ac_limit_kw": "Combined simulated solar and battery AC output cannot exceed the revised Fox ESS KH7 7kW limit.",
           "export_limit_kw": "User-selected KEMS export ceiling. It may be lower than the FoxESS installer/current hardware limit. KEMS uses the lower effective ceiling and never widens the FoxESS limit.",
           "site_import_limit_kw": "Installer-confirmed whole-site import limit based on the main fuse and gateway configuration. This is separate from the KH7 7kW output limit; use 0 until confirmed.",
+          "approved_dynamic_site_import_limit_kw": "Leave 0 until the installation has been checked for the higher-capacity dynamic charging profile, including current and voltage constraints and independent load protection. This does not increase the configured site limit.",
+          "approved_ev_max_charge_kw": "Installer-verified maximum EV charging demand including possible ramp-up. Leave 0 until verified; this is required to remove the legacy fixed 5 kW battery cap.",
           "charge_efficiency": "Simulation assumption; the proposal does not guarantee conversion efficiency.",
           "discharge_efficiency": "Simulation assumption; the proposal does not guarantee conversion efficiency.",
           "battery_power_positive_is_discharge": "Controls how KEMS separates FoxESS battery charge and discharge totals. Leave enabled when positive power means battery discharge."

@@ -10,6 +10,8 @@ from typing import Any
 from .const import (
     CONF_ADDITIONAL_COSTS,
     CONF_ANNUAL_MAINTENANCE,
+    CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT,
+    CONF_APPROVED_EV_MAX_CHARGE,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_DEGRADATION,
     CONF_BATTERY_EXPORT_ENABLED,
@@ -298,6 +300,15 @@ class KEMSSettings:
                 inverter_limit_kw=max(float(values[CONF_INVERTER_LIMIT]), 0.1),
                 site_import_limit_kw=(
                     max(float(values[CONF_SITE_IMPORT_LIMIT]), 0.0) or None
+                ),
+                approved_dynamic_site_import_limit_kw=max(
+                    float(values[CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT]), 0.0
+                ),
+                approved_ev_max_charge_kw=max(
+                    float(values[CONF_APPROVED_EV_MAX_CHARGE]), 0.0
+                ),
+                battery_power_positive_is_discharge=bool(
+                    values[CONF_BATTERY_POWER_POSITIVE_IS_DISCHARGE]
                 ),
             ),
         )

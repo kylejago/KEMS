@@ -121,10 +121,11 @@ def qualified_dynamic_ev_charge_kw(
             for age in (grid_age, house_age, ev_age)
         )
         or battery is None
-        or membership is None
         or getattr(snapshot, "ev_connected", None) is not True
-        or getattr(snapshot, "ev_charging", None) is not True
-        or ev <= 0.25
+        or not (
+            (getattr(snapshot, "ev_charging", None) is True and ev > 0.25)
+            or (getattr(snapshot, "ev_charging", None) is False and ev <= 0.05)
+        )
         or stale
         & {"grid_import_kw", "house_load_kw", "battery_power_kw", "ev_power_kw"}
     ):
@@ -148,6 +149,8 @@ def qualified_dynamic_ev_charge_kw(
         measured_load = house
     elif membership is False:
         measured_load = house + ev
+    elif ev <= 0.05:
+        measured_load = house + ev
     else:
         return None
     # Use both independent load bounds. Subtract only measured battery
@@ -155,7 +158,7 @@ def qualified_dynamic_ev_charge_kw(
     base_demand = max(
         non_charge_demand_kw,
         measured_load,
-        grid - max(-power, 0.0),
+        grid + power,
     )
     prospective_demand = base_demand + max(maximum_ev_kw - ev, 0.0)
     return min(
@@ -167,6 +170,75 @@ def qualified_dynamic_ev_charge_kw(
             - max(reserve_kw, EV_CHEAP_GRID_IMPORT_RESERVE_KW),
             0.0,
         ),
+    )
+
+
+def shared_cheap_charge_kw(
+    snapshot: Any,
+    *,
+    requested_kw: float,
+    max_charge_kw: float,
+    site_limit_kw: float,
+    non_charge_demand_kw: float,
+    observed_grid_kw: float,
+    ev_active: bool,
+    reserve_kw: float,
+    approved_site_limit_kw: float = 0.0,
+    approved_ev_max_kw: float = 0.0,
+    positive_is_discharge: bool = True,
+) -> float:
+    """Keep the legacy ceiling unless a higher-capacity profile is approved.
+
+    All callers retain their tariff, protection and readback gates. Connected
+    idle EVs reserve their prospective draw before the first ramp. Missing
+    physical evidence never grants a higher-capacity charging setpoint.
+    """
+    profile_requested = (
+        site_limit_kw > 14.5
+        and isfinite(approved_site_limit_kw)
+        and approved_site_limit_kw > 14.5
+    )
+    if profile_requested:
+        if (
+            site_limit_kw > approved_site_limit_kw
+            or not isfinite(approved_ev_max_kw)
+            or approved_ev_max_kw <= 0.0
+        ):
+            return 0.0
+        if getattr(snapshot, "ev_connected", None) is not False or ev_active:
+            candidate = qualified_dynamic_ev_charge_kw(
+                snapshot,
+                requested_kw=requested_kw,
+                max_charge_kw=max_charge_kw,
+                site_limit_kw=site_limit_kw,
+                approved_site_limit_kw=approved_site_limit_kw,
+                maximum_ev_kw=approved_ev_max_kw,
+                non_charge_demand_kw=non_charge_demand_kw,
+                reserve_kw=reserve_kw,
+                positive_is_discharge=positive_is_discharge,
+            )
+            return candidate if candidate is not None else 0.0
+        # A disconnected EV must still have fresh zero-power evidence; an
+        # unknown or contradictory status must not enable higher import.
+        ev = _finite_number(getattr(snapshot, "ev_power_kw", None))
+        age = _finite_number(getattr(snapshot, "ev_power_age_seconds", None))
+        if (
+            ev is None
+            or not 0.0 <= ev <= 0.05
+            or age is None
+            or not 0.0 <= age <= 30.0
+            or getattr(snapshot, "ev_charging", None) is not False
+            or "ev_power_kw" in (getattr(snapshot, "stale_fields", ()) or ())
+        ):
+            return 0.0
+    return limited_cheap_charge_kw(
+        requested_kw,
+        max_charge_kw,
+        site_limit_kw,
+        non_charge_demand_kw,
+        observed_grid_kw=observed_grid_kw,
+        ev_active=ev_active,
+        reserve_kw=reserve_kw,
     )
 
 
