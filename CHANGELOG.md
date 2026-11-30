@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.273
+
+- Recover local household Self Use during restart-only commissioning WAIT with an exact prior proof, current balanced telemetry, verified opted-in Ohme pause and existing mode/floor readback. No new forced export or charge authority. Retain cheap-period, reward, emergency and physical-limit gates. Hardware validation remains required.
+
 ## 0.9.0-alpha9.272
 
 - Recover the ordinary paid-period idle Ohme/Back-up 100% rollback conflict using the existing opted-in bridge, two distinct fresh paused/zero-power observations and verified Self Use before the 10% household floor. Preserve rollback on genuine release; do not lower the floor on idle power alone. Reject infeasible paid export before writing MinSOC. Preserve existing cheap/reward controls and physical limits.
