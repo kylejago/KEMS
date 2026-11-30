@@ -197,33 +197,36 @@ def test_independent_recovery_retains_failed_original_window() -> None:
 
 def test_recovery_rejects_short_or_interrupted_clean_suffix() -> None:
     records = _recovery_records()
-    assert assess_foxess_telemetry_recovery(
-        records[:-1], expected_interval_seconds=30
-    ) is None
+    assert (
+        assess_foxess_telemetry_recovery(records[:-1], expected_interval_seconds=30)
+        is None
+    )
     for value in (None, float("nan"), float("inf")):
         records[-1].battery_soc = value
-        assert assess_foxess_telemetry_recovery(
-            records, expected_interval_seconds=30
-        ) is None
+        assert (
+            assess_foxess_telemetry_recovery(records, expected_interval_seconds=30)
+            is None
+        )
     records[-1].battery_soc = 50
     records[-1].stale_fields = ("grid_export_kw",)
-    assert assess_foxess_telemetry_recovery(
-        records, expected_interval_seconds=30
-    ) is None
+    assert (
+        assess_foxess_telemetry_recovery(records, expected_interval_seconds=30) is None
+    )
 
 
 def test_recovery_rejects_bad_timing_even_before_clean_suffix() -> None:
     for offset in (0, -30, 120):
         records = _recovery_records()
         records[1].timestamp = records[0].timestamp + timedelta(seconds=offset)
-        assert assess_foxess_telemetry_recovery(
-            records, expected_interval_seconds=30
-        ) is None
+        assert (
+            assess_foxess_telemetry_recovery(records, expected_interval_seconds=30)
+            is None
+        )
     records = _recovery_records()
     records[1].timestamp = None
-    assert assess_foxess_telemetry_recovery(
-        records, expected_interval_seconds=30
-    ) is None
+    assert (
+        assess_foxess_telemetry_recovery(records, expected_interval_seconds=30) is None
+    )
 
 
 def test_recovery_wiring_is_identity_and_live_evidence_gated() -> None:
