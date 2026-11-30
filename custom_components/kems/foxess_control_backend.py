@@ -20,6 +20,7 @@ from typing import Any
 from homeassistant.helpers.storage import Store
 from homeassistant.loader import async_get_integration
 
+from .commissioning_restart_proof import restart_household_ev_unplugged
 from .const import (
     CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED,
     DOMAIN,
@@ -1664,11 +1665,22 @@ class FoxESSControlBackend:
         # A captured external Back-up/100% baseline is rollback evidence,
         # not an active daytime target. Use the already opted-in pause
         # bridge earlier when it would otherwise prevent household supply.
+        high_rollback_baseline = bool(
+            self._previous_min_soc_on_grid == 100.0
+            and self._previous_work_mode in {"Back-up", "Self Use"}
+        )
         high_rollback_floor_recovery = bool(
             self._entry.options.get(CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED, False)
-            and _number(self._previous_min_soc_on_grid) is not None
-            and self._previous_min_soc_on_grid == 100.0
-            and self._previous_work_mode in {"Back-up", "Self Use"}
+            and high_rollback_baseline
+        )
+        restart_unplugged_proven = restart_household_ev_unplugged(
+            snapshot,
+            ev_connected=ev_connected,
+            ev_status=(
+                str(ev_status_state.state).strip().lower()
+                if ev_status_state is not None
+                else ""
+            ),
         )
         planned_discharge = None
         if decision.action == "force_discharge" and not {
@@ -1781,7 +1793,8 @@ class FoxESSControlBackend:
             and decision.reason
             == "Control-critical commissioning evidence is not ready"
             and restart_household_daytime_window_open()
-            and high_rollback_floor_recovery
+            and high_rollback_baseline
+            and (high_rollback_floor_recovery or restart_unplugged_proven)
             and not no_paid_export_mode
             and not cheap_period_confirmed
             and snapshot.off_peak is False
@@ -1801,7 +1814,8 @@ class FoxESSControlBackend:
             and not control.eps_critical
             and not control.site_import_limit_exceeded
             and not physical_grid_dispatch_blocked(snapshot)
-            and control.operating_reason == "agile_rolling_price_optimised"
+            and control.operating_reason
+            in {"agile_rolling_price_optimised", "agile_rolling_target_reached"}
             and minimum_min_soc_on_grid is not None
             and minimum_min_soc_on_grid <= 10.05
             and effective_export_limit_kw is not None
@@ -1897,8 +1911,10 @@ class FoxESSControlBackend:
         )
         restart_household_fallback = bool(
             restart_household_decision is not None
-            and bridge_paused_verified
-            and bridge_candidate
+            and (
+                restart_unplugged_proven
+                or (bridge_paused_verified and bridge_candidate)
+            )
             and restart_household_daytime_window_open()
         )
         if restart_household_fallback:
@@ -2978,6 +2994,8 @@ class FoxESSControlBackend:
                 delivery_fallback_requested and subthreshold_export_household_fallback
             ),
             "high_rollback_floor_recovery": high_rollback_floor_recovery,
+            "high_rollback_baseline": high_rollback_baseline,
+            "restart_household_ev_unplugged_proven": restart_unplugged_proven,
             "restart_household_fallback": restart_household_fallback,
             "restart_household_fallback_candidate": (
                 restart_household_decision is not None

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from custom_components.kems.commissioning_restart_proof import (
+    restart_household_ev_unplugged,
     restart_local_household_recovery_ready,
 )
 
@@ -80,8 +82,53 @@ def test_fallback_is_only_local_self_use_after_verified_charger_pause():
     assert "desired_battery_export_power_kw=0.0" in block
     assert "desired_grid_export_allowed=False" in block
     assert 'restart_household_decision.action == "self_use"' in block
-    assert "and bridge_paused_verified" in block
-    assert "and bridge_candidate" in block
+    assert "(bridge_paused_verified and bridge_candidate)" in block
+    assert "restart_unplugged_proven" in block
     assert "not cheap_period_confirmed" in block
     assert "not force_restore" in block
     assert "not physical_grid_dispatch_blocked(snapshot)" in block
+
+
+def _unplugged(**overrides):
+    values = {
+        "ev_connected": False,
+        "ev_charging": False,
+        "ev_power_kw": 0.0,
+        "ev_power_age_seconds": 5.0,
+        "stale_fields": (),
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def test_explicit_unplugged_recovery_needs_no_pause_bridge():
+    assert restart_household_ev_unplugged(
+        _unplugged(), ev_connected=False, ev_status="unplugged"
+    )
+    assert not restart_household_ev_unplugged(
+        _unplugged(), ev_connected=False, ev_status="unknown"
+    )
+    assert not restart_household_ev_unplugged(
+        _unplugged(), ev_connected=None, ev_status="unplugged"
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"ev_connected": True},
+        {"ev_connected": None},
+        {"ev_charging": True},
+        {"ev_charging": None},
+        {"ev_power_kw": 0.1},
+        {"ev_power_kw": float("nan")},
+        {"ev_power_kw": None},
+        {"ev_power_age_seconds": 61.0},
+        {"ev_power_age_seconds": -1.0},
+        {"stale_fields": ("ev_power_kw",)},
+    ],
+)
+def test_unplugged_restart_recovery_rejects_incomplete_evidence(overrides):
+    assert not restart_household_ev_unplugged(
+        _unplugged(**overrides), ev_connected=False, ev_status="unplugged"
+    )

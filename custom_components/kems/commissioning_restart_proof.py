@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 
 from homeassistant.helpers.storage import Store
@@ -104,6 +105,29 @@ def restart_local_household_recovery_ready(commissioning: Mapping[str, Any]) -> 
             or (check.get("status") == "WAIT" and check.get("key") in waiting)
             for check in required
         )
+    )
+
+
+def restart_household_ev_unplugged(
+    snapshot: Any, *, ev_connected: bool | None, ev_status: str
+) -> bool:
+    """Allow local recovery without a charger pause only with explicit proof."""
+    power = getattr(snapshot, "ev_power_kw", None)
+    age = getattr(snapshot, "ev_power_age_seconds", None)
+    return bool(
+        ev_connected is False
+        and getattr(snapshot, "ev_connected", None) is False
+        and ev_status in {"unplugged", "disconnected"}
+        and getattr(snapshot, "ev_charging", None) is False
+        and isinstance(power, (int, float))
+        and not isinstance(power, bool)
+        and isfinite(power)
+        and abs(power) <= 0.05
+        and isinstance(age, (int, float))
+        and not isinstance(age, bool)
+        and isfinite(age)
+        and 0.0 <= age <= 60.0
+        and "ev_power_kw" not in (getattr(snapshot, "stale_fields", ()) or ())
     )
 
 

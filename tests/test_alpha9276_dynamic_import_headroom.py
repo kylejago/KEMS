@@ -201,15 +201,18 @@ def test_idle_connected_reserves_ramp_and_disconnected_requires_fresh_ct():
 
 
 def test_invalid_approved_profile_cannot_fall_back_to_uncapped_charge():
-    assert shared_cheap_charge_kw(
-        _snapshot(),
-        requested_kw=7.0,
-        max_charge_kw=7.0,
-        site_limit_kw=18.4,
-        non_charge_demand_kw=9.1,
-        observed_grid_kw=14.1,
-        ev_active=True,
-        reserve_kw=0.75,
-        approved_site_limit_kw=18.0,
-        approved_ev_max_kw=7.6,
-    ) == 0.0
+    assert (
+        shared_cheap_charge_kw(
+            _snapshot(),
+            requested_kw=7.0,
+            max_charge_kw=7.0,
+            site_limit_kw=18.4,
+            non_charge_demand_kw=9.1,
+            observed_grid_kw=14.1,
+            ev_active=True,
+            reserve_kw=0.75,
+            approved_site_limit_kw=18.0,
+            approved_ev_max_kw=7.6,
+        )
+        == 0.0
+    )
