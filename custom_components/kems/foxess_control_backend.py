@@ -1630,9 +1630,10 @@ class FoxESSControlBackend:
             first_at = getattr(self, "_paid_export_no_delivery_first_at", None)
             if observed_at is None:
                 self._paid_export_no_delivery_first_at = None
-            elif first_at is None or not 0 <= (
-                observed_at - first_at
-            ).total_seconds() <= 180:
+            elif (
+                first_at is None
+                or not 0 <= (observed_at - first_at).total_seconds() <= 180
+            ):
                 self._paid_export_no_delivery_first_at = observed_at
             elif (observed_at - first_at).total_seconds() >= 30:
                 self._paid_export_no_delivery_blocked = True
