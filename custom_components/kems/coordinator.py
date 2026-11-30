@@ -2088,6 +2088,29 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 control=control,
                 snapshot=snapshot,
                 technical_ready=bool(commissioning.get("ready_for_control")),
+                # Only the three rebuilding session proofs may be WAIT.
+                # This is never full hardware commissioning or export authority.
+                restart_local_recovery_ready=bool(
+                    commissioning.get("restart_commissioning_proof_matches")
+                    and commissioning.get("restart_commissioning_live_power_balance", {}).get("ready")
+                    and commissioning.get("foxess_unit_contract", {}).get("ready")
+                    and commissioning.get("foxess_site_evidence_sources_ready")
+                    and commissioning.get("foxess_evidence_sources_ready")
+                    and commissioning.get("checks")
+                    and all(
+                        check.get("status") == "PASS"
+                        or (
+                            check.get("status") == "WAIT"
+                            and check.get("key") in {
+                                "foxess_telemetry_stability",
+                                "battery_power_direction",
+                                "foxess_power_balance",
+                            }
+                        )
+                        for check in commissioning["checks"]
+                        if check.get("required")
+                    )
+                ),
                 no_paid_export_mode=bool(simulation.no_export_mode_active),
                 cheap_period_confirmed=bool(snapshot.cheap_period_confirmed),
                 ev_hold_floor_percent=ev_hold_state.get("latched_min_soc_percent"),
