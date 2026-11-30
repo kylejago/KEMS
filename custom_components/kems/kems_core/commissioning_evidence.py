@@ -394,7 +394,6 @@ def assess_foxess_telemetry_stability(
     )
 
 
-
 def assess_foxess_telemetry_recovery(
     records: tuple[Any, ...] | list[Any],
     *,
@@ -417,6 +416,17 @@ def assess_foxess_telemetry_recovery(
     ):
         return None
     recent = list(records)[-60:]
+    timestamps = [getattr(record, "timestamp", None) for record in recent]
+    if any(
+        not isinstance(stamp, datetime) or stamp.utcoffset() is None
+        for stamp in timestamps
+    ):
+        return None
+    if any(
+        not 0 < (later - earlier).total_seconds() <= original.allowed_gap_seconds
+        for earlier, later in zip(timestamps, timestamps[1:], strict=False)
+    ):
+        return None
     required = set(FOXESS_REQUIRED_TELEMETRY_FIELDS)
     clean = []
     for record in reversed(recent):

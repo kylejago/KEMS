@@ -33,6 +33,7 @@ from .kems_core.commissioning_evidence import (
     BatteryDirectionObservation,
     assess_battery_power_direction,
     assess_foxess_power_balance,
+    assess_foxess_telemetry_recovery,
     assess_foxess_telemetry_stability,
     assess_foxess_unit_contract,
 )
@@ -898,12 +899,35 @@ def build_commissioning_snapshot(
         configured_positive_is_discharge=configured_positive_is_discharge,
     )
     restart_bridge_checks: list[str] = []
+    telemetry_recovery_payload: dict[str, Any] | None = None
     if (
         restart_proof_match
         and restart_live_evidence_consistent
         and commissioning_evidence_sources_ready
         and foxess_evidence_sources_ready
     ):
+        # The certificate alone still bridges WAIT only. An incomplete
+        # historical stability window requires independent new proof before
+        # restoring eligibility; retain the original diagnostic unchanged.
+        if (
+            telemetry_check["status"] == FAIL
+            and not solar_only_commissioning
+            and records
+            and records[-1].timestamp == data.snapshot.timestamp
+        ):
+            recovery = assess_foxess_telemetry_recovery(
+                records,
+                expected_interval_seconds=coordinator.settings.scan_interval_seconds,
+            )
+            if recovery is not None:
+                telemetry_recovery_payload = recovery.to_dict()
+                previous_detail = str(telemetry_check.get("detail") or "")
+                telemetry_check["status"] = PASS
+                telemetry_check["detail"] = (
+                    f"Independent recovery: {recovery.complete_samples} consecutive "
+                    "complete samples, matching prior proof and live balance; "
+                    f"original window: {previous_detail}"
+                )
         for check in (telemetry_check, battery_direction, power_balance_check):
             if check["status"] != WAIT:
                 continue
@@ -1200,6 +1224,7 @@ def build_commissioning_snapshot(
         "foxess_commissioning_session": session_metadata,
         "foxess_battery_direction_session": direction_session_metadata,
         "foxess_telemetry_stability": telemetry_evidence_payload,
+        "foxess_telemetry_recovery": telemetry_recovery_payload,
         "foxess_battery_direction_evidence": direction_evidence_payload,
         "foxess_power_balance": power_balance_evidence_payload,
         "fresh_foxess_telemetry_proof_ready": fresh_foxess_telemetry_proof_ready,
