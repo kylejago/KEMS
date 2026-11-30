@@ -66,6 +66,7 @@ def household_bridge_eligible(
     desired_export_kw: float | None,
     normal_reserve_percent: float | None,
     owned_paused_at_floor: bool = False,
+    high_rollback_floor_recovery: bool = False,
 ) -> bool:
     """Never lower the bus floor on a merely idle, unisolated charger."""
     ev_kw = _real_number(ev_power_kw)
@@ -94,6 +95,7 @@ def household_bridge_eligible(
         # independent post-pause mode and zero-power observations each scan.
         and (
             10.0 < soc <= reserve + _EARLY_PAUSE_MARGIN_PERCENT
+            or (high_rollback_floor_recovery and 10.0 < soc <= 100.0)
             or (owned_paused_at_floor and soc == 10.0)
         )
         and abs(reserve - 15.0) <= 0.05

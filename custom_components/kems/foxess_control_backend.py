@@ -211,6 +211,8 @@ def _subthreshold_paid_export_household_plan(
     ev_connected: bool | None,
     ev_status: str,
     minimum_min_soc: float | None,
+    high_rollback_floor_recovery: bool = False,
+    insufficient_ac_headroom: bool = False,
 ) -> Any:
     """Convert a valid tiny paid export to household-only, not a release.
 
@@ -222,14 +224,31 @@ def _subthreshold_paid_export_household_plan(
     bounded = _number(decision.force_discharge_power_kw)
     power = _number(snapshot.ev_power_kw)
     age = _number(snapshot.ev_power_age_seconds)
+    disconnected = bool(
+        ev_connected is False
+        and snapshot.ev_connected is False
+        and ev_status in {"unplugged", "disconnected"}
+    )
+    connected_recovery = bool(
+        high_rollback_floor_recovery
+        and ev_connected is True
+        and snapshot.ev_connected is True
+        and ev_status in {"plugged_in", "paused", "finished", "completed"}
+    )
     if not (
         ordinary_paid_period
         and decision.commands_permitted
         and decision.action == "force_discharge"
         and target is not None
-        and 0.001 < target < _PAID_EXPORT_MIN_GRID_EXPORT_KW
+        and isfinite(target)
+        and target > 0.001
         and bounded is not None
-        and 0.0 < bounded < _PAID_EXPORT_MIN_GRID_EXPORT_KW
+        and isfinite(bounded)
+        and bounded > 0.0
+        and (
+            (target < _PAID_EXPORT_MIN_GRID_EXPORT_KW and bounded < _PAID_EXPORT_MIN_GRID_EXPORT_KW)
+            or (connected_recovery and insufficient_ac_headroom)
+        )
         and control.data_fresh
         and control.plan_safe
         and control.grid_available
@@ -242,10 +261,8 @@ def _subthreshold_paid_export_household_plan(
         and not snapshot.stale_fields
         and not snapshot.tariff_stale_fields
         and not physical_grid_dispatch_blocked(snapshot)
-        and ev_connected is False
-        and snapshot.ev_connected is False
+        and (disconnected or connected_recovery)
         and snapshot.ev_charging is False
-        and ev_status in {"unplugged", "disconnected"}
         and power is not None
         and abs(power) <= 0.05
         and age is not None
@@ -264,7 +281,9 @@ def _subthreshold_paid_export_household_plan(
         desired_grid_export_allowed=False,
         desired_charge_power_kw=0.0,
         desired_ev_charging_allowed=False,
-        desired_min_soc_percent=10.0,
+        # Connected idle is NOT isolation. The existing verified pause
+        # bridge must prove isolation before the 10% floor is authorised.
+        desired_min_soc_percent=15.0 if connected_recovery else 10.0,
     )
 
 
@@ -1533,6 +1552,28 @@ class FoxESSControlBackend:
             else None
         )
         original_control = control
+        # A captured external Back-up/100% baseline is rollback evidence,
+        # not an active daytime target. Use the already opted-in pause
+        # bridge earlier when it would otherwise prevent household supply.
+        high_rollback_floor_recovery = bool(
+            self._entry.options.get(CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED, False)
+            and _number(self._previous_min_soc_on_grid) is not None
+            and self._previous_min_soc_on_grid > 15.05
+        )
+        planned_discharge = None
+        if decision.action == "force_discharge" and not {
+            "house_load_kw", "solar_power_kw"
+        } & set(snapshot.stale_fields):
+            planned_discharge = _bounded_paid_export_discharge_setpoint(
+                requested_grid_export_kw=decision.force_discharge_power_kw,
+                planned_total_discharge_kw=control.desired_total_discharge_power_kw,
+                observed_house_load_kw=snapshot.house_load_kw,
+                observed_solar_kw=snapshot.solar_power_kw,
+                max_discharge_kw=coordinator.settings.control.max_discharge_kw,
+                inverter_limit_kw=coordinator.settings.control.inverter_limit_kw,
+                effective_export_limit_kw=decision.export_power_limit_kw,
+                staging=not self._paid_export_live_proven,
+            )
         control = _subthreshold_paid_export_household_plan(
             control,
             snapshot,
@@ -1558,6 +1599,14 @@ class FoxESSControlBackend:
                 else ""
             ),
             minimum_min_soc=minimum_min_soc_on_grid,
+            high_rollback_floor_recovery=high_rollback_floor_recovery,
+            insufficient_ac_headroom=bool(
+                planned_discharge is None
+                and _number(snapshot.house_load_kw) is not None
+                and _number(snapshot.solar_power_kw) is not None
+                and _number(control.desired_total_discharge_power_kw) is not None
+                and _number(decision.export_power_limit_kw) is not None
+            ),
         )
         subthreshold_export_household_fallback = control is not original_control
         if subthreshold_export_household_fallback:
@@ -1622,6 +1671,7 @@ class FoxESSControlBackend:
             # At the 10% cutoff, only an already KEMS-owned charger pause may
             # stay eligible; async_prepare re-checks fresh physical proof.
             owned_paused_at_floor=self._ohme_idle_bridge.owned,
+            high_rollback_floor_recovery=high_rollback_floor_recovery,
         )
         bridge_paused_verified = await self._ohme_idle_bridge.async_prepare(
             snapshot=snapshot,
@@ -1837,6 +1887,7 @@ class FoxESSControlBackend:
                     and ev_connected is False
                     and snapshot.ev_connected is False
                 )
+                or (bridge_paused_verified and ev_connected is True)
                 or (
                     str(ev_status_state.state).strip().lower()
                     in {"finished", "completed"}
@@ -2120,11 +2171,14 @@ class FoxESSControlBackend:
                         soc_for_house_floor = _number(snapshot.battery_soc)
                         household_floor_authorised = bool(
                             soc_for_house_floor is not None
-                            and soc_for_house_floor
-                            <= float(
-                                coordinator.settings.control.normal_reserve_percent
+                            and (
+                                high_rollback_floor_recovery
+                                or soc_for_house_floor
+                                <= float(
+                                    coordinator.settings.control.normal_reserve_percent
+                                )
+                                + 0.5
                             )
-                            + 0.5
                         )
                     # Finished is a real non-charging state, not unknown.
                     # Apply the active daytime reserve without modifying the
@@ -2316,6 +2370,17 @@ class FoxESSControlBackend:
                             min_soc_ok = await self._async_wait_number(
                                 entities, "min_soc_on_grid", 15.0, tolerance=0.05
                             )
+                    elif (
+                        decision.action == "force_discharge"
+                        and planned_discharge is None
+                    ):
+                        # Reject an infeasible export before touching MinSOC.
+                        # Do not write 15% only to immediately roll back to 100%.
+                        min_soc_ok = False
+                        self._last_write_result = (
+                            "Paid export held: insufficient verified physical "
+                            "headroom for net grid-export direction proof"
+                        )
                     elif effective_min_soc is None:
                         self._last_write_result = (
                             "Cannot preserve pre-KEMS Min SoC-on-grid "
@@ -2680,6 +2745,7 @@ class FoxESSControlBackend:
             self._paid_export_last_physical_at = None
 
         payload = {
+            "high_rollback_floor_recovery": high_rollback_floor_recovery,
             "subthreshold_export_household_fallback": (
                 subthreshold_export_household_fallback
             ),
