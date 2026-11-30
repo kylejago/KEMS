@@ -26,7 +26,10 @@ from .agile_history_backfill import AgileHistoryBackfill
 from .agile_smart_export_runtime import EfficientAgileSmartExportManager
 from .collector import Collector
 from .commissioning import build_commissioning_snapshot
-from .commissioning_restart_proof import CommissioningRestartProof
+from .commissioning_restart_proof import (
+    CommissioningRestartProof,
+    restart_local_household_recovery_ready,
+)
 from .const import CONF_DETAILED_COMPARISONS_ENABLED, NAME
 from .entity_discovery import SourceValidationResult
 from .ev_charge_trace import EVChargeTraceRecorder
@@ -2088,28 +2091,8 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 control=control,
                 snapshot=snapshot,
                 technical_ready=bool(commissioning.get("ready_for_control")),
-                # Only the three rebuilding session proofs may be WAIT.
-                # This is never full hardware commissioning or export authority.
-                restart_local_recovery_ready=bool(
-                    commissioning.get("restart_commissioning_proof_matches")
-                    and commissioning.get("restart_commissioning_live_power_balance", {}).get("ready")
-                    and commissioning.get("foxess_unit_contract", {}).get("ready")
-                    and commissioning.get("foxess_site_evidence_sources_ready")
-                    and commissioning.get("foxess_evidence_sources_ready")
-                    and commissioning.get("checks")
-                    and all(
-                        check.get("status") == "PASS"
-                        or (
-                            check.get("status") == "WAIT"
-                            and check.get("key") in {
-                                "foxess_telemetry_stability",
-                                "battery_power_direction",
-                                "foxess_power_balance",
-                            }
-                        )
-                        for check in commissioning["checks"]
-                        if check.get("required")
-                    )
+                restart_local_recovery_ready=restart_local_household_recovery_ready(
+                    commissioning
                 ),
                 no_paid_export_mode=bool(simulation.no_export_mode_active),
                 cheap_period_confirmed=bool(snapshot.cheap_period_confirmed),
