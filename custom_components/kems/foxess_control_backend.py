@@ -131,6 +131,46 @@ def _paid_export_physical_observed_at(snapshot: Any) -> datetime | None:
     return captured - timedelta(seconds=max(readings))
 
 
+def _paid_export_no_delivery_observed_at(
+    snapshot: Any, *, positive_is_discharge: bool
+) -> datetime | None:
+    """Prove household import with absent battery delivery, not net-export lag."""
+    captured = getattr(snapshot, "timestamp", None)
+    ages = getattr(snapshot, "source_age_seconds", None)
+    if (
+        not isinstance(captured, datetime)
+        or captured.tzinfo is None
+        or not isinstance(ages, dict)
+        or getattr(snapshot, "stale_fields", ())
+    ):
+        return None
+    keys = ("battery_power_kw", "grid_import_kw", "house_load_kw")
+    readings = [_number(ages.get(key)) for key in keys]
+    if any(age is None or not isfinite(age) or not 0 <= age <= 60 for age in readings):
+        return None
+    battery, grid, house, solar, export = (
+        _number(getattr(snapshot, key, None))
+        for key in (*keys, "solar_power_kw", "grid_export_kw")
+    )
+    if any(
+        value is None or not isfinite(value)
+        for value in (battery, grid, house, solar, export)
+    ):
+        return None
+    if not positive_is_discharge:
+        battery = -battery
+    if not (
+        abs(battery) <= 0.05
+        and 0 <= solar <= 0.05
+        and 0 <= export <= 0.05
+        and house >= 0.3
+        and grid >= 0.3
+        and abs(grid - house) <= 0.15
+    ):
+        return None
+    return captured - timedelta(seconds=max(readings))
+
+
 def _bounded_paid_export_discharge_setpoint(
     *,
     requested_grid_export_kw: object,
@@ -213,12 +253,14 @@ def _subthreshold_paid_export_household_plan(
     minimum_min_soc: float | None,
     high_rollback_floor_recovery: bool = False,
     insufficient_ac_headroom: bool = False,
+    verified_no_delivery: bool = False,
 ) -> Any:
     """Convert a valid tiny paid export to household-only, not a release.
 
-    This is not permission to recover from missing telemetry, an export
-    proof lockout, or a hardware failure. The existing Self Use/floor
-    readback path must still succeed before claiming applied control.
+    A separate verified no-delivery latch may select local household use.
+    This is not permission to recover from missing telemetry or a proof lockout.
+    The existing Self Use/floor readback path must still succeed before claiming
+    applied control.
     """
     target = _number(control.desired_battery_export_power_kw)
     bounded = _number(decision.force_discharge_power_kw)
@@ -251,6 +293,7 @@ def _subthreshold_paid_export_household_plan(
                 and bounded < _PAID_EXPORT_MIN_GRID_EXPORT_KW
             )
             or (connected_recovery and insufficient_ac_headroom)
+            or verified_no_delivery
         )
         and control.data_fresh
         and control.plan_safe
@@ -555,6 +598,8 @@ class FoxESSControlBackend:
         self._paid_export_last_physical_at: datetime | None = None
         self._paid_export_stage_failures = 0
         self._paid_export_stage_blocked = False
+        self._paid_export_no_delivery_blocked = False
+        self._paid_export_no_delivery_first_at: datetime | None = None
         self._paid_export_stage_reason: str | None = None
         self._last_applied_action: str | None = None
         self._last_verified_min_soc_on_grid: float | None = None
@@ -630,6 +675,9 @@ class FoxESSControlBackend:
             self._paid_export_stage_blocked = bool(
                 data.get("paid_export_stage_blocked", False)
             )
+            self._paid_export_no_delivery_blocked = bool(
+                data.get("paid_export_no_delivery_blocked", False)
+            )
             stage_reason = data.get("paid_export_stage_reason")
             self._paid_export_stage_reason = str(stage_reason) if stage_reason else None
             # Alpha9.107 corrects the proof's AC-interface power basis and
@@ -674,6 +722,9 @@ class FoxESSControlBackend:
                 "paid_export_proof_protocol": _PAID_EXPORT_PROOF_PROTOCOL,
                 "paid_export_stage_blocked": self._paid_export_stage_blocked,
                 "paid_export_stage_reason": self._paid_export_stage_reason,
+                "paid_export_no_delivery_blocked": bool(
+                    getattr(self, "_paid_export_no_delivery_blocked", False)
+                ),
                 "last_applied_action": self._last_applied_action,
                 "last_verified_min_soc_on_grid": (self._last_verified_min_soc_on_grid),
                 "last_verified_min_soc_at": self._last_verified_min_soc_at,
@@ -1538,6 +1589,68 @@ class FoxESSControlBackend:
                 min_soc_on_grid_percent=decision.min_soc_on_grid_percent,
             )
 
+        # A separate delivery watchdog also observes already-proven exports.
+        # Never turn a repeated zero CT reading into a hardware-failure latch.
+        # Require two distinct coherent readings spanning 30–180 seconds.
+        ordinary_delivery_window = bool(
+            not no_paid_export_mode
+            and not cheap_period_confirmed
+            and not commissioning_export_test
+            and not force_restore
+            and not power_down_export_authorised
+            and not happy_hour_charge_authorised
+            and not happy_hour_house_grid_hold_authorised
+            and not hold_only_ev_active
+            and not ev_hold_source_grace_active
+            and ev_hold_floor_percent is None
+            and snapshot.off_peak is False
+            and not snapshot.saving_session_active
+            and not snapshot.tariff_stale_fields
+        )
+        if (cheap_period_confirmed or no_paid_export_mode) and getattr(
+            self, "_paid_export_no_delivery_blocked", False
+        ):
+            self._paid_export_no_delivery_blocked = False
+            self._paid_export_live_proven = False
+            await self._async_save()
+        if (
+            ordinary_delivery_window
+            and decision.commands_permitted
+            and decision.action == "force_discharge"
+            and self._owned
+            and self._last_applied_action == "force_discharge"
+            and (entities.get("work_mode") or {}).get("normalised_observation")
+            == "Force Discharge"
+            and not getattr(self, "_paid_export_no_delivery_blocked", False)
+        ):
+            observed_at = _paid_export_no_delivery_observed_at(
+                snapshot,
+                positive_is_discharge=bool(
+                    coordinator.settings.control.battery_power_positive_is_discharge
+                ),
+            )
+            first_at = getattr(self, "_paid_export_no_delivery_first_at", None)
+            if observed_at is None:
+                self._paid_export_no_delivery_first_at = None
+            elif (
+                first_at is None
+                or not 0 <= (observed_at - first_at).total_seconds() <= 180
+            ):
+                self._paid_export_no_delivery_first_at = observed_at
+            elif (observed_at - first_at).total_seconds() >= 30:
+                self._paid_export_no_delivery_blocked = True
+                self._paid_export_live_proven = False
+                self._paid_export_no_delivery_first_at = None
+                await self._async_save()
+        else:
+            self._paid_export_no_delivery_first_at = None
+        delivery_fallback_requested = bool(
+            ordinary_delivery_window
+            and decision.commands_permitted
+            and decision.action == "force_discharge"
+            and getattr(self, "_paid_export_no_delivery_blocked", False)
+        )
+
         if force_restore:
             decision = FoxESSControlDecision(
                 backend_available=decision.backend_available,
@@ -1606,6 +1719,7 @@ class FoxESSControlBackend:
             ),
             minimum_min_soc=minimum_min_soc_on_grid,
             high_rollback_floor_recovery=high_rollback_floor_recovery,
+            verified_no_delivery=delivery_fallback_requested,
             insufficient_ac_headroom=bool(
                 planned_discharge is None
                 and all(
@@ -1642,6 +1756,15 @@ class FoxESSControlBackend:
                 ),
                 emergency_stop=bool(coordinator.settings.control.emergency_stop),
                 effective_export_limit_kw=effective_export_limit_kw,
+            )
+
+        if delivery_fallback_requested and not subthreshold_export_household_fallback:
+            decision = FoxESSControlDecision(
+                backend_available=decision.backend_available,
+                commands_permitted=False,
+                action="release",
+                reason="Paid export delivery failed; safe fallback unavailable",
+                min_soc_on_grid_percent=decision.min_soc_on_grid_percent,
             )
 
         # A matching prior proof with fresh balanced telemetry permits only
@@ -2856,6 +2979,12 @@ class FoxESSControlBackend:
             self._paid_export_last_physical_at = None
 
         payload = {
+            "paid_export_no_delivery_blocked": bool(
+                getattr(self, "_paid_export_no_delivery_blocked", False)
+            ),
+            "paid_export_no_delivery_fallback": bool(
+                delivery_fallback_requested and subthreshold_export_household_fallback
+            ),
             "high_rollback_floor_recovery": high_rollback_floor_recovery,
             "restart_household_fallback": restart_household_fallback,
             "restart_household_fallback_candidate": (

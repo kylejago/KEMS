@@ -446,8 +446,8 @@ def test_release_metadata_pin():
     bundle = json.loads(
         (ROOT / "release" / "kems-bundle.template.json").read_text(encoding="utf-8")
     )
-    assert manifest["version"] == "0.9.0-alpha9.273"
-    assert bundle["maintenance"]["reason"].startswith("Alpha9.273:")
+    assert manifest["version"] == "0.9.0-alpha9.274"
+    assert bundle["maintenance"]["reason"].startswith("Alpha9.274:")
 
 
 def test_high_rollback_floor_can_prearm_existing_opt_in_bridge():
