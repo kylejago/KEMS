@@ -73,6 +73,40 @@ def restart_proof_matches(
     )
 
 
+def restart_local_household_recovery_ready(commissioning: Mapping[str, Any]) -> bool:
+    """Permit consideration of isolated local Self Use, not forced dispatch."""
+    waiting = {
+        "foxess_telemetry_stability",
+        "battery_power_direction",
+        "foxess_power_balance",
+    }
+    balance = commissioning.get("restart_commissioning_live_power_balance")
+    units = commissioning.get("foxess_unit_contract")
+    checks = commissioning.get("checks")
+    if not (
+        commissioning.get("restart_commissioning_proof_matches") is True
+        and isinstance(balance, Mapping)
+        and balance.get("ready") is True
+        and isinstance(units, Mapping)
+        and units.get("ready") is True
+        and commissioning.get("foxess_site_evidence_sources_ready") is True
+        and commissioning.get("foxess_evidence_sources_ready") is True
+        and isinstance(checks, list)
+        and checks
+        and all(isinstance(check, Mapping) for check in checks)
+    ):
+        return False
+    required = [check for check in checks if check.get("required") is True]
+    return bool(
+        waiting <= {check.get("key") for check in required}
+        and all(
+            check.get("status") == "PASS"
+            or (check.get("status") == "WAIT" and check.get("key") in waiting)
+            for check in required
+        )
+    )
+
+
 class CommissioningRestartProof:
     """Persist only the identity of a fully proven FoxESS commissioning session."""
 
