@@ -1395,8 +1395,7 @@ class FoxESSControlBackend:
             soc_state = self._hass.states.get(min_soc_entity)
             restored_soc = _number(soc_state.state if soc_state is not None else None)
             soc_verified = bool(
-                restored_soc is not None
-                and abs(restored_soc - target_floor) <= 0.05
+                restored_soc is not None and abs(restored_soc - target_floor) <= 0.05
             )
         if operational_household and not (mode_verified and soc_verified):
             return False
