@@ -467,3 +467,120 @@ def test_temporary_authority_loss_retains_verified_paid_idle_floor(rig):
         assert hw.values["select.work_mode"].state == "Back-up"
 
     asyncio.run(exercise())
+
+
+def _household_rollback_rig(rig):
+    hw, controller, coordinator, snapshot, plan = rig
+    now = datetime.now(UTC)
+    for key in ("select.work_mode", "sensor.work_mode"):
+        hw.values[key].state = "Self Use"
+    for key in ("number.min_soc_on_grid", "sensor.min_soc_on_grid"):
+        hw.values[key].state = "10.0"
+    hw.values["sensor.min_soc_on_grid"].last_reported = now
+    hw.values["sensor.ev_status"].last_reported = now
+    controller._last_applied_action = "self_use"
+    snapshot = replace(
+        snapshot,
+        timestamp=now,
+        source_age_seconds={**snapshot.source_age_seconds, "grid_export_kw": 5.0},
+    )
+    plan = replace(
+        plan,
+        desired_work_mode="Self Use",
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=0.0,
+        desired_grid_export_allowed=False,
+    )
+    return hw, controller, coordinator, snapshot, plan
+
+
+def test_operational_rollback_is_persisted_separately_and_retained(rig):
+    hw, controller, _, snapshot, plan = _household_rollback_rig(rig)
+
+    async def exercise():
+        first = await _update(rig, snapshot=snapshot, control=plan)
+        assert first["operational_rollback_currently_qualified"]
+        assert first["operational_rollback_min_soc_on_grid"] == 10.0
+        assert first["external_rollback_min_soc_on_grid"] == 100.0
+        assert first["external_rollback_work_mode"] == "Back-up"
+        assert first["operational_rollback_verified_at"]
+        stored = controller._store.async_save.call_args.args[0]
+        assert stored["operational_rollback"]["min_soc_on_grid"] == 10.0
+        assert stored["previous_min_soc_on_grid"] == 100.0
+
+        before = list(hw.calls)
+        result = await _update(
+            rig, snapshot=snapshot, control=plan, technical_ready=False
+        )
+        assert result["operational_rollback_retained_without_writes"]
+        assert not result["commands_permitted"]
+        assert result["owned_by_kems"]
+        assert hw.calls == before
+        assert controller._ohme_idle_bridge.async_restore_if_safe.call_args.kwargs[
+            "keep_paused"
+        ]
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "loss",
+    ["stale_floor", "stale_ev", "plugged", "unknown", "cheap", "emergency", "event"],
+)
+def test_operational_rollback_does_not_bypass_protection(rig, loss):
+    hw, controller, coordinator, snapshot, plan = _household_rollback_rig(rig)
+    entities = hw.shadow()["entity_binding"]["entities"]
+    ordinary_window = True
+    ev_connected = False
+    if loss == "stale_floor":
+        hw.values["sensor.min_soc_on_grid"].last_reported -= timedelta(minutes=2)
+    elif loss == "stale_ev":
+        hw.values["sensor.ev_status"].last_reported -= timedelta(minutes=2)
+    elif loss == "plugged":
+        hw.values["sensor.ev_status"].state = "plugged_in"
+        ev_connected = True
+        snapshot = replace(snapshot, ev_connected=True)
+    elif loss == "unknown":
+        hw.values["sensor.ev_status"].state = "unavailable"
+    elif loss == "cheap":
+        snapshot = replace(snapshot, off_peak=True)
+    elif loss == "emergency":
+        coordinator.settings.control = replace(
+            coordinator.settings.control, emergency_stop=True
+        )
+    else:
+        ordinary_window = False
+    assert not controller._qualified_household_rollback(
+        entities,
+        coordinator,
+        plan,
+        snapshot,
+        ordinary_window=ordinary_window,
+        ev_connected=ev_connected,
+    )
+
+
+def test_normal_core_stop_preserves_verified_household_and_external_snapshot(rig):
+    hw, controller, coordinator, snapshot, plan = _household_rollback_rig(rig)
+    coordinator.data = SimpleNamespace(snapshot=snapshot, control=plan)
+
+    async def exercise():
+        first = await _update(rig, snapshot=snapshot, control=plan)
+        assert first["operational_rollback_currently_qualified"]
+        hw.hass.is_stopping = True
+        await controller.async_shutdown(coordinator)
+        assert controller.status["shutdown_operational_household_retained"]
+        assert controller._owned
+        assert controller._previous_min_soc_on_grid == 100.0
+        assert hw.values["sensor.min_soc_on_grid"].state == "10.0"
+        assert hw.values["select.work_mode"].state == "Self Use"
+        assert all(call[3] not in (100.0, "Back-up") for call in hw.calls)
+
+        # Explicit unload, rather than Core stop, uses the external baseline.
+        hw.hass.is_stopping = False
+        await controller.async_shutdown(coordinator)
+        assert not controller.status["shutdown_operational_household_retained"]
+        assert hw.values["sensor.min_soc_on_grid"].state == "100.0"
+        assert hw.values["select.work_mode"].state == "Back-up"
+
+    asyncio.run(exercise())
