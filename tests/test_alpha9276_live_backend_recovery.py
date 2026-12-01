@@ -267,3 +267,75 @@ def test_real_backend_watchdog_requires_separate_physical_samples(rig):
     assert recovered["household_only_floor_verified"]
     assert recovered["decision_action"] == "self_use"
     assert hw.values["number.min_soc_on_grid"].state == "10.0"
+
+
+def test_resume_requires_independent_register_binding(rig):
+    hw, controller, _, _, _ = rig
+    entities = hw.shadow()["entity_binding"]["entities"]
+    assert controller._independent_floor_readback_entity_id(entities) == (
+        "sensor.min_soc_on_grid"
+    )
+    for changes in (
+        {"readback_entity_id": None},
+        {"readback_entity_id": "number.min_soc_on_grid"},
+        {"observation_source": "command_entity"},
+        {"status": "WAIT"},
+    ):
+        candidate = {"min_soc_on_grid": {**entities["min_soc_on_grid"], **changes}}
+        assert controller._independent_floor_readback_entity_id(candidate) is None
+
+    asyncio.run(_update(rig))
+    resume = controller._ohme_idle_bridge.async_restore_if_safe.call_args.kwargs
+    assert resume["min_soc_entity"] == "sensor.min_soc_on_grid"
+
+
+def test_shutdown_resume_also_uses_independent_register(rig):
+    _, controller, coordinator, snapshot, plan = rig
+    controller._owned = False
+    coordinator.data = SimpleNamespace(snapshot=snapshot, control=plan)
+    asyncio.run(controller.async_shutdown(coordinator))
+    resume = controller._ohme_idle_bridge.async_restore_if_safe.call_args.kwargs
+    assert resume["min_soc_entity"] == "sensor.min_soc_on_grid"
+
+
+def test_daytime_15_percent_delayed_readback_never_restores_backup(rig):
+    hw, controller, _, snapshot, plan = rig
+    hw.values["sensor.ev_status"].state = "finished"
+    hw.values["select.work_mode"].state = "Self Use"
+    hw.values["sensor.work_mode"].state = "Self Use"
+    hw.values["number.min_soc_on_grid"].state = "15.0"
+    hw.values["sensor.min_soc_on_grid"].state = "100.0"
+    controller._last_applied_action = "self_use"
+    snapshot = replace(snapshot, battery_soc=92.0, ev_connected=True)
+    plan = replace(
+        plan,
+        desired_work_mode="Self Use",
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=1.319,
+        desired_grid_export_allowed=False,
+    )
+
+    async def delayed(domain, service, payload, *, blocking):
+        if payload["entity_id"] == "number.min_soc_on_grid":
+            hw.calls.append((domain, service, payload["entity_id"], payload["value"]))
+            return
+        await hw.call(domain, service, payload, blocking=blocking)
+
+    async def exercise():
+        hw.hass.services.async_call = delayed
+        first = await _update(rig, snapshot=snapshot, control=plan, ev_connected=True)
+        assert first["daytime_reserve_readback_pending"]
+        assert first["owned_by_kems"]
+        assert hw.values["sensor.min_soc_on_grid"].state == "100.0"
+        hw.hass.services.async_call = hw.call
+        second = await _update(rig, snapshot=snapshot, control=plan, ev_connected=True)
+        assert second["commands_permitted"]
+        assert not second["daytime_reserve_readback_pending"]
+        assert hw.values["sensor.min_soc_on_grid"].state == "15.0"
+
+    asyncio.run(exercise())
+    assert [call[3] for call in hw.calls if call[2] == "number.min_soc_on_grid"] == [
+        15.0,
+        15.0,
+    ]
+    assert all(call[3] != "Back-up" for call in hw.calls)

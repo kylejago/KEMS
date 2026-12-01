@@ -1,0 +1,23 @@
+# Alpha9.277 MinSOC authority audit (draft)
+
+Reviewed released source at 54d1c160f75603bda7e3456f028ce42a1b2c1653, 1 December 2026. Current release remains alpha9.276. This is a targeted control audit, not a claim that every repository file has been reviewed.
+
+## Confirmed field evidence
+
+07:13 diagnostic shows actual 6 W import, 944 W battery discharge, Self Use, 15% active floor, and a preserved Back-up/100% rollback baseline. Ohme finished at zero power but charge-mode entity unavailable. The earlier 05:57 regression occurred when Smart Charge returned with stale idle-bridge ownership; normal Self Use reselected the rollback floor. The new stale ownership reconciliation has not been physically exercised by this diagnostic.
+
+## Source findings
+
+- `kems_core/control_write_authority.py:resolve_live_min_soc_on_grid`: ordinary paid Self Use without explicit local/paused/finished authority still returns the captured external MinSOC. This is the core unresolved authority conflation. A 100% stored baseline is not a normal daytime target.
+- `foxess_control_backend.py:_async_restore`, `async_shutdown`, and the active update release/failure branches: genuine release and temporary loss of authority share restoration machinery. Distinguish explicit relinquishment/emergency from an ordinary safe policy transition without inventing a hardware grant. Preserve genuine external baseline.
+- `foxess_control_backend.py:async_update`: normal daytime 15% readback failures previously replayed rollback, and an optimistic number state could skip a needed retry. Draft keeps verified Self Use ownership on pending reserve readback and retries against independent register.
+- `foxess_control_backend.py:async_update/async_shutdown` passed writable MinSOC echo to Ohme resume. Draft supplies only uniquely bound independent sensor; no sensor means no resume proof. Bridge freshness and SOC checks remain mandatory.
+- `ohme_idle_household_bridge.py`: stale ownership reconciliation requires mode, zero-power and safe floor evidence. Unavailable mode remains a blocker. `happy_hour_ohme_control.py` is a separate charger command owner; audit arbitration and restore handoffs.
+- `ev_grid_guard.py`, `ev_grid_hold_session.py`, `cheap_grid_policy.py`, `happy_hour_budget.py`: retain explicit cheap/EV hold policies and site limits. A whole-house bus cannot guarantee independent EV/house allocation from zero power alone.
+
+## Required acceptance before release
+
+1. One explicit active floor intent per scan: normal household, paid export, whole-house cheap, event hold, EV-only protection, uncertainty or genuine relinquishment. Only explicit genuine release may restore external rollback; do not globally substitute 10% for 100%.
+2. Uncertain plugged-in EV needs verified pause or proven bounded hold, not automatic replay of external Back-up/100%. Need fresh independent hardware evidence, actual load protection, bounded retries and explicit private fault reporting; avoid upward SOC ratcheting and paid battery replenishment. Unavailable mode must not be interpreted as verified pause. Preserve user's EV-only tariff and overnight behavior.
+3. Audit all hardware write paths, startup/unload, transient readback delay, manual override, source loss and recovery, 05:30 exit, Happy Hour, Power Down, grid outage. Include real backend sequences and independent command/register divergence. No claims of full physical prevention from unit tests.
+4. Preserve 15% export floor, 10% household floor, 7 kW export, installed 14.5 kW import and separately approved higher-capacity profile. No release until exact-head checks and reviewed changes. 

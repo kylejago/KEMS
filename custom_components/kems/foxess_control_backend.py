@@ -770,6 +770,27 @@ class FoxESSControlBackend:
         observed = item.get("readback_entity_id") or item.get("entity_id")
         return str(observed) if observed else None
 
+    @staticmethod
+    def _independent_floor_readback_entity_id(
+        entities: dict[str, Any],
+    ) -> str | None:
+        """A writable command echo cannot prove battery protection for Ohme."""
+        item = entities.get("min_soc_on_grid")
+        if (
+            not isinstance(item, dict)
+            or item.get("status") != "PASS"
+            or item.get("observation_source") != "sensor_readback"
+        ):
+            return None
+        readback = item.get("readback_entity_id")
+        if (
+            not isinstance(readback, str)
+            or not readback.startswith("sensor.")
+            or readback == item.get("entity_id")
+        ):
+            return None
+        return readback
+
     async def _async_wait_number(
         self,
         entities: dict[str, Any],
@@ -1308,8 +1329,8 @@ class FoxESSControlBackend:
                 coordinator,
                 control_override=coordinator.data.control,
             )
-            min_soc_entity = self._entity_id(
-                self._binding_entities(shadow), "min_soc_on_grid"
+            min_soc_entity = self._independent_floor_readback_entity_id(
+                self._binding_entities(shadow)
             )
             await self._ohme_idle_bridge.async_restore_if_safe(
                 keep_paused=keep_paused,
@@ -1325,7 +1346,7 @@ class FoxESSControlBackend:
                 control_override=coordinator.data.control,
             )
             entities = self._binding_entities(shadow)
-            min_soc_entity = self._entity_id(entities, "min_soc_on_grid")
+            min_soc_entity = self._independent_floor_readback_entity_id(entities)
             restored = await self._async_restore(
                 entities,
                 writes,
@@ -1443,6 +1464,7 @@ class FoxESSControlBackend:
             else None
         )
         min_soc_entity_id = self._entity_id(entities, "min_soc_on_grid")
+        independent_floor_entity = self._independent_floor_readback_entity_id(entities)
         min_soc_state = (
             self._hass.states.get(min_soc_entity_id) if min_soc_entity_id else None
         )
@@ -1926,13 +1948,7 @@ class FoxESSControlBackend:
             ev_status_entity=getattr(coordinator.entities, "ev_status", None),
             ev_power_entity=getattr(coordinator.entities, "ev_power_kw", None),
             safe_rearm_floor_entity=(
-                self._observation_entity_id(entities, "min_soc_on_grid")
-                if high_rollback_floor_recovery
-                and isinstance(min_soc_item, dict)
-                and min_soc_item.get("observation_source") == "sensor_readback"
-                and min_soc_item.get("readback_entity_id")
-                and min_soc_item.get("readback_entity_id") != min_soc_entity_id
-                else None
+                independent_floor_entity if high_rollback_floor_recovery else None
             ),
         )
         restart_household_fallback = bool(
@@ -1961,6 +1977,9 @@ class FoxESSControlBackend:
         expired_regular_window = regular_window_expired()
         household_floor_authorised = False
         regular_daytime_floor_authorised = False
+        daytime_reserve_transition = False
+        daytime_reserve_mode_verified = False
+        daytime_reserve_readback_pending = False
         ev_restart_floor_target: float | None = None
         ev_restart_floor_verified = False
         household_floor_transition = False
@@ -2621,22 +2640,49 @@ class FoxESSControlBackend:
                                         "confirm 10%; retry in 120 seconds"
                                     )
                     elif regular_daytime_floor_authorised and effective_min_soc == 15.0:
-                        # Do not lower even the normal reserve while the
-                        # inverter could still be in Force Discharge.
-                        min_soc_ok = await self._async_select(
+                        # The ordinary daytime reserve is a policy handover,
+                        # not a request to relinquish ownership. A delayed
+                        # register readback must not restore Back-up/100%.
+                        daytime_reserve_transition = True
+                        daytime_reserve_mode_verified = await self._async_select(
                             work_mode_entity, "Self Use", writes
                         )
-                        if min_soc_ok:
-                            min_soc_ok = await self._async_wait_state(
+                        if daytime_reserve_mode_verified:
+                            daytime_reserve_mode_verified = await self._async_wait_state(
                                 work_mode_entity, "Self Use"
                             )
-                        if min_soc_ok:
-                            min_soc_ok = await self._async_number(
-                                min_soc_entity, 15.0, writes, tolerance=0.05
+                        min_soc_ok = False
+                        if daytime_reserve_mode_verified and independent_floor_entity:
+                            physical_state = self._hass.states.get(
+                                independent_floor_entity
                             )
-                        if min_soc_ok:
-                            min_soc_ok = await self._async_wait_number(
-                                entities, "min_soc_on_grid", 15.0, tolerance=0.05
+                            physical_floor = _number(
+                                physical_state.state
+                                if physical_state is not None
+                                else None
+                            )
+                            if physical_floor is not None:
+                                min_soc_ok = await self._async_number(
+                                    min_soc_entity,
+                                    15.0,
+                                    writes,
+                                    tolerance=0.05,
+                                    force_write=abs(physical_floor - 15.0) > 0.05,
+                                )
+                                if min_soc_ok:
+                                    min_soc_ok = await self._async_wait_number(
+                                        entities,
+                                        "min_soc_on_grid",
+                                        15.0,
+                                        tolerance=0.05,
+                                    )
+                        daytime_reserve_readback_pending = bool(
+                            daytime_reserve_mode_verified and not min_soc_ok
+                        )
+                        if daytime_reserve_readback_pending:
+                            self._last_write_result = (
+                                "Daytime 15% reserve awaits independent readback; "
+                                "retain Self Use ownership and retry"
                             )
                     elif (
                         decision.action == "force_discharge"
@@ -2956,6 +3002,10 @@ class FoxESSControlBackend:
                         if ev_restart_floor_target is None and not (
                             expired_regular_window
                             or (household_floor_transition and household_mode_verified)
+                            or (
+                                daytime_reserve_transition
+                                and daytime_reserve_mode_verified
+                            )
                         ):
                             await self._async_restore(
                                 entities,
@@ -3003,7 +3053,7 @@ class FoxESSControlBackend:
                 or control.island_mode_active
                 or bool(coordinator.settings.control.emergency_stop)
             ),
-            min_soc_entity=min_soc_entity_id,
+            min_soc_entity=independent_floor_entity,
             battery_soc=snapshot.battery_soc,
             outage_resume_allowed=outage_resume_allowed,
         )
@@ -3027,6 +3077,10 @@ class FoxESSControlBackend:
             ),
             "high_rollback_floor_recovery": high_rollback_floor_recovery,
             "high_rollback_baseline": high_rollback_baseline,
+            "daytime_reserve_readback_pending": daytime_reserve_readback_pending,
+            "independent_ohme_floor_readback_available": (
+                independent_floor_entity is not None
+            ),
             "paid_export_stage_lockout_local_fallback": bool(
                 stage_export_lockout
                 and delivery_fallback_requested
