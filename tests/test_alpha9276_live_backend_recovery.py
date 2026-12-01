@@ -394,9 +394,7 @@ def test_paid_idle_high_rollback_uses_live_bounded_hold_not_100(rig):
                 "grid_export_kw": 5.0,
             },
         )
-        retained = await _update(
-            rig, snapshot=unknown, control=plan, ev_connected=True
-        )
+        retained = await _update(rig, snapshot=unknown, control=plan, ev_connected=True)
         assert retained["paid_idle_protection_retained_without_ev_proof"]
         assert retained["effective_min_soc_on_grid"] == 93.0
         assert hw.calls == before
@@ -405,3 +403,67 @@ def test_paid_idle_high_rollback_uses_live_bounded_hold_not_100(rig):
 
     asyncio.run(exercise())
     assert not any(call[3] in {100.0, "Back-up", "Force Charge"} for call in hw.calls)
+
+
+def test_temporary_authority_loss_retains_verified_paid_idle_floor(rig):
+    hw, controller, coordinator, snapshot, plan = rig
+    coordinator.entry.options["ohme_idle_house_bridge_enabled"] = True
+    hw.values["sensor.ev_status"].state = "unavailable"
+    hw.values["select.work_mode"].state = "Self Use"
+    hw.values["sensor.work_mode"].state = "Self Use"
+    hw.values["number.min_soc_on_grid"].state = "93.0"
+    floor = hw.values["sensor.min_soc_on_grid"]
+    floor.state = "93.0"
+    floor.last_reported = datetime.now(UTC)
+    controller._last_applied_action = "self_use"
+    snapshot = replace(
+        snapshot,
+        battery_soc=93.0,
+        ev_connected=True,
+        ev_charging=None,
+        ev_power_kw=None,
+        ev_power_age_seconds=None,
+        source_age_seconds={
+            **snapshot.source_age_seconds,
+            "battery_soc": 5.0,
+            "grid_export_kw": 5.0,
+        },
+    )
+    plan = replace(
+        plan,
+        desired_work_mode="Self Use",
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=0.0,
+        desired_grid_export_allowed=False,
+    )
+
+    async def exercise():
+        result = await _update(
+            rig,
+            snapshot=snapshot,
+            control=plan,
+            ev_connected=True,
+            technical_ready=False,
+        )
+        assert not result["commands_permitted"]
+        assert result["paid_idle_floor_frozen_during_authority_loss"] == 93.0
+        assert result["owned_by_kems"]
+        assert hw.calls == []
+        resume = controller._ohme_idle_bridge.async_restore_if_safe.call_args.kwargs
+        assert resume["keep_paused"]
+
+        coordinator.settings.control = replace(
+            coordinator.settings.control, emergency_stop=True
+        )
+        emergency = await _update(
+            rig,
+            snapshot=snapshot,
+            control=plan,
+            ev_connected=True,
+            technical_ready=False,
+        )
+        assert emergency["paid_idle_floor_frozen_during_authority_loss"] is None
+        assert floor.state == "100.0"
+        assert hw.values["select.work_mode"].state == "Back-up"
+
+    asyncio.run(exercise())

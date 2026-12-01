@@ -2108,6 +2108,60 @@ class FoxESSControlBackend:
             and abs(snapshot.battery_power_kw) <= 0.25
             and "battery_power_kw" not in snapshot.stale_fields
         )
+        # A temporary commissioning/data failure is not a request to restore
+        # an external 100% baseline. Retain only an already protective,
+        # independently observed local Self Use floor, with no new writes.
+        # Never use this exception to retain Force Charge/Discharge or bypass
+        # explicit release, outage, overload, event or version/binding gates.
+        frozen_paid_idle_floor = None
+        if (
+            not decision.commands_permitted
+            and decision.reason
+            in {
+                "Control-critical commissioning evidence is not ready",
+                "Current KEMS control plan is not fresh and safe",
+                "KEMS preflight suite is not fully passing",
+            }
+            and high_rollback_floor_recovery
+            and ordinary_delivery_window
+            and self._owned
+            and self._last_applied_action == "self_use"
+            and not self._commissioning_restore_pending
+            and binding_ready
+            and version_matches
+            and not paid_activation_baseline_blocked
+            and control.operating_mode == "control"
+            and coordinator.settings.control.control_enabled
+            and coordinator.settings.control.commissioned
+            and not coordinator.settings.control.emergency_stop
+            and control.grid_available
+            and not control.island_mode_active
+            and not control.eps_critical
+            and not control.site_import_limit_exceeded
+            and not control.alpha969_routing_shadow_only
+            and control.desired_work_mode == "Self Use"
+            and control.desired_battery_export_power_kw <= 0.001
+            and control.ev_grid_guard_status == "inactive"
+            and not physical_grid_dispatch_blocked(snapshot)
+            and (entities.get("work_mode") or {}).get("normalised_observation")
+            == "Self Use"
+            and independent_floor_entity is not None
+        ):
+            floor_state = self._hass.states.get(independent_floor_entity)
+            floor_reported_at = getattr(floor_state, "last_reported", None)
+            now = datetime.now(UTC)
+            if (
+                isinstance(floor_reported_at, datetime)
+                and floor_reported_at.utcoffset() is not None
+                and 0 <= (now - floor_reported_at).total_seconds() <= 120
+            ):
+                config = coordinator.settings.control
+                frozen_paid_idle_floor = retain_paid_idle_protection_floor(
+                    snapshot,
+                    observed_floor=_number(floor_state.state),
+                    site_limit_kw=config.site_import_limit_kw,
+                    positive_is_discharge=config.battery_power_positive_is_discharge,
+                )
         hold_grace_unverified = bool(
             ev_hold_source_grace_active
             and ev_hold_floor_percent is not None
@@ -2255,6 +2309,12 @@ class FoxESSControlBackend:
                 action="none",
                 reason=reason,
             )
+        elif frozen_paid_idle_floor is not None:
+            self._last_write_result = (
+                "Temporary authority loss: retaining independently observed "
+                "paid idle Self Use floor without hardware writes"
+            )
+            reason = self._last_write_result
         elif frozen_regular_overnight:
             self._last_write_result = (
                 "Regular overnight: preserving verified 100% Self Use hold "
@@ -2830,10 +2890,12 @@ class FoxESSControlBackend:
                         action_ok = (
                             True
                             if paid_idle_protection_retained
-                            else household_mode_verified
-                            if household_floor_transition
-                            else await self._async_select(
-                                work_mode_entity, "Self Use", writes
+                            else (
+                                household_mode_verified
+                                if household_floor_transition
+                                else await self._async_select(
+                                    work_mode_entity, "Self Use", writes
+                                )
                             )
                         )
                     elif (
@@ -3153,6 +3215,7 @@ class FoxESSControlBackend:
             keep_paused=(
                 bridge_candidate
                 or paid_idle_protection_retained
+                or frozen_paid_idle_floor is not None
                 or not control.grid_available
                 or control.island_mode_active
                 or bool(coordinator.settings.control.emergency_stop)
@@ -3183,6 +3246,7 @@ class FoxESSControlBackend:
             "high_rollback_baseline": high_rollback_baseline,
             "daytime_reserve_readback_pending": daytime_reserve_readback_pending,
             "paid_idle_protection_floor_percent": paid_idle_protection_floor,
+            "paid_idle_floor_frozen_during_authority_loss": frozen_paid_idle_floor,
             "paid_idle_protection_retained_without_ev_proof": (
                 paid_idle_protection_retained
             ),
