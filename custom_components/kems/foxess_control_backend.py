@@ -663,7 +663,14 @@ class FoxESSControlBackend:
             self._commissioning_restore_pending = bool(
                 self._owned and data.get("commissioning_restore_pending") is True
             )
-            qualified_at = data.get("operational_rollback_verified_at")
+            operational_rollback = data.get("operational_rollback")
+            qualified_at = (
+                operational_rollback.get("verified_at")
+                if isinstance(operational_rollback, dict)
+                and operational_rollback.get("work_mode") == "Self Use"
+                and operational_rollback.get("min_soc_on_grid") == 10.0
+                else None
+            )
             self._operational_rollback_verified_at = (
                 qualified_at if isinstance(qualified_at, str) else None
             )
@@ -726,9 +733,13 @@ class FoxESSControlBackend:
                 ),
                 "previous_work_mode": self._previous_work_mode,
                 "previous_min_soc_on_grid": self._previous_min_soc_on_grid,
-                "operational_rollback_verified_at": getattr(
-                    self, "_operational_rollback_verified_at", None
-                ),
+                "operational_rollback": {
+                    "work_mode": "Self Use",
+                    "min_soc_on_grid": 10.0,
+                    "verified_at": getattr(
+                        self, "_operational_rollback_verified_at", None
+                    ),
+                },
                 "previous_force_discharge_power_kw": (
                     self._previous_force_discharge_power_kw
                 ),
@@ -1409,8 +1420,8 @@ class FoxESSControlBackend:
                 verify_physical_baseline
                 and not _commissioning_restore_readback_matches(
                     entities,
-                    work_mode=target_mode,
-                    min_soc_on_grid=target_floor,
+                    work_mode=self._previous_work_mode,
+                    min_soc_on_grid=self._previous_min_soc_on_grid,
                     force_discharge_power_kw=self._previous_force_discharge_power_kw,
                     export_power_limit_w=self._previous_export_power_limit_w,
                 )
@@ -1425,6 +1436,15 @@ class FoxESSControlBackend:
                 await self._async_save()
                 return False
             self._commissioning_restore_pending = False
+            if operational_household:
+                # A normal Core stop/restart is not external relinquishment.
+                # Keep ownership and the true external restore snapshot so a
+                # restart cannot accidentally recapture temporary settings.
+                self._last_write_result = (
+                    "Normal Core shutdown: verified household Self Use/10% retained"
+                )
+                await self._async_save()
+                return True
             self._owned = False
             self._last_applied_action = None
             self._paid_export_live_proven = False
@@ -1477,6 +1497,7 @@ class FoxESSControlBackend:
             operational_household = bool(
                 self._status.get("operational_rollback_currently_qualified")
                 and self._status.get("commands_permitted")
+                and getattr(self._hass, "is_stopping", False) is True
                 and foxess_modbus_version_is_reviewed(await self._foxess_version())
                 and (shadow.get("entity_binding") or {}).get("status") == "PASS"
                 and self._qualified_household_rollback(
@@ -1501,7 +1522,9 @@ class FoxESSControlBackend:
             self._status = {
                 **self._status,
                 "shutdown_release_attempted": True,
-                "shutdown_operational_household_retained": operational_household,
+                "shutdown_operational_household_retained": (
+                    operational_household and restored
+                ),
                 "shutdown_release_restored": restored,
                 "shutdown_release_writes": writes,
                 "owned_by_kems": self._owned,
@@ -3550,7 +3573,9 @@ class FoxESSControlBackend:
                 self, "_operational_rollback_verified_at", None
             ),
             "operational_rollback_currently_qualified": operational_rollback_qualified,
-            "operational_rollback_retained_without_writes": frozen_operational_rollback,
+            "operational_rollback_retained_without_writes": (
+                frozen_operational_rollback
+            ),
             "external_rollback_work_mode": self._previous_work_mode,
             "external_rollback_min_soc_on_grid": self._previous_min_soc_on_grid,
             "active_daytime_policy_handoff": active_policy_handoff,
