@@ -1277,7 +1277,6 @@ class FoxESSControlBackend:
             and not control.eps_critical
             and not control.site_import_limit_exceeded
             and not control.alpha969_routing_shadow_only
-            and not control.happy_hour_active
             and control.ev_grid_guard_status == "inactive"
             and control.desired_work_mode == "Self Use"
             and control.desired_battery_export_power_kw <= 0.001
@@ -1497,6 +1496,7 @@ class FoxESSControlBackend:
                 self._status.get("operational_rollback_currently_qualified")
                 and self._status.get("commands_permitted")
                 and getattr(self._hass, "is_stopping", False) is True
+                and getattr(coordinator.data, "happy_hour_active", None) is False
                 and foxess_modbus_version_is_reviewed(await self._foxess_version())
                 and (shadow.get("entity_binding") or {}).get("status") == "PASS"
                 and self._qualified_household_rollback(
