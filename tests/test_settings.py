@@ -35,3 +35,9 @@ def test_alpha5_exposes_export_tariff_status_and_safe_default() -> None:
     assert 'CONF_EXPORT_TARIFF_STATUS = "export_tariff_status"' in const_source
     assert 'CONF_EXPORT_TARIFF_STATUS: "active"' in const_source
     assert 'if str(values[CONF_EXPORT_TARIFF_STATUS]) == "awaiting"' in settings_source
+
+
+def test_simulation_and_live_control_use_same_effective_site_ceiling():
+    source = SETTINGS.read_text(encoding="utf-8")
+    assert "site_import_limit = effective_site_import_limit_kw(" in source
+    assert source.count("site_import_limit_kw=site_import_limit,") == 2

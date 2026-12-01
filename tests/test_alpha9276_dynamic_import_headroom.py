@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 from kems_core.cheap_grid_policy import (
+    effective_site_import_limit_kw,
     limited_cheap_charge_kw,
     qualified_dynamic_ev_charge_kw,
     shared_cheap_charge_kw,
@@ -213,6 +214,43 @@ def test_invalid_approved_profile_cannot_fall_back_to_uncapped_charge():
             reserve_kw=0.75,
             approved_site_limit_kw=18.0,
             approved_ev_max_kw=7.6,
+        )
+        == 0.0
+    )
+
+
+@pytest.mark.parametrize(
+    "requested,approved,ev_max,expected",
+    [
+        (0.0, 18.4, 7.6, None),
+        (12.0, 18.4, 7.6, 12.0),
+        (14.5, 0.0, 0.0, 14.5),
+        (18.4, 0.0, 7.6, 14.5),
+        (18.4, 18.4, 0.0, 14.5),
+        (18.4, 18.0, 7.6, 14.5),
+        (18.4, 18.4, 18.4, 14.5),
+        (18.4, 18.4, float("nan"), 14.5),
+        (18.4, float("inf"), 7.6, 14.5),
+        (18.4, 18.4, 7.6, 18.4),
+    ],
+)
+def test_effective_site_ceiling_requires_complete_approval(
+    requested, approved, ev_max, expected
+):
+    assert effective_site_import_limit_kw(requested, approved, ev_max) == expected
+
+
+def test_direct_charge_caller_cannot_use_unapproved_higher_ceiling():
+    assert (
+        shared_cheap_charge_kw(
+            _snapshot(),
+            requested_kw=7.0,
+            max_charge_kw=7.0,
+            site_limit_kw=18.4,
+            non_charge_demand_kw=9.1,
+            observed_grid_kw=14.1,
+            ev_active=True,
+            reserve_kw=0.75,
         )
         == 0.0
     )

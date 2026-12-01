@@ -81,6 +81,7 @@ from .const import (
     DEFAULT_OPTIONS,
 )
 from .kems_core import ControlConfig, ForecastConfig, ROIConfig, SimulationConfig
+from .kems_core.cheap_grid_policy import effective_site_import_limit_kw
 from .product_types import effective_operating_mode, normalise_system_type
 from .tariff import (
     ScheduledTariffChange,
@@ -112,6 +113,11 @@ class KEMSSettings:
         )
         commissioning_date = _parse_date(values.get(CONF_COMMISSIONING_DATE))
         system_type = normalise_system_type(values.get(CONF_SYSTEM_TYPE))
+        site_import_limit = effective_site_import_limit_kw(
+            float(values[CONF_SITE_IMPORT_LIMIT]),
+            float(values[CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT]),
+            float(values[CONF_APPROVED_EV_MAX_CHARGE]),
+        )
         return cls(
             scan_interval_seconds=max(int(values[CONF_SCAN_INTERVAL]), 30),
             history_days=max(int(values[CONF_HISTORY_DAYS]), 1),
@@ -208,9 +214,7 @@ class KEMSSettings:
                     max(float(values[CONF_INVERTER_LIMIT]), 0.1),
                 ),
                 eps_output_limit_kw=max(float(values[CONF_EPS_LIMIT]), 0.1),
-                site_import_limit_kw=(
-                    max(float(values[CONF_SITE_IMPORT_LIMIT]), 0.0) or None
-                ),
+                site_import_limit_kw=site_import_limit,
                 battery_export_enabled=bool(values[CONF_BATTERY_EXPORT_ENABLED]),
                 proposal_solar_enabled=bool(values[CONF_PROPOSAL_SOLAR_ENABLED]),
                 proposal_solar_factor=float(values[CONF_PROPOSAL_SOLAR_FACTOR]),
@@ -298,9 +302,7 @@ class KEMSSettings:
                     max(float(values[CONF_INVERTER_LIMIT]), 0.1),
                 ),
                 inverter_limit_kw=max(float(values[CONF_INVERTER_LIMIT]), 0.1),
-                site_import_limit_kw=(
-                    max(float(values[CONF_SITE_IMPORT_LIMIT]), 0.0) or None
-                ),
+                site_import_limit_kw=site_import_limit,
                 approved_dynamic_site_import_limit_kw=max(
                     float(values[CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT]), 0.0
                 ),

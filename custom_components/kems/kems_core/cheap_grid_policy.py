@@ -14,6 +14,31 @@ from typing import Any
 
 EV_CHEAP_BATTERY_CHARGE_CAP_KW = 5.0
 EV_CHEAP_GRID_IMPORT_RESERVE_KW = 0.75
+LEGACY_SITE_IMPORT_CEILING_KW = 14.5
+
+
+def effective_site_import_limit_kw(
+    configured_kw: float,
+    approved_site_limit_kw: float,
+    approved_ev_max_kw: float,
+) -> float | None:
+    """Resolve a single runtime ceiling for planning and physical protection.
+
+    Zero/unconfigured remains unconfigured. A lower requested ceiling is
+    never raised. A higher ceiling requires a complete approved profile.
+    """
+    if not isfinite(configured_kw) or configured_kw <= 0.0:
+        return None
+    if configured_kw <= LEGACY_SITE_IMPORT_CEILING_KW:
+        return configured_kw
+    if (
+        isfinite(approved_site_limit_kw)
+        and approved_site_limit_kw >= configured_kw
+        and isfinite(approved_ev_max_kw)
+        and 0.0 < approved_ev_max_kw < configured_kw
+    ):
+        return configured_kw
+    return LEGACY_SITE_IMPORT_CEILING_KW
 
 
 def regular_cheap_window_expired(snapshot: Any, *, now: datetime) -> bool:
@@ -198,16 +223,13 @@ def shared_cheap_charge_kw(
     idle EVs reserve their prospective draw before the first ramp. Missing
     physical evidence never grants a higher-capacity charging setpoint.
     """
-    profile_requested = (
-        site_limit_kw > 14.5
-        and isfinite(approved_site_limit_kw)
-        and approved_site_limit_kw > 14.5
-    )
+    profile_requested = site_limit_kw > LEGACY_SITE_IMPORT_CEILING_KW
     if profile_requested:
         if (
-            site_limit_kw > approved_site_limit_kw
-            or not isfinite(approved_ev_max_kw)
-            or approved_ev_max_kw <= 0.0
+            effective_site_import_limit_kw(
+                site_limit_kw, approved_site_limit_kw, approved_ev_max_kw
+            )
+            != site_limit_kw
         ):
             return 0.0
         candidate = qualified_dynamic_ev_charge_kw(
