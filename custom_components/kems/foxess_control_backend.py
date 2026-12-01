@@ -1925,6 +1925,15 @@ class FoxESSControlBackend:
             eligible=bridge_candidate,
             ev_status_entity=getattr(coordinator.entities, "ev_status", None),
             ev_power_entity=getattr(coordinator.entities, "ev_power_kw", None),
+            safe_rearm_floor_entity=(
+                self._observation_entity_id(entities, "min_soc_on_grid")
+                if high_rollback_floor_recovery
+                and isinstance(min_soc_item, dict)
+                and min_soc_item.get("observation_source") == "sensor_readback"
+                and min_soc_item.get("readback_entity_id")
+                and min_soc_item.get("readback_entity_id") != min_soc_entity_id
+                else None
+            ),
         )
         restart_household_fallback = bool(
             restart_household_decision is not None

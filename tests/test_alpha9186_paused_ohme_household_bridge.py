@@ -460,3 +460,67 @@ def test_high_rollback_floor_can_prearm_existing_opt_in_bridge():
     assert not _eligible(
         module, battery_soc=21.0, high_rollback_floor_recovery=True, ev_charging=True
     )
+
+
+@pytest.mark.parametrize(
+    "mode,floor,soc,age,expected",
+    [
+        ("Smart charge", 100.0, 92.0, 0, True),
+        ("Max charge", 100.0, 92.0, 0, False),
+        ("Smart charge", 15.0, 92.0, 0, False),
+        ("Smart charge", 100.0, 92.0, 121, False),
+    ],
+)
+def test_restored_idle_ownership_reconciles_only_with_safe_physical_floor(
+    mode, floor, soc, age, expected
+):
+    module, store = _bridge_module()
+    store.data.clear()
+    now = datetime.now(UTC)
+    hass = _make_hass(now)
+    entry = SimpleNamespace(
+        entry_id="stale-owner", options={"ohme_idle_house_bridge_enabled": True}
+    )
+    bridge = module.OhmeIdleHouseholdBridge(hass, entry)
+    store.data[bridge._store.key] = {
+        "owned": True,
+        "outage_owned": False,
+        "previous_mode": "smart_charge",
+    }
+    hass.states.get("select.ohme_epod_charge_mode").state = mode
+    sensor = hass.states.get("number.foxess_min_soc")
+    sensor.state = str(floor)
+    sensor.last_reported = now - timedelta(seconds=age)
+    kwargs = {
+        "snapshot": SimpleNamespace(battery_soc=soc),
+        "eligible": True,
+        "ev_status_entity": "sensor.ohme_epod_status",
+        "ev_power_entity": "sensor.ohme_epod_power",
+        "safe_rearm_floor_entity": "number.foxess_min_soc",
+    }
+
+    async def exercise():
+        await bridge.async_setup()
+        assert not await bridge.async_prepare(**kwargs, now=now)
+        assert bridge.owned is not expected
+        assert hass.services.calls == []
+        if expected:
+            assert store.data[bridge._store.key]["owned"] is False
+            assert not await bridge.async_prepare(**kwargs, now=now)
+            assert hass.services.calls == ["Paused"]
+            assert bridge.owned
+            for seconds in (1, 41):
+                for name in (
+                    "select.ohme_epod_charge_mode",
+                    "sensor.ohme_epod_status",
+                    "sensor.ohme_epod_power",
+                ):
+                    hass.states.get(name).last_reported = now + timedelta(
+                        seconds=seconds
+                    )
+                verified = await bridge.async_prepare(
+                    **kwargs, now=now + timedelta(seconds=seconds)
+                )
+                assert verified is (seconds == 41)
+
+    asyncio.run(exercise())

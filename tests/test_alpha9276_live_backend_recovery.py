@@ -3,15 +3,46 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
+import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from custom_components.kems import foxess_control_backend as backend
-from custom_components.kems.kems_core.models import ControlConfig, ControlState, Snapshot
+from kems_core.models import ControlConfig, ControlState, Snapshot
+
+
+def _load_backend():
+    root = Path(__file__).parents[1] / "custom_components" / "kems"
+    package = ModuleType("kems_backend_276")
+    package.__path__ = [str(root)]
+    shadow = ModuleType("kems_backend_276.foxess_command_shadow")
+    shadow.build_foxess_command_shadow_snapshot = lambda *_a, **_k: {}
+    ha = ModuleType("homeassistant")
+    ha.__path__ = []
+    helpers = ModuleType("homeassistant.helpers")
+    helpers.__path__ = []
+    storage = ModuleType("homeassistant.helpers.storage")
+    storage.Store = lambda *_a: None
+    loader = ModuleType("homeassistant.loader")
+    loader.async_get_integration = AsyncMock()
+    modules = {
+        package.__name__: package,
+        shadow.__name__: shadow,
+        ha.__name__: ha,
+        helpers.__name__: helpers,
+        storage.__name__: storage,
+        loader.__name__: loader,
+    }
+    with patch.dict(sys.modules, modules):
+        # Use the actual backend, authority and bridge modules; only HA I/O
+        # and reviewed entity binding are substituted.
+        module = importlib.import_module("kems_backend_276.foxess_control_backend")
+    return module
 
 
 class Hardware:
@@ -76,6 +107,7 @@ class Hardware:
 
 @pytest.fixture
 def rig(monkeypatch):
+    backend = _load_backend()
     hw = Hardware()
     store = SimpleNamespace(async_load=AsyncMock(), async_save=AsyncMock())
     bridge = SimpleNamespace(

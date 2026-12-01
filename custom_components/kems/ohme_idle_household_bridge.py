@@ -344,6 +344,7 @@ class OhmeIdleHouseholdBridge:
         ev_status_entity: str | None,
         ev_power_entity: str | None,
         now: datetime | None = None,
+        safe_rearm_floor_entity: str | None = None,
     ) -> bool:
         """Return true only after TWO distinct fresh zero-power pause observations."""
         now = now or datetime.now(UTC)
@@ -387,6 +388,48 @@ class OhmeIdleHouseholdBridge:
             self._first_paused_at = None
             self._first_power_report_at = None
             if self._owned:
+                # A completed Smart Charge resume can leave stale ownership
+                # after restart or delayed readback. Never re-arm while a
+                # previous Pause is in flight, or override a Max Charge.
+                # The caller supplies only an independent reviewed physical
+                # MinSOC sensor for this bounded high-rollback recovery.
+                floor_state = (
+                    self._hass.states.get(safe_rearm_floor_entity)
+                    if safe_rearm_floor_entity
+                    else None
+                )
+                floor = _real_number(floor_state.state if floor_state else None)
+                soc = _real_number(getattr(snapshot, "battery_soc", None))
+                pending = self._pause_requested_at
+                if (
+                    current_mode == "smart charge"
+                    and _normalise(self._previous_mode) == current_mode
+                    and not self._outage_owned
+                    and (
+                        pending is None
+                        or (
+                            (now - pending).total_seconds() >= _MAX_AGE_SECONDS
+                            and mode_state.last_reported > pending
+                        )
+                    )
+                    and _fresh(floor_state, now=now)
+                    and floor is not None
+                    and soc is not None
+                    and 0.0 <= soc <= 100.0
+                    and 15.0 <= floor <= 100.0
+                    and floor + 0.05 >= soc
+                ):
+                    # Release stale metadata, not a charger command. The
+                    # next eligible scan may acquire a new pause under the
+                    # existing opt-in policy and two independent reports.
+                    self._owned = False
+                    self._previous_mode = None
+                    self._pause_requested_at = None
+                    await self._save()
+                    self._last_result = (
+                        "Ohme already resumed; stale idle ownership reconciled"
+                    )
+                    return False
                 self._last_result = "Ohme mode changed externally; floor must rise"
                 return False
             if current_mode != "smart charge":
