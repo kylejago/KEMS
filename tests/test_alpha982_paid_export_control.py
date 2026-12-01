@@ -586,3 +586,20 @@ def test_live_delivery_watchdog_call_needs_no_control_config_sign_attribute():
         },
     )
     assert result == snapshot.timestamp - timedelta(seconds=15.9)
+
+
+def test_stage_lockout_does_not_preempt_independent_local_delivery_recovery():
+    source = BACKEND.read_text(encoding="utf-8")
+    live = source.split("async def async_update(", 1)[1]
+    gate = live.index("stage_export_lockout = bool(")
+    watchdog = live.index("delivery_fallback_requested = bool(")
+    fallback = live.index("control = _subthreshold_paid_export_household_plan(")
+    release = live.index(
+        'if stage_export_lockout and decision.action == "force_discharge":'
+    )
+    assert gate < watchdog < fallback < release
+    assert (
+        "and (not stage_export_lockout or delivery_fallback_requested)"
+        in live[fallback:release]
+    )
+    assert 'action="release"' in live[release : release + 1000]
