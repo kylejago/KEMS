@@ -595,6 +595,7 @@ class FoxESSControlBackend:
         self._previous_export_power_limit_w: float | None = None
         self._commissioning_restore_pending = False
         self._paid_activation_baseline_repair_at: str | None = None
+        self._operational_rollback_verified_at: str | None = None
         self._paid_export_live_proven = False
         self._paid_export_stage_samples = 0
         # Never persisted: good-stage samples must be observed again after a
@@ -662,6 +663,10 @@ class FoxESSControlBackend:
             self._commissioning_restore_pending = bool(
                 self._owned and data.get("commissioning_restore_pending") is True
             )
+            qualified_at = data.get("operational_rollback_verified_at")
+            self._operational_rollback_verified_at = (
+                qualified_at if isinstance(qualified_at, str) else None
+            )
             previous_mode = data.get("previous_work_mode")
             self._previous_work_mode = (
                 str(previous_mode) if previous_mode in _LOCAL_WORK_MODES else None
@@ -721,6 +726,9 @@ class FoxESSControlBackend:
                 ),
                 "previous_work_mode": self._previous_work_mode,
                 "previous_min_soc_on_grid": self._previous_min_soc_on_grid,
+                "operational_rollback_verified_at": getattr(
+                    self, "_operational_rollback_verified_at", None
+                ),
                 "previous_force_discharge_power_kw": (
                     self._previous_force_discharge_power_kw
                 ),
@@ -937,6 +945,7 @@ class FoxESSControlBackend:
             return False, "Cannot preserve pre-KEMS Min SoC-on-grid readback"
 
         self._commissioning_restore_pending = False
+        self._operational_rollback_verified_at = None
         self._previous_work_mode = str(work_mode)
         self._previous_min_soc_on_grid = min_soc_value
         self._previous_force_discharge_power_kw = force_discharge_value
@@ -1224,12 +1233,113 @@ class FoxESSControlBackend:
             )
             await self._async_save()
 
+    def _qualified_household_rollback(
+        self,
+        entities: dict[str, Any],
+        coordinator: Any,
+        control: Any,
+        snapshot: Any,
+        *,
+        ordinary_window: bool,
+        ev_connected: bool | None,
+    ) -> bool:
+        """Retain an already proven local 10% state, never grant new dispatch.
+
+        The external baseline remains available for genuine relinquishment.
+        Persisted qualification is audit evidence only: current proof is
+        mandatory on every use, including shutdown.
+        """
+        config = coordinator.settings.control
+        if not (
+            ordinary_window
+            and self._owned
+            and self._last_applied_action == "self_use"
+            and not self._commissioning_restore_pending
+            and self._previous_work_mode in {"Self Use", "Back-up"}
+            and self._previous_min_soc_on_grid == 100.0
+            and config.control_enabled
+            and config.commissioned
+            and not config.emergency_stop
+            and control.operating_mode == "control"
+            and control.grid_available
+            and not control.island_mode_active
+            and not control.eps_critical
+            and not control.site_import_limit_exceeded
+            and not control.alpha969_routing_shadow_only
+            and not control.happy_hour_active
+            and control.ev_grid_guard_status == "inactive"
+            and control.desired_work_mode == "Self Use"
+            and control.desired_battery_export_power_kw <= 0.001
+            and snapshot.off_peak is False
+            and not snapshot.tariff_stale_fields
+            and not snapshot.saving_session_active
+            and not physical_grid_dispatch_blocked(snapshot)
+        ):
+            return False
+        now = datetime.now(UTC)
+        next_start = snapshot.next_offpeak_start
+        if not (
+            isinstance(next_start, datetime)
+            and next_start.utcoffset() is not None
+            and next_start > now + timedelta(minutes=2)
+            and isinstance(snapshot.timestamp, datetime)
+            and snapshot.timestamp.utcoffset() is not None
+            and 0 <= (now - snapshot.timestamp).total_seconds() <= 60
+        ):
+            return False
+        status_id = getattr(coordinator.entities, "ev_status", None)
+        floor_id = self._independent_floor_readback_entity_id(entities)
+        mode_id = self._entity_id(entities, "work_mode")
+        if not (status_id and floor_id and mode_id):
+            return False
+        status, floor, mode = (
+            self._hass.states.get(entity_id)
+            for entity_id in (status_id, floor_id, mode_id)
+        )
+        for state in (status, floor):
+            reported = getattr(state, "last_reported", None)
+            if not (
+                isinstance(reported, datetime)
+                and reported.utcoffset() is not None
+                and 0 <= (now - reported).total_seconds() <= 60
+            ):
+                return False
+        if not (
+            mode is not None
+            and mode.state == "Self Use"
+            and (entities.get("work_mode") or {}).get("normalised_observation")
+            == "Self Use"
+            and _number(floor.state) == 10.0
+            and restart_household_ev_unplugged(
+                snapshot,
+                ev_connected=ev_connected,
+                ev_status=str(status.state).strip().lower(),
+            )
+        ):
+            return False
+        for key in ("grid_import_kw", "grid_export_kw", "battery_power_kw"):
+            age = _number(snapshot.source_age_seconds.get(key))
+            if (
+                key in snapshot.stale_fields
+                or age is None
+                or not 0 <= age <= 60
+                or _number(getattr(snapshot, key, None)) is None
+            ):
+                return False
+        limit = _number(config.site_import_limit_kw)
+        return bool(
+            limit is not None
+            and 0 <= snapshot.grid_import_kw <= limit
+            and 0 <= snapshot.grid_export_kw <= 0.05
+        )
+
     async def _async_restore(
         self,
         entities: dict[str, Any],
         writes: list[str],
         *,
         verify_physical_baseline: bool = False,
+        operational_household: bool = False,
     ) -> bool:
         if not self._owned:
             return True
@@ -1242,30 +1352,43 @@ class FoxESSControlBackend:
             return False
 
         target_mode = self._previous_work_mode or "Self Use"
+        target_floor = self._previous_min_soc_on_grid
         if target_mode not in _LOCAL_WORK_MODES:
             target_mode = "Self Use"
 
-        mode_ok = await self._async_select(work_mode_entity, target_mode, writes)
-        soc_ok = True
-        if self._previous_min_soc_on_grid is not None:
-            soc_ok = await self._async_number(
-                min_soc_entity,
-                self._previous_min_soc_on_grid,
-                writes,
-                tolerance=0.05,
-            )
+        if operational_household:
+            # No new mode or floor write at normal shutdown. Recheck the
+            # independent floor, not the optimistic number command echo.
+            target_mode, target_floor = "Self Use", 10.0
+            floor_id = self._independent_floor_readback_entity_id(entities)
+            if not floor_id or verify_physical_baseline:
+                return False
+            min_soc_entity = floor_id
+            mode_ok = soc_ok = True
+        else:
+            mode_ok = await self._async_select(work_mode_entity, target_mode, writes)
+            soc_ok = True
+            if target_floor is not None:
+                soc_ok = await self._async_number(
+                    min_soc_entity,
+                    target_floor,
+                    writes,
+                    tolerance=0.05,
+                )
         mode_state = self._hass.states.get(work_mode_entity)
         mode_verified = bool(
             mode_state is not None and str(mode_state.state) == target_mode
         )
         soc_verified = True
-        if self._previous_min_soc_on_grid is not None:
+        if target_floor is not None:
             soc_state = self._hass.states.get(min_soc_entity)
             restored_soc = _number(soc_state.state if soc_state is not None else None)
             soc_verified = bool(
                 restored_soc is not None
-                and abs(restored_soc - self._previous_min_soc_on_grid) <= 0.05
+                and abs(restored_soc - target_floor) <= 0.05
             )
+        if operational_household and not (mode_verified and soc_verified):
+            return False
 
         paid_settings_ok = await self._async_restore_paid_export_settings(
             entities,
@@ -1286,8 +1409,8 @@ class FoxESSControlBackend:
                 verify_physical_baseline
                 and not _commissioning_restore_readback_matches(
                     entities,
-                    work_mode=self._previous_work_mode,
-                    min_soc_on_grid=self._previous_min_soc_on_grid,
+                    work_mode=target_mode,
+                    min_soc_on_grid=target_floor,
                     force_discharge_power_kw=self._previous_force_discharge_power_kw,
                     export_power_limit_w=self._previous_export_power_limit_w,
                 )
@@ -1351,6 +1474,21 @@ class FoxESSControlBackend:
             )
             entities = self._binding_entities(shadow)
             min_soc_entity = self._independent_floor_readback_entity_id(entities)
+            operational_household = bool(
+                self._status.get("operational_rollback_currently_qualified")
+                and self._status.get("commands_permitted")
+                and foxess_modbus_version_is_reviewed(await self._foxess_version())
+                and (shadow.get("entity_binding") or {}).get("status") == "PASS"
+                and self._qualified_household_rollback(
+                    entities,
+                    coordinator,
+                    coordinator.data.control,
+                    coordinator.data.snapshot,
+                    ordinary_window=True,
+                    ev_connected=coordinator.data.snapshot.ev_connected,
+                )
+            )
+            keep_paused = keep_paused or operational_household
             restored = await self._async_restore(
                 entities,
                 writes,
@@ -1358,10 +1496,12 @@ class FoxESSControlBackend:
                     self._commissioning_restore_pending
                     or self._last_applied_action == "force_discharge"
                 ),
+                operational_household=operational_household,
             )
             self._status = {
                 **self._status,
                 "shutdown_release_attempted": True,
+                "shutdown_operational_household_retained": operational_household,
                 "shutdown_release_restored": restored,
                 "shutdown_release_writes": writes,
                 "owned_by_kems": self._owned,
@@ -2162,6 +2302,37 @@ class FoxESSControlBackend:
                     site_limit_kw=config.site_import_limit_kw,
                     positive_is_discharge=config.battery_power_positive_is_discharge,
                 )
+        operational_rollback_qualified = bool(
+            binding_ready
+            and version_matches
+            and not paid_activation_baseline_blocked
+            and self._qualified_household_rollback(
+                entities,
+                coordinator,
+                control,
+                snapshot,
+                ordinary_window=ordinary_delivery_window,
+                ev_connected=ev_connected,
+            )
+        )
+        if (
+            operational_rollback_qualified
+            and decision.commands_permitted
+            and decision.action == "self_use"
+            and not getattr(self, "_operational_rollback_verified_at", None)
+        ):
+            self._operational_rollback_verified_at = datetime.now(UTC).isoformat()
+            await self._async_save()
+        frozen_operational_rollback = bool(
+            operational_rollback_qualified
+            and not decision.commands_permitted
+            and decision.reason
+            in {
+                "Control-critical commissioning evidence is not ready",
+                "Current KEMS control plan is not fresh and safe",
+                "KEMS preflight suite is not fully passing",
+            }
+        )
         hold_grace_unverified = bool(
             ev_hold_source_grace_active
             and ev_hold_floor_percent is not None
@@ -2309,6 +2480,12 @@ class FoxESSControlBackend:
                 action="none",
                 reason=reason,
             )
+        elif frozen_operational_rollback:
+            self._last_write_result = (
+                "Temporary authority loss: retaining verified household Self Use/10% "
+                "without writes or external rollback"
+            )
+            reason = self._last_write_result
         elif frozen_paid_idle_floor is not None:
             self._last_write_result = (
                 "Temporary authority loss: retaining independently observed "
@@ -3216,6 +3393,7 @@ class FoxESSControlBackend:
                 bridge_candidate
                 or paid_idle_protection_retained
                 or frozen_paid_idle_floor is not None
+                or frozen_operational_rollback
                 or not control.grid_available
                 or control.island_mode_active
                 or bool(coordinator.settings.control.emergency_stop)
@@ -3366,6 +3544,15 @@ class FoxESSControlBackend:
             "previous_work_mode": self._previous_work_mode,
             "previous_min_soc_on_grid": self._previous_min_soc_on_grid,
             "baseline_repair_applied": baseline_repair_applied,
+            "operational_rollback_work_mode": "Self Use",
+            "operational_rollback_min_soc_on_grid": 10.0,
+            "operational_rollback_verified_at": getattr(
+                self, "_operational_rollback_verified_at", None
+            ),
+            "operational_rollback_currently_qualified": operational_rollback_qualified,
+            "operational_rollback_retained_without_writes": frozen_operational_rollback,
+            "external_rollback_work_mode": self._previous_work_mode,
+            "external_rollback_min_soc_on_grid": self._previous_min_soc_on_grid,
             "active_daytime_policy_handoff": active_policy_handoff,
             "active_daytime_policy_handoff_verified": active_policy_handoff_verified,
             "baseline_repair_from_min_soc_on_grid": (
