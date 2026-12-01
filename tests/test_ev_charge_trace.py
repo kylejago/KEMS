@@ -383,6 +383,31 @@ def test_extra_slot_cost_estimates_only_qualified_adjacent_samples():
         == "stale_power"
     )
     assert module.extra_slot_cost_sample(snap, None)["status"] == "not_qualified"
+    repeated = module.build_ev_trace_sample(
+        replace(
+            snap,
+            timestamp=NOW + timedelta(seconds=60),
+            ev_power_age_seconds=68.0,
+        ),
+        event="scan",
+        extra_slot_policy=policy,
+    )
+    assert (
+        module.summarise_extra_slot_cost([a, repeated])["estimated_candidate_ev_kwh"]
+        == 0
+    )
+    assert (
+        module.extra_slot_cost_sample(
+            replace(snap, battery_power_kw=-7.0), policy, positive_is_discharge=False
+        )["status"]
+        == "ambiguous_grid_allocation"
+    )
+    assert (
+        module.extra_slot_cost_sample(
+            replace(snap, ev_power_age_seconds=91.0), policy
+        )["status"]
+        == "stale_ev_power"
+    )
     b["timestamp"] = (NOW + timedelta(minutes=2)).isoformat()
     assert module.summarise_extra_slot_cost([a, b])["estimated_candidate_ev_kwh"] == 0
 

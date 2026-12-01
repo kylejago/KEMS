@@ -179,7 +179,10 @@ def build_ev_trace_sample(
             max_discharge_kw=config.max_discharge_kw,
         ),
         "extra_slot_cost_sample": extra_slot_cost_sample(
-            snapshot, extra_slot_policy, reward_event_active=reward_event_active
+            snapshot,
+            extra_slot_policy,
+            reward_event_active=reward_event_active,
+            positive_is_discharge=config.battery_power_positive_is_discharge,
         ),
         "existing_live_control": {
             "decision_action": control.get("decision_action"),
@@ -247,7 +250,9 @@ def _finite_number(value):
     )
 
 
-def extra_slot_cost_sample(snapshot, policy, *, reward_event_active=False):
+def extra_slot_cost_sample(
+    snapshot, policy, *, reward_event_active=False, positive_is_discharge=True
+):
     """Conservative, non-authoritative price and power evidence for one scan."""
     if not policy or policy.get("estimated_ev_only_discount_candidate") is not True:
         return {"status": "not_qualified"}
@@ -266,6 +271,15 @@ def extra_slot_cost_sample(snapshot, policy, *, reward_event_active=False):
     export = snapshot.grid_export_kw
     if not all(_finite_number(value) for value in (ev, grid, battery, solar, export)):
         return {"status": "incomplete_power"}
+    ev_age = snapshot.ev_power_age_seconds
+    if (
+        not _finite_number(ev_age)
+        or not 0 <= ev_age <= 90
+        or "ev_power_kw" in snapshot.stale_fields
+        or snapshot.timestamp.utcoffset() is None
+    ):
+        return {"status": "stale_ev_power"}
+    battery = battery if positive_is_discharge else -battery
     for field in (
         "grid_import_kw",
         "grid_export_kw",
@@ -311,6 +325,7 @@ def extra_slot_cost_sample(snapshot, policy, *, reward_event_active=False):
     return {
         "status": "candidate",
         "ev_kw": ev,
+        "ev_observed_at": (snapshot.timestamp - timedelta(seconds=ev_age)).isoformat(),
         "day_rate_pence": day,
         "estimated_ev_rate_pence": cheap,
         "supplier_discount_confirmed": False,
@@ -332,6 +347,16 @@ def extra_slot_interval(left, right):
             return None
         elapsed = (end - start).total_seconds()
         if not 0 < elapsed <= 90:
+            return None
+        # A repeated charger report is not a second independent observation.
+        observed_a = datetime.fromisoformat(a["ev_observed_at"])
+        observed_b = datetime.fromisoformat(b["ev_observed_at"])
+        if (
+            observed_a.utcoffset() is None
+            or observed_b.utcoffset() is None
+            or not observed_a < observed_b <= end
+            or observed_a > start
+        ):
             return None
         slot = int(start.timestamp() // 1800)
         if slot != int(end.timestamp() // 1800):
@@ -559,7 +584,12 @@ class EVChargeTraceRecorder:
                 ),
                 "confirmed_cheap_ev_samples": len(audits),
                 "unexpected_battery_discharge_samples": discharge_events,
-                "charge_target_above_5kw_samples": cap_exceedances,
+                "charge_target_above_5kw_samples": sum(
+                    _finite_number(item.get("desired_battery_charge_power_kw"))
+                    and item["desired_battery_charge_power_kw"] > 5.001
+                    for item in audits
+                ),
+                "charge_target_above_applicable_cap_samples": cap_exceedances,
                 "samples_missing_planned_target": sum(
                     item.get("desired_battery_charge_power_kw") is None
                     for item in audits
