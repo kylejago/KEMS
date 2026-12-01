@@ -35,3 +35,7 @@ Draft policy now distinguishes a qualified live paid-idle protective target from
 ## Temporary authority loss
 
 The retained-floor experiment is now extended to loss of commissioning readiness, plan freshness/safety or preflight readiness only when an owned local Self Use state and a protective floor are independently observed, with fresh SOC, CT, export and battery evidence. No new hardware write or charger resume is authorised by this exception. Genuine explicit release and safety vetoes remain outside the exception, including grid loss, emergency stop, forced restoration, events, overload, and unreviewed bindings/version. The experiment still does not cover missing inverter evidence, a floor that is below physical SOC, or a failed physical handover. The full no-recurrence release gate remains open.
+
+## Scoped release decision
+
+User explicitly requested publication. Promote this validated recovery scope only; this does not close the broader no-recurrence acceptance gate. Independent inverter evidence remains necessary for the new fallback; missing evidence still retains conservative legacy behavior, and the bounded whole-bus EV hold can require limited reserve replenishment. Full ownership arbitration, complete EV-only routing and live fault-injection qualification remain outstanding. No changes to the installation's import limit or tariff policy. Verify actual behavior after installation.

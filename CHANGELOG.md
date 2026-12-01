@@ -1,3 +1,11 @@
+## 0.9.0-alpha9.277
+
+- Keep the captured rollback baseline separate from qualified paid-day live EV protection; use an independently observed bounded floor instead of replaying Back-up/100%. Retain an already protective Self Use floor during temporary charger or authority loss without new writes or charger resume.
+- Retain local ownership on delayed daytime MinSOC readback; retry against the independent register instead of automatically restoring the external baseline. Require independent floor evidence before Ohme resume, including shutdown.
+- Add repository-wide direct control writer inventory and CI review gate, plus actual backend and policy regression tests.
+- Existing 10% household, 15% export, 7 kW DNO and 14.5 kW configured site limits remain unchanged. Genuine emergency, outage and explicit restoration remain outside the new exception.
+- Scoped recovery release, not complete control consolidation. Missing inverter proof, unqualified charger states and actual live transitions still require further work and physical verification. Bounded EV hold may require limited reserve replenishment.
+
 ## 0.9.0-alpha9.276
 
 - Recover stale Ohme idle-pause ownership after an already-observed Smart Charge resume, with independent protective floor readback and fresh pause proof before lowering MinSOC.
