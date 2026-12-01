@@ -46,6 +46,7 @@ from .kems_core.grid_transfer_guard import (
     physical_grid_dispatch_blocked,
 )
 from .kems_core.paid_export_delivery import advance_no_delivery_watchdog
+from .kems_core.paid_idle_protection import bounded_paid_idle_protection_floor
 from .ohme_idle_household_bridge import (
     OhmeIdleHouseholdBridge,
     household_bridge_eligible,
@@ -1980,6 +1981,7 @@ class FoxESSControlBackend:
         daytime_reserve_transition = False
         daytime_reserve_mode_verified = False
         daytime_reserve_readback_pending = False
+        paid_idle_protection_floor: float | None = None
         ev_restart_floor_target: float | None = None
         ev_restart_floor_verified = False
         household_floor_transition = False
@@ -2494,10 +2496,65 @@ class FoxESSControlBackend:
                         and control.desired_battery_export_power_kw <= 0.001
                         and decision.action == "self_use"
                     )
+                    if (
+                        high_rollback_floor_recovery
+                        and not no_paid_export_mode
+                        and not cheap_period_confirmed
+                        and not force_restore
+                        and not commissioning_export_test
+                        and not power_down_export_authorised
+                        and not happy_hour_charge_authorised
+                        and not happy_hour_house_grid_hold_authorised
+                        and not snapshot.saving_session_active
+                        and not hold_only_ev_active
+                        and not ev_hold_source_grace_active
+                        and ev_hold_floor_percent is None
+                        and decision.commands_permitted
+                        and decision.action == "self_use"
+                        and control.plan_safe
+                        and control.data_fresh
+                        and control.grid_available
+                        and not control.island_mode_active
+                        and not control.eps_critical
+                        and not control.site_import_limit_exceeded
+                        and control.ev_grid_guard_status == "inactive"
+                        and control.desired_battery_export_power_kw <= 0.001
+                        and ev_connected is True
+                        and not bridge_paused_verified
+                        and not regular_daytime_floor_authorised
+                        and not household_floor_authorised
+                        and ev_status_state is not None
+                        and str(ev_status_state.state).strip().lower()
+                        in {"plugged_in", "plugged in", "paused"}
+                        and minimum_min_soc_on_grid is not None
+                        and minimum_min_soc_on_grid <= 15.0
+                        and independent_floor_entity is not None
+                    ):
+                        floor_state = self._hass.states.get(independent_floor_entity)
+                        floor_reported_at = getattr(floor_state, "last_reported", None)
+                        now = datetime.now(UTC)
+                        if (
+                            isinstance(floor_reported_at, datetime)
+                            and floor_reported_at.utcoffset() is not None
+                            and 0 <= (now - floor_reported_at).total_seconds() <= 120
+                        ):
+                            paid_idle_protection_floor = (
+                                bounded_paid_idle_protection_floor(
+                                    snapshot,
+                                    observed_floor=_number(floor_state.state),
+                                    site_limit_kw=(
+                                        coordinator.settings.control.site_import_limit_kw
+                                    ),
+                                    positive_is_discharge=(
+                                        coordinator.settings.control.battery_power_positive_is_discharge
+                                    ),
+                                )
+                            )
                     effective_min_soc = resolve_live_min_soc_on_grid(
                         decision,
                         cheap_period_confirmed=cheap_period_confirmed,
                         previous_min_soc_on_grid=self._previous_min_soc_on_grid,
+                        paid_idle_protection_floor_percent=paid_idle_protection_floor,
                         paid_idle_household_10_percent_authorised=(
                             household_floor_authorised
                         ),
@@ -2639,11 +2696,14 @@ class FoxESSControlBackend:
                                         "Min SoC (On Grid) sensor did not "
                                         "confirm 10%; retry in 120 seconds"
                                     )
-                    elif regular_daytime_floor_authorised and effective_min_soc == 15.0:
+                    elif (
+                        regular_daytime_floor_authorised and effective_min_soc == 15.0
+                    ) or paid_idle_protection_floor is not None:
                         # The ordinary daytime reserve is a policy handover,
                         # not a request to relinquish ownership. A delayed
                         # register readback must not restore Back-up/100%.
                         daytime_reserve_transition = True
+                        floor_target = float(effective_min_soc)
                         daytime_reserve_mode_verified = await self._async_select(
                             work_mode_entity, "Self Use", writes
                         )
@@ -2666,16 +2726,17 @@ class FoxESSControlBackend:
                             if physical_floor is not None:
                                 min_soc_ok = await self._async_number(
                                     min_soc_entity,
-                                    15.0,
+                                    floor_target,
                                     writes,
                                     tolerance=0.05,
-                                    force_write=abs(physical_floor - 15.0) > 0.05,
+                                    force_write=abs(physical_floor - floor_target)
+                                    > 0.05,
                                 )
                                 if min_soc_ok:
                                     min_soc_ok = await self._async_wait_number(
                                         entities,
                                         "min_soc_on_grid",
-                                        15.0,
+                                        floor_target,
                                         tolerance=0.05,
                                     )
                         daytime_reserve_readback_pending = bool(
@@ -2683,7 +2744,7 @@ class FoxESSControlBackend:
                         )
                         if daytime_reserve_readback_pending:
                             self._last_write_result = (
-                                "Daytime 15% reserve awaits independent readback; "
+                                "Daytime reserve awaits independent readback; "
                                 "retain Self Use ownership and retry"
                             )
                     elif (
@@ -3080,6 +3141,7 @@ class FoxESSControlBackend:
             "high_rollback_floor_recovery": high_rollback_floor_recovery,
             "high_rollback_baseline": high_rollback_baseline,
             "daytime_reserve_readback_pending": daytime_reserve_readback_pending,
+            "paid_idle_protection_floor_percent": paid_idle_protection_floor,
             "independent_ohme_floor_readback_available": (
                 independent_floor_entity is not None
             ),
@@ -3217,6 +3279,7 @@ class FoxESSControlBackend:
                             decision,
                             cheap_period_confirmed=cheap_period_confirmed,
                             previous_min_soc_on_grid=self._previous_min_soc_on_grid,
+                            paid_idle_protection_floor_percent=paid_idle_protection_floor,
                             pending_intelligent_ev_hold_active=(hold_only_ev_active),
                             regular_daytime_floor_authorised=(
                                 regular_daytime_floor_authorised

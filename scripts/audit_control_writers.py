@@ -103,7 +103,8 @@ def main() -> None:
             if YAML_COMMAND.search(line):
                 print(f"{relative}:{index}: {line.strip()[:180]}")
     print(
-        "Static inventory only; dynamic integrations and physical readbacks need review."
+        "Static inventory only; dynamic integrations and "
+        "physical readbacks need review."
     )
     if unreviewed:
         raise SystemExit("Unreviewed control writers:\n" + "\n".join(unreviewed))

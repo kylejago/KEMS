@@ -339,3 +339,48 @@ def test_daytime_15_percent_delayed_readback_never_restores_backup(rig):
         15.0,
     ]
     assert all(call[3] != "Back-up" for call in hw.calls)
+
+
+def test_paid_idle_high_rollback_uses_live_bounded_hold_not_100(rig):
+    hw, controller, coordinator, snapshot, plan = rig
+    coordinator.entry.options["ohme_idle_house_bridge_enabled"] = True
+    hw.values["sensor.ev_status"].state = "plugged_in"
+    hw.values["select.work_mode"].state = "Self Use"
+    hw.values["sensor.work_mode"].state = "Self Use"
+    hw.values["number.min_soc_on_grid"].state = "10.0"
+    floor = hw.values["sensor.min_soc_on_grid"]
+    floor.state = "10.0"
+    floor.last_reported = datetime.now(UTC)
+    controller._last_applied_action = "self_use"
+    snapshot = replace(
+        snapshot,
+        battery_soc=92.0,
+        ev_connected=True,
+        source_age_seconds={**snapshot.source_age_seconds, "battery_soc": 5.0},
+    )
+    plan = replace(
+        plan,
+        desired_work_mode="Self Use",
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=1.319,
+        desired_grid_export_allowed=False,
+    )
+
+    async def exercise():
+        first = await _update(rig, snapshot=snapshot, control=plan, ev_connected=True)
+        assert first["commands_permitted"]
+        assert first["paid_idle_protection_floor_percent"] == 93.0
+        assert first["effective_min_soc_on_grid"] == 93.0
+        assert first["previous_min_soc_on_grid"] == 100.0
+        assert floor.state == "93.0"
+        second = await _update(
+            rig,
+            snapshot=replace(snapshot, battery_soc=93.0),
+            control=plan,
+            ev_connected=True,
+        )
+        assert second["paid_idle_protection_floor_percent"] == 93.0
+        assert floor.state == "93.0"
+
+    asyncio.run(exercise())
+    assert not any(call[3] in {100.0, "Back-up", "Force Charge"} for call in hw.calls)

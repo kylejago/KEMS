@@ -85,6 +85,7 @@ def resolve_live_min_soc_on_grid(
     happy_hour_house_grid_hold_authorised: bool = False,
     paid_idle_household_10_percent_authorised: bool = False,
     regular_daytime_floor_authorised: bool = False,
+    paid_idle_protection_floor_percent: float | None = None,
 ) -> float | None:
     """Return the physically safe MinSOC target for the reviewed live write.
 
@@ -133,6 +134,16 @@ def resolve_live_min_soc_on_grid(
         and abs(float(requested) - 15.0) <= 0.05
     ):
         return 10.0
+    # A live bounded EV protection target is distinct from the rollback
+    # baseline. Only the backend's independently qualified daytime policy
+    # supplies this value; no new Force Charge or export authority follows.
+    if (
+        decision.commands_permitted
+        and paid_idle_protection_floor_percent is not None
+        and isfinite(paid_idle_protection_floor_percent)
+        and 15.0 <= paid_idle_protection_floor_percent <= 100.0
+    ):
+        return paid_idle_protection_floor_percent
     # Alpha9.163: honour explicit household-only 10% floor.
     # Paid export retains independent 15% physical reserve guard.
     if requested is not None and abs(float(requested) - 10.0) <= 0.05:
