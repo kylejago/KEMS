@@ -381,6 +381,27 @@ def test_paid_idle_high_rollback_uses_live_bounded_hold_not_100(rig):
         )
         assert second["paid_idle_protection_floor_percent"] == 93.0
         assert floor.state == "93.0"
+        before = list(hw.calls)
+        hw.values["sensor.ev_status"].state = "unavailable"
+        unknown = replace(
+            snapshot,
+            battery_soc=93.0,
+            ev_charging=None,
+            ev_power_kw=None,
+            ev_power_age_seconds=None,
+            source_age_seconds={
+                **snapshot.source_age_seconds,
+                "grid_export_kw": 5.0,
+            },
+        )
+        retained = await _update(
+            rig, snapshot=unknown, control=plan, ev_connected=True
+        )
+        assert retained["paid_idle_protection_retained_without_ev_proof"]
+        assert retained["effective_min_soc_on_grid"] == 93.0
+        assert hw.calls == before
+        resume = controller._ohme_idle_bridge.async_restore_if_safe.call_args.kwargs
+        assert resume["keep_paused"]
 
     asyncio.run(exercise())
     assert not any(call[3] in {100.0, "Back-up", "Force Charge"} for call in hw.calls)

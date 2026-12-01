@@ -5,7 +5,10 @@ from datetime import UTC, datetime
 
 import pytest
 from kems_core.models import Snapshot
-from kems_core.paid_idle_protection import bounded_paid_idle_protection_floor
+from kems_core.paid_idle_protection import (
+    bounded_paid_idle_protection_floor,
+    retain_paid_idle_protection_floor,
+)
 
 
 def _sample(**overrides):
@@ -67,3 +70,56 @@ def test_uncertain_or_overloaded_sample_cannot_authorise_live_hold(overrides):
 def test_invalid_physical_floor_cannot_authorise_change():
     assert _floor(_sample(), observed=None) is None
     assert _floor(_sample(), observed=float("nan")) is None
+
+
+def _retain(sample, floor=93.0):
+    return retain_paid_idle_protection_floor(
+        sample,
+        observed_floor=floor,
+        site_limit_kw=14.5,
+        positive_is_discharge=True,
+    )
+
+
+def _unknown_ev(**overrides):
+    values = {
+        "ev_connected": None,
+        "ev_charging": None,
+        "ev_power_kw": None,
+        "ev_power_age_seconds": None,
+        "battery_soc": 93.0,
+        "source_age_seconds": {
+            "battery_soc": 5.0,
+            "grid_import_kw": 5.0,
+            "grid_export_kw": 5.0,
+            "battery_power_kw": 5.0,
+        },
+    }
+    values.update(overrides)
+    return _sample(**values)
+
+
+def test_existing_protective_floor_survives_missing_ev_evidence():
+    assert _retain(_unknown_ev()) == 93.0
+    assert _retain(_unknown_ev(), floor=95.0) == 95.0
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"battery_soc": 94.0},
+        {"battery_power_kw": 0.2},
+        {"grid_import_kw": 15.0},
+        {"grid_export_kw": 0.2},
+        {"source_age_seconds": {}},
+        {"stale_fields": ("battery_soc",)},
+    ],
+)
+def test_unproven_physical_hold_cannot_be_retained(overrides):
+    assert _retain(_unknown_ev(**overrides)) is None
+
+
+def test_retention_never_invents_a_new_target():
+    assert _retain(_unknown_ev(), floor=92.0) is None
+    assert _retain(_unknown_ev(), floor=100.0) is None
+    assert _retain(_unknown_ev(), floor=None) is None
