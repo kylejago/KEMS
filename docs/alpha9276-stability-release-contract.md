@@ -37,3 +37,7 @@ Recovery baseline: alpha9.275, commit `f636c0ac8de0e3efa6d4363c2773168dda0b4c34`
 ## Publication blockers
 
 No claim of completion until P0 live evidence, all agreed implementation and regression gates, source/metadata review, full exact-head CI (including HA Core, HACS, hassfest and panel), and a safe installation opportunity. The higher import setting is enabled only when verified and deliberately selected. If a supplier data source or EV-only isolation cannot be verified, leave it explicitly blocked rather than silently relaxing safety or presenting unconfirmed financial estimates as settled.
+
+## Urgent recovery scope — 1 December 2026
+
+The 06:25 live diagnostic disproved alpha9.275 stability. The user requested release ASAP with the specific stale Ohme ownership correction. Promote only after complete exact-head CI; this recovery release is not the completion of every original acceptance item. Retain unresolved backlog (including complete EV-only routing, full control consolidation, financial settlement and electrical/live higher-capacity commissioning). No change to installed 14.5 kW unless independently approved and explicitly configured. Require live verification of the morning recovery path and do not claim it on the basis of simulated hardware tests.

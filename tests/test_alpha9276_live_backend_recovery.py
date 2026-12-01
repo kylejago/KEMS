@@ -12,7 +12,6 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from kems_core.models import ControlConfig, ControlState, Snapshot
 
 
