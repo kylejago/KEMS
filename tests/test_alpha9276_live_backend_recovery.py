@@ -490,6 +490,7 @@ def _household_rollback_rig(rig):
         desired_battery_export_power_kw=0.0,
         desired_total_discharge_power_kw=0.0,
         desired_grid_export_allowed=False,
+        desired_min_soc_percent=10.0,
     )
     return hw, controller, coordinator, snapshot, plan
 

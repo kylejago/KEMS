@@ -1280,6 +1280,7 @@ class FoxESSControlBackend:
             and control.ev_grid_guard_status == "inactive"
             and control.desired_work_mode == "Self Use"
             and control.desired_battery_export_power_kw <= 0.001
+            and control.desired_min_soc_percent == 10.0
             and snapshot.off_peak is False
             and not snapshot.tariff_stale_fields
             and not snapshot.saving_session_active
@@ -1331,9 +1332,23 @@ class FoxESSControlBackend:
             age = _number(snapshot.source_age_seconds.get(key))
             if (
                 key in snapshot.stale_fields
-                or age is None
-                or not 0 <= age <= 60
                 or _number(getattr(snapshot, key, None)) is None
+            ):
+                return False
+            if age is not None and 0 <= age <= 60:
+                continue
+            # The snapshot's raw timestamp can be older than the current HA
+            # report for an unchanged zero CT. Require a fresh matching report
+            # of the configured source, not just cohort freshness.
+            source_id = getattr(coordinator.entities, key, None)
+            state = self._hass.states.get(source_id) if source_id else None
+            reported = getattr(state, "last_reported", None)
+            if not (
+                isinstance(reported, datetime)
+                and reported.utcoffset() is not None
+                and 0 <= (now - reported).total_seconds() <= 60
+                and _number(state.state) == getattr(snapshot, key)
+                and state.attributes.get("unit_of_measurement") == "kW"
             ):
                 return False
         limit = _number(config.site_import_limit_kw)
@@ -3588,7 +3603,9 @@ class FoxESSControlBackend:
             "baseline_repair_number_minimum": minimum_min_soc_on_grid,
             "last_applied_action": self._last_applied_action,
             "effective_min_soc_on_grid": (
-                100.0
+                10.0
+                if frozen_operational_rollback
+                else 100.0
                 if frozen_regular_overnight
                 else (
                     float(ev_hold_floor_percent)
