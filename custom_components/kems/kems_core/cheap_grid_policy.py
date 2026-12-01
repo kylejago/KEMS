@@ -152,9 +152,7 @@ def qualified_dynamic_ev_charge_kw(
         if ev > house + 0.05:
             return None
         measured_load = house
-    elif membership is False:
-        measured_load = house + ev
-    elif ev <= 0.05:
+    elif membership is False or ev <= 0.05:
         measured_load = house + ev
     else:
         return None

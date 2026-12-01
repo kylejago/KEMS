@@ -45,6 +45,7 @@ from .kems_core.grid_transfer_guard import (
     native_grid_recovery_verified,
     physical_grid_dispatch_blocked,
 )
+from .kems_core.paid_export_delivery import advance_no_delivery_watchdog
 from .ohme_idle_household_bridge import (
     OhmeIdleHouseholdBridge,
     household_bridge_eligible,
@@ -146,6 +147,8 @@ def _paid_export_no_delivery_observed_at(snapshot: Any) -> datetime | None:
     keys = ("battery_power_kw", "grid_import_kw", "house_load_kw")
     readings = [_number(ages.get(key)) for key in keys]
     if any(age is None or not isfinite(age) or not 0 <= age <= 60 for age in readings):
+        return None
+    if max(readings) - min(readings) > 15.0:
         return None
     battery, grid, house, solar, export = (
         _number(getattr(snapshot, key, None))
@@ -598,6 +601,7 @@ class FoxESSControlBackend:
         self._paid_export_stage_blocked = False
         self._paid_export_no_delivery_blocked = False
         self._paid_export_no_delivery_first_at: datetime | None = None
+        self._paid_export_delivery_session_started_at: datetime | None = None
         self._paid_export_stage_reason: str | None = None
         self._last_applied_action: str | None = None
         self._last_verified_min_soc_on_grid: float | None = None
@@ -1622,21 +1626,27 @@ class FoxESSControlBackend:
             and not getattr(self, "_paid_export_no_delivery_blocked", False)
         ):
             observed_at = _paid_export_no_delivery_observed_at(snapshot)
-            first_at = getattr(self, "_paid_export_no_delivery_first_at", None)
-            if observed_at is None:
-                self._paid_export_no_delivery_first_at = None
-            elif (
-                first_at is None
-                or not 0 <= (observed_at - first_at).total_seconds() <= 180
-            ):
-                self._paid_export_no_delivery_first_at = observed_at
-            elif (observed_at - first_at).total_seconds() >= 30:
+            session_started_at = getattr(
+                self, "_paid_export_delivery_session_started_at", None
+            )
+            if session_started_at is None:
+                # A restart has no trustworthy in-memory command timestamp.
+                # Start a new witness window at the current mode observation.
+                session_started_at = snapshot.timestamp
+                self._paid_export_delivery_session_started_at = session_started_at
+            first_at, delivery_failed = advance_no_delivery_watchdog(
+                session_started_at=session_started_at,
+                first_at=getattr(self, "_paid_export_no_delivery_first_at", None),
+                observed_at=observed_at,
+            )
+            self._paid_export_no_delivery_first_at = first_at
+            if delivery_failed:
                 self._paid_export_no_delivery_blocked = True
                 self._paid_export_live_proven = False
-                self._paid_export_no_delivery_first_at = None
                 await self._async_save()
         else:
             self._paid_export_no_delivery_first_at = None
+            self._paid_export_delivery_session_started_at = None
         delivery_fallback_requested = bool(
             ordinary_delivery_window
             and decision.commands_permitted
@@ -2813,6 +2823,12 @@ class FoxESSControlBackend:
                     if applied:
                         if self._last_applied_action != decision.action:
                             self._last_applied_action = decision.action
+                            self._paid_export_no_delivery_first_at = None
+                            self._paid_export_delivery_session_started_at = (
+                                datetime.now(UTC)
+                                if decision.action == "force_discharge"
+                                else None
+                            )
                             await self._async_save()
                         if ev_restart_floor_verified and effective_min_soc == 100.0:
                             self._last_verified_min_soc_on_grid = 100.0

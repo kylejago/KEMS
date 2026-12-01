@@ -548,6 +548,13 @@ def test_field_diagnostic_proves_no_delivery_not_household_absorption():
             }
         },
         {"battery_power_kw": float("nan")},
+        {
+            "source_age_seconds": {
+                "battery_power_kw": 5,
+                "grid_import_kw": 25,
+                "house_load_kw": 5,
+            }
+        },
     ],
 )
 def test_delivery_watchdog_rejects_inconclusive_measurements(overrides):
@@ -556,7 +563,7 @@ def test_delivery_watchdog_rejects_inconclusive_measurements(overrides):
 
 def test_live_delivery_watchdog_call_needs_no_control_config_sign_attribute():
     # Execute the actual backend call expression with the field snapshot.
-    # ControlConfig has no battery_power_positive_is_discharge attribute.
+    # This path must remain independent of a battery sign setting.
     source = ast.parse(BACKEND.read_text(encoding="utf-8"))
     calls = [
         node
