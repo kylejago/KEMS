@@ -1,3 +1,11 @@
+## 0.9.0-alpha9.276
+
+- Recover stale Ohme idle-pause ownership after an already-observed Smart Charge resume, with independent protective floor readback and fresh pause proof before lowering MinSOC.
+- Bound paid export no-delivery recovery using distinct post-command observations; retain lockout and permit separately verified local household recovery. Extend restart recovery to explicitly unplugged EVs.
+- Add an opt-in higher-capacity charging profile, with one effective site ceiling, physical telemetry and prospective EV demand. Existing 14.5 kW remains unchanged; higher capacity requires electrical verification. No EV-only household dispatch is authorised by reporting candidates.
+- Improve provisional EV cost evidence and charging diagnostics; supplier settlement and full control consolidation remain outstanding.
+- Add real backend-path and charging regression tests. Live installation qualification remains required.
+
 ## 0.9.0-alpha9.275
 
 - Fix the live zero-output watchdog crash caused by accessing a nonexistent ControlConfig sign attribute. Absolute near-zero power does not depend on sign. Exercise the actual backend call in regression tests. All prior hardware safety gates remain unchanged.

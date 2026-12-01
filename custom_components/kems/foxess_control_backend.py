@@ -20,6 +20,7 @@ from typing import Any
 from homeassistant.helpers.storage import Store
 from homeassistant.loader import async_get_integration
 
+from .commissioning_restart_proof import restart_household_ev_unplugged
 from .const import (
     CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED,
     DOMAIN,
@@ -44,6 +45,7 @@ from .kems_core.grid_transfer_guard import (
     native_grid_recovery_verified,
     physical_grid_dispatch_blocked,
 )
+from .kems_core.paid_export_delivery import advance_no_delivery_watchdog
 from .ohme_idle_household_bridge import (
     OhmeIdleHouseholdBridge,
     household_bridge_eligible,
@@ -145,6 +147,8 @@ def _paid_export_no_delivery_observed_at(snapshot: Any) -> datetime | None:
     keys = ("battery_power_kw", "grid_import_kw", "house_load_kw")
     readings = [_number(ages.get(key)) for key in keys]
     if any(age is None or not isfinite(age) or not 0 <= age <= 60 for age in readings):
+        return None
+    if max(readings) - min(readings) > 15.0:
         return None
     battery, grid, house, solar, export = (
         _number(getattr(snapshot, key, None))
@@ -597,6 +601,7 @@ class FoxESSControlBackend:
         self._paid_export_stage_blocked = False
         self._paid_export_no_delivery_blocked = False
         self._paid_export_no_delivery_first_at: datetime | None = None
+        self._paid_export_delivery_session_started_at: datetime | None = None
         self._paid_export_stage_reason: str | None = None
         self._last_applied_action: str | None = None
         self._last_verified_min_soc_on_grid: float | None = None
@@ -1572,19 +1577,14 @@ class FoxESSControlBackend:
             ),
         )
 
-        if (
+        # Export-stage lockout forbids forced dispatch, not independently
+        # authorised local Self Use. Keep the original authority decision
+        # available only for the bounded, separately proven local fallback.
+        stage_export_lockout = bool(
             export_authority_active
             and decision.action == "force_discharge"
             and self._paid_export_stage_blocked
-        ):
-            decision = FoxESSControlDecision(
-                backend_available=decision.backend_available,
-                commands_permitted=False,
-                action="release",
-                reason=self._paid_export_stage_reason
-                or "Paid export physical proof is blocked",
-                min_soc_on_grid_percent=decision.min_soc_on_grid_percent,
-            )
+        )
 
         # A separate delivery watchdog also observes already-proven exports.
         # Never turn a repeated zero CT reading into a hardware-failure latch.
@@ -1621,21 +1621,27 @@ class FoxESSControlBackend:
             and not getattr(self, "_paid_export_no_delivery_blocked", False)
         ):
             observed_at = _paid_export_no_delivery_observed_at(snapshot)
-            first_at = getattr(self, "_paid_export_no_delivery_first_at", None)
-            if observed_at is None:
-                self._paid_export_no_delivery_first_at = None
-            elif (
-                first_at is None
-                or not 0 <= (observed_at - first_at).total_seconds() <= 180
-            ):
-                self._paid_export_no_delivery_first_at = observed_at
-            elif (observed_at - first_at).total_seconds() >= 30:
+            session_started_at = getattr(
+                self, "_paid_export_delivery_session_started_at", None
+            )
+            if session_started_at is None:
+                # A restart has no trustworthy in-memory command timestamp.
+                # Start a new witness window at the current mode observation.
+                session_started_at = snapshot.timestamp
+                self._paid_export_delivery_session_started_at = session_started_at
+            first_at, delivery_failed = advance_no_delivery_watchdog(
+                session_started_at=session_started_at,
+                first_at=getattr(self, "_paid_export_no_delivery_first_at", None),
+                observed_at=observed_at,
+            )
+            self._paid_export_no_delivery_first_at = first_at
+            if delivery_failed:
                 self._paid_export_no_delivery_blocked = True
                 self._paid_export_live_proven = False
-                self._paid_export_no_delivery_first_at = None
                 await self._async_save()
         else:
             self._paid_export_no_delivery_first_at = None
+            self._paid_export_delivery_session_started_at = None
         delivery_fallback_requested = bool(
             ordinary_delivery_window
             and decision.commands_permitted
@@ -1664,11 +1670,22 @@ class FoxESSControlBackend:
         # A captured external Back-up/100% baseline is rollback evidence,
         # not an active daytime target. Use the already opted-in pause
         # bridge earlier when it would otherwise prevent household supply.
+        high_rollback_baseline = bool(
+            self._previous_min_soc_on_grid == 100.0
+            and self._previous_work_mode in {"Back-up", "Self Use"}
+        )
         high_rollback_floor_recovery = bool(
             self._entry.options.get(CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED, False)
-            and _number(self._previous_min_soc_on_grid) is not None
-            and self._previous_min_soc_on_grid == 100.0
-            and self._previous_work_mode in {"Back-up", "Self Use"}
+            and high_rollback_baseline
+        )
+        restart_unplugged_proven = restart_household_ev_unplugged(
+            snapshot,
+            ev_connected=ev_connected,
+            ev_status=(
+                str(ev_status_state.state).strip().lower()
+                if ev_status_state is not None
+                else ""
+            ),
         )
         planned_discharge = None
         if decision.action == "force_discharge" and not {
@@ -1701,7 +1718,7 @@ class FoxESSControlBackend:
                 and not ev_hold_source_grace_active
                 and ev_hold_floor_percent is None
                 and not paid_activation_baseline_blocked
-                and not self._paid_export_stage_blocked
+                and (not stage_export_lockout or delivery_fallback_requested)
             ),
             ev_connected=ev_connected,
             ev_status=(
@@ -1750,7 +1767,19 @@ class FoxESSControlBackend:
                 effective_export_limit_kw=effective_export_limit_kw,
             )
 
-        if delivery_fallback_requested and not subthreshold_export_household_fallback:
+        if stage_export_lockout and decision.action == "force_discharge":
+            # No export lockout can be bypassed by a recovery attempt.
+            # If the independent local path did not replace the action,
+            # retain the original release and rollback contract.
+            decision = FoxESSControlDecision(
+                backend_available=decision.backend_available,
+                commands_permitted=False,
+                action="release",
+                reason=self._paid_export_stage_reason
+                or "Paid export physical proof is blocked",
+                min_soc_on_grid_percent=decision.min_soc_on_grid_percent,
+            )
+        elif delivery_fallback_requested and not subthreshold_export_household_fallback:
             decision = FoxESSControlDecision(
                 backend_available=decision.backend_available,
                 commands_permitted=False,
@@ -1781,7 +1810,8 @@ class FoxESSControlBackend:
             and decision.reason
             == "Control-critical commissioning evidence is not ready"
             and restart_household_daytime_window_open()
-            and high_rollback_floor_recovery
+            and high_rollback_baseline
+            and (high_rollback_floor_recovery or restart_unplugged_proven)
             and not no_paid_export_mode
             and not cheap_period_confirmed
             and snapshot.off_peak is False
@@ -1801,7 +1831,8 @@ class FoxESSControlBackend:
             and not control.eps_critical
             and not control.site_import_limit_exceeded
             and not physical_grid_dispatch_blocked(snapshot)
-            and control.operating_reason == "agile_rolling_price_optimised"
+            and control.operating_reason
+            in {"agile_rolling_price_optimised", "agile_rolling_target_reached"}
             and minimum_min_soc_on_grid is not None
             and minimum_min_soc_on_grid <= 10.05
             and effective_export_limit_kw is not None
@@ -1894,11 +1925,22 @@ class FoxESSControlBackend:
             eligible=bridge_candidate,
             ev_status_entity=getattr(coordinator.entities, "ev_status", None),
             ev_power_entity=getattr(coordinator.entities, "ev_power_kw", None),
+            safe_rearm_floor_entity=(
+                self._observation_entity_id(entities, "min_soc_on_grid")
+                if high_rollback_floor_recovery
+                and isinstance(min_soc_item, dict)
+                and min_soc_item.get("observation_source") == "sensor_readback"
+                and min_soc_item.get("readback_entity_id")
+                and min_soc_item.get("readback_entity_id") != min_soc_entity_id
+                else None
+            ),
         )
         restart_household_fallback = bool(
             restart_household_decision is not None
-            and bridge_paused_verified
-            and bridge_candidate
+            and (
+                restart_unplugged_proven
+                or (bridge_paused_verified and bridge_candidate)
+            )
             and restart_household_daytime_window_open()
         )
         if restart_household_fallback:
@@ -2797,6 +2839,12 @@ class FoxESSControlBackend:
                     if applied:
                         if self._last_applied_action != decision.action:
                             self._last_applied_action = decision.action
+                            self._paid_export_no_delivery_first_at = None
+                            self._paid_export_delivery_session_started_at = (
+                                datetime.now(UTC)
+                                if decision.action == "force_discharge"
+                                else None
+                            )
                             await self._async_save()
                         if ev_restart_floor_verified and effective_min_soc == 100.0:
                             self._last_verified_min_soc_on_grid = 100.0
@@ -2978,6 +3026,15 @@ class FoxESSControlBackend:
                 delivery_fallback_requested and subthreshold_export_household_fallback
             ),
             "high_rollback_floor_recovery": high_rollback_floor_recovery,
+            "high_rollback_baseline": high_rollback_baseline,
+            "paid_export_stage_lockout_local_fallback": bool(
+                stage_export_lockout
+                and delivery_fallback_requested
+                and subthreshold_export_household_fallback
+                and decision.commands_permitted
+                and decision.action == "self_use"
+            ),
+            "restart_household_ev_unplugged_proven": restart_unplugged_proven,
             "restart_household_fallback": restart_household_fallback,
             "restart_household_fallback_candidate": (
                 restart_household_decision is not None

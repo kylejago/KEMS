@@ -18,6 +18,8 @@ from homeassistant.helpers.selector import (
 from .const import (
     CONF_ADDITIONAL_COSTS,
     CONF_ANNUAL_MAINTENANCE,
+    CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT,
+    CONF_APPROVED_EV_MAX_CHARGE,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CURRENT,
     CONF_BATTERY_DEGRADATION,
@@ -297,6 +299,10 @@ BATTERY_SCHEMA = vol.Schema(
         vol.Required(CONF_INVERTER_LIMIT): _number(0.1, 100, 0.1, "kW"),
         vol.Required(CONF_EXPORT_LIMIT): _number(0, 100, 0.1, "kW"),
         vol.Required(CONF_SITE_IMPORT_LIMIT): _number(0, 100, 0.1, "kW"),
+        vol.Required(CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT): _number(
+            0, 100, 0.1, "kW"
+        ),
+        vol.Required(CONF_APPROVED_EV_MAX_CHARGE): _number(0, 100, 0.1, "kW"),
         vol.Required(CONF_CHARGE_EFFICIENCY): _number(0.5, 1.0, 0.01),
         vol.Required(CONF_DISCHARGE_EFFICIENCY): _number(0.5, 1.0, 0.01),
         vol.Required(CONF_BATTERY_POWER_POSITIVE_IS_DISCHARGE): BOOLEAN_SELECTOR,

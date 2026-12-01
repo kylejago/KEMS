@@ -199,18 +199,17 @@ async def async_get_config_entry_diagnostics(
 
     ohme_mode_state = _state_payload(hass, configured.get("ohme_charge_mode", ""))
     ohme_status_state = _state_payload(hass, configured.get("ev_status", ""))
-    ohme_power_state = _state_payload(hass, configured.get("ev_power_kw", ""))
     extra_slot_policy = ohme_extra_slot_evidence(
         entry.options,
         charge_mode=ohme_mode_state.get("state"),
         charger_status=ohme_status_state.get("state"),
-        charging_power_kw=ohme_power_state.get("state"),
+        charging_power_kw=data.snapshot.ev_power_kw,
         regular_offpeak_state=(
             offpeak_state.state if offpeak_state is not None else None
         ),
         mode_age_seconds=ohme_mode_state.get("report_age_seconds"),
         status_age_seconds=ohme_status_state.get("report_age_seconds"),
-        power_age_seconds=ohme_power_state.get("report_age_seconds"),
+        power_age_seconds=data.snapshot.ev_power_age_seconds,
     )
 
     update_snapshot = update_orchestrator_snapshot(hass, entry)

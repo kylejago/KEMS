@@ -23,10 +23,10 @@ from .happy_hour_soc_continuity import HappyHourChargeHeadroomContinuity
 from .kems_core.cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
     bounded_reward_charge_kw,
-    limited_cheap_charge_kw,
     native_poll_observation,
     observed_battery_power,
     physical_source_age,
+    shared_cheap_charge_kw,
 )
 from .kems_core.control_write_authority import assess_happy_hour_charge_authority
 
@@ -998,20 +998,38 @@ def verified_live_happy_hour_charge_kw(
     # demand, then leave a further 0.5 kW for telemetry lag and losses.
     # A positive allocation is permission to consider charging, not a
     # requirement to stretch that energy over the entire hour.
-    site_charge_kw = limited_cheap_charge_kw(
-        max_charge,
-        min(max_charge, inverter),
-        site_limit,
-        max(base_grid_demand, house + ev),
+    approved_limit = (
+        _number(getattr(control_config, "approved_dynamic_site_import_limit_kw", 0.0))
+        or 0.0
+    )
+    measured_non_charge = (
+        house
+        if approved_limit > 14.5
+        and getattr(snapshot, "ev_load_in_house_load", None) is True
+        else house + ev
+    )
+    site_charge_kw = shared_cheap_charge_kw(
+        snapshot,
+        requested_kw=max_charge,
+        max_charge_kw=min(max_charge, inverter),
+        site_limit_kw=site_limit,
+        non_charge_demand_kw=max(base_grid_demand, measured_non_charge),
         observed_grid_kw=grid,
         ev_active=ev > 0.25,
         reserve_kw=0.5,
+        approved_site_limit_kw=approved_limit,
+        approved_ev_max_kw=(
+            _number(getattr(control_config, "approved_ev_max_charge_kw", 0.0)) or 0.0
+        ),
+        positive_is_discharge=bool(
+            getattr(simulation_config, "battery_power_positive_is_discharge", True)
+        ),
     )
     # Reserve the remaining non-controllable demand without counting on
     # unobserved solar generation. The next scan re-evaluates the independent
     # hour ledger and physical headroom; the local BMS still owns its limits.
     noncharge_reserve = max(
-        (house + ev) * hours_left,
+        measured_non_charge * hours_left,
         _number(context.get("projected_home_import_kwh_remaining")) or 0.0,
     )
     safe_target = bounded_reward_charge_kw(

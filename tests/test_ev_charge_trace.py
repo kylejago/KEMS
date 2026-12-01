@@ -11,7 +11,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
-from kems_core import Snapshot
+from kems_core import ControlConfig, Snapshot
 
 KEMS = Path(__file__).parents[1] / "custom_components" / "kems"
 NOW = datetime(2026, 9, 27, 20, 0, tzinfo=UTC)
@@ -383,6 +383,31 @@ def test_extra_slot_cost_estimates_only_qualified_adjacent_samples():
         == "stale_power"
     )
     assert module.extra_slot_cost_sample(snap, None)["status"] == "not_qualified"
+    repeated = module.build_ev_trace_sample(
+        replace(
+            snap,
+            timestamp=NOW + timedelta(seconds=60),
+            ev_power_age_seconds=68.0,
+        ),
+        event="scan",
+        extra_slot_policy=policy,
+    )
+    assert (
+        module.summarise_extra_slot_cost([a, repeated])["estimated_candidate_ev_kwh"]
+        == 0
+    )
+    assert (
+        module.extra_slot_cost_sample(
+            replace(snap, battery_power_kw=-7.0), policy, positive_is_discharge=False
+        )["status"]
+        == "ambiguous_grid_allocation"
+    )
+    assert (
+        module.extra_slot_cost_sample(replace(snap, ev_power_age_seconds=91.0), policy)[
+            "status"
+        ]
+        == "stale_ev_power"
+    )
     b["timestamp"] = (NOW + timedelta(minutes=2)).isoformat()
     assert module.summarise_extra_slot_cost([a, b])["estimated_candidate_ev_kwh"] == 0
 
@@ -473,3 +498,41 @@ def test_ev_cost_evidence_persists_and_never_bridges_restart():
         )
 
     asyncio.run(exercise())
+
+
+def test_qualified_dynamic_charging_trace_does_not_flag_legacy_cap():
+    module, _ = _load_trace_module()
+    snapshot = replace(
+        _snapshot(connected=True, charging=True, cheap=True),
+        ev_load_in_house_load=True,
+        ev_power_kw=7.6,
+        house_load_kw=9.1,
+        battery_power_kw=-7.0,
+        grid_import_kw=16.1,
+        source_age_seconds={
+            "house_load_kw": 8.0,
+            "grid_import_kw": 8.0,
+            "battery_power_kw": 8.0,
+        },
+    )
+    config = ControlConfig(
+        site_import_limit_kw=18.4,
+        approved_dynamic_site_import_limit_kw=18.4,
+        approved_ev_max_charge_kw=7.6,
+    )
+    plan = SimpleNamespace(desired_charge_power_kw=7.0, site_import_limit_kw=18.4)
+    sample = module.build_ev_trace_sample(
+        snapshot, event="scan", planned_control=plan, control_config=config
+    )
+    audit = sample["ev_cheap_charge_cap_audit"]
+    assert audit["charge_cap_kw_when_ev_charging"] == 7.0
+    assert audit["charge_cap_basis"] == "dynamic_physical_upper_bound"
+    assert not audit["cap_target_exceeded"]
+    stale = module.build_ev_trace_sample(
+        replace(snapshot, ev_power_age_seconds=31.0),
+        event="scan",
+        planned_control=plan,
+        control_config=config,
+    )["ev_cheap_charge_cap_audit"]
+    assert stale["charge_cap_basis"] == "dynamic_unverified"
+    assert stale["cap_target_exceeded"]

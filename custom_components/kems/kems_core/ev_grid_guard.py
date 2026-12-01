@@ -17,8 +17,8 @@ from .cheap_grid_policy import (
 )
 from .cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
-    limited_cheap_charge_kw,
     physical_source_age,
+    shared_cheap_charge_kw,
 )
 from .models import ControlConfig, ControlState, Snapshot
 
@@ -33,6 +33,16 @@ def _nonnegative(value: float | None) -> float | None:
     if value is None or not isfinite(value):
         return None
     return max(float(value), 0.0)
+
+
+def _signed_battery_power(
+    snapshot: Snapshot, *, positive_is_discharge: bool
+) -> float | None:
+    """Express physical power as discharge-positive for replacement demand."""
+    power = snapshot.battery_power_kw
+    if power is None or not isfinite(power):
+        return None
+    return power if positive_is_discharge else -power
 
 
 def measured_ohme_ev_charge_active(snapshot: Snapshot) -> bool:
@@ -122,7 +132,11 @@ def protect_measured_ohme_ev_hold(
         )
 
     grid = _nonnegative(snapshot.grid_import_kw)
-    discharge = _nonnegative(snapshot.battery_power_kw)
+    discharge = _nonnegative(
+        _signed_battery_power(
+            snapshot, positive_is_discharge=config.battery_power_positive_is_discharge
+        )
+    )
     limit = config.site_import_limit_kw
     if (
         grid is None
@@ -262,7 +276,11 @@ def protect_pending_intelligent_ev_hold(
         )
 
     grid = _nonnegative(snapshot.grid_import_kw)
-    battery_discharge = _nonnegative(snapshot.battery_power_kw)
+    battery_discharge = _nonnegative(
+        _signed_battery_power(
+            snapshot, positive_is_discharge=config.battery_power_positive_is_discharge
+        )
+    )
     if config.site_import_limit_kw is not None:
         if (
             grid is None
@@ -338,7 +356,12 @@ def protect_pending_intelligent_ev_hold(
 
 
 def _balanced_overnight_site_demand(
-    snapshot: Snapshot, house: float, ev: float, grid: float
+    snapshot: Snapshot,
+    house: float,
+    ev: float,
+    grid: float,
+    *,
+    positive_is_discharge: bool = True,
 ) -> float | None:
     """Corroborate a no-charge hold, not new charging or EV isolation.
 
@@ -369,7 +392,11 @@ def _balanced_overnight_site_demand(
         return None
     # Signed battery power also subtracts existing charge demand from CT
     # import. AC conversion losses remain conservatively in the bound.
-    supply = grid + snapshot.battery_power_kw
+    supply = grid + (
+        snapshot.battery_power_kw
+        if positive_is_discharge
+        else -snapshot.battery_power_kw
+    )
     if abs(supply - house) > 0.5 or supply < ev:
         return None
     return max(supply, house)
@@ -391,7 +418,9 @@ def _charging_overnight_hold_bound(
     night-time balance. Use the entire measured CT import as the conservative
     bound; never infer a new charging setpoint or relax the discharge proof.
     """
-    battery = snapshot.battery_power_kw
+    battery = _signed_battery_power(
+        snapshot, positive_is_discharge=config.battery_power_positive_is_discharge
+    )
     limit = config.site_import_limit_kw
     if (
         snapshot.off_peak is not True
@@ -517,7 +546,9 @@ def regular_overnight_grid_supply(
     # CT contains existing charging demand. Never subtract it to establish
     # a new charge target on uncertain scope. For a hold, CT plus the full
     # measured battery discharge conservatively bounds replacement import.
-    battery = snapshot.battery_power_kw
+    battery = _signed_battery_power(
+        snapshot, positive_is_discharge=config.battery_power_positive_is_discharge
+    )
     ages = {
         key: physical_source_age(snapshot, key)
         for key in ("grid_import_kw", "battery_power_kw")
@@ -559,14 +590,18 @@ def regular_overnight_grid_supply(
                 site_import_limit_exceeded=True,
                 blocked_reason="Regular cheap-period replacement demand unverified",
             )
-    charge = limited_cheap_charge_kw(
-        0.0 if hold_only else max(control.desired_charge_power_kw, 0.0),
-        max(config.max_charge_kw, 0.0),
-        limit,
-        demand,
+    charge = shared_cheap_charge_kw(
+        snapshot,
+        requested_kw=0.0 if hold_only else max(control.desired_charge_power_kw, 0.0),
+        max_charge_kw=max(config.max_charge_kw, 0.0),
+        site_limit_kw=limit,
+        non_charge_demand_kw=demand,
         observed_grid_kw=grid,
         ev_active=ev_active,
         reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+        approved_site_limit_kw=config.approved_dynamic_site_import_limit_kw,
+        approved_ev_max_kw=config.approved_ev_max_charge_kw,
+        positive_is_discharge=config.battery_power_positive_is_discharge,
     )
     held = apply_verified_cheap_grid_hold(
         control, charge_kw=round(charge, 3), hold_authorised=True
@@ -738,6 +773,33 @@ def protect_live_cheap_ev(
         ),
     )
     if ev_prearm and not ev_active:
+        if (
+            config.site_import_limit_kw is not None
+            and config.site_import_limit_kw > 14.5
+            and config.approved_dynamic_site_import_limit_kw > 14.5
+        ):
+            house = _nonnegative(snapshot.house_load_kw)
+            grid = _nonnegative(snapshot.grid_import_kw)
+            charge = 0.0
+            if house is not None and grid is not None:
+                charge = shared_cheap_charge_kw(
+                    snapshot,
+                    requested_kw=max(control.desired_charge_power_kw, 0.0),
+                    max_charge_kw=max(config.max_charge_kw, 0.0),
+                    site_limit_kw=config.site_import_limit_kw,
+                    non_charge_demand_kw=max(house, control.grid_bypass_power_kw),
+                    observed_grid_kw=grid,
+                    ev_active=False,
+                    reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+                    approved_site_limit_kw=config.approved_dynamic_site_import_limit_kw,
+                    approved_ev_max_kw=config.approved_ev_max_charge_kw,
+                    positive_is_discharge=config.battery_power_positive_is_discharge,
+                )
+            control = replace(
+                control,
+                desired_charge_power_kw=round(charge, 3),
+                desired_work_mode="Force Charge" if charge > 0.001 else "Self Use",
+            )
         # Arm the physical floor before Ohme begins drawing.  Preserve the
         # existing confirmed-cheap battery charge decision; only the MinSOC
         # floor changes, so a later EV ramp cannot immediately pull energy
@@ -806,7 +868,13 @@ def protect_live_cheap_ev(
     # assume that reducing charge independently isolates battery from the EV.
     observed_over_limit = grid > limit + 0.001
     balanced_hold_demand = (
-        _balanced_overnight_site_demand(snapshot, house, ev, grid)
+        _balanced_overnight_site_demand(
+            snapshot,
+            house,
+            ev,
+            grid,
+            positive_is_discharge=config.battery_power_positive_is_discharge,
+        )
         if conservative_demand > limit and not observed_over_limit
         else None
     )
@@ -830,18 +898,22 @@ def protect_live_cheap_ev(
         conservative_demand = balanced_hold_demand
     else:
         balanced_hold_demand = None
-    charge = limited_cheap_charge_kw(
-        (
+    charge = shared_cheap_charge_kw(
+        snapshot,
+        requested_kw=(
             0.0
             if observed_over_limit or balanced_hold_demand is not None
             else max(control.desired_charge_power_kw, 0.0)
         ),
-        max(config.max_charge_kw, 0.0),
-        limit,
-        conservative_demand,
+        max_charge_kw=max(config.max_charge_kw, 0.0),
+        site_limit_kw=limit,
+        non_charge_demand_kw=conservative_demand,
         observed_grid_kw=grid,
         ev_active=True,
         reserve_kw=_EV_CHEAP_GRID_IMPORT_RESERVE_KW,
+        approved_site_limit_kw=config.approved_dynamic_site_import_limit_kw,
+        approved_ev_max_kw=config.approved_ev_max_charge_kw,
+        positive_is_discharge=config.battery_power_positive_is_discharge,
     )
     total = conservative_demand + charge
     # The reviewed cheap planner may have rejected its *uncapped* 7 kW

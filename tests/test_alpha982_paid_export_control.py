@@ -237,8 +237,8 @@ def test_alpha982_release_identity_and_dormant_no_export_contract() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.275"
-    assert reason.startswith("Alpha9.275:")
+    assert manifest["version"] == "0.9.0-alpha9.276"
+    assert reason.startswith("Alpha9.276:")
     assert "1.0 kW" in reason
     assert "two low-solar samples" in reason
     assert "15% planning/export target" in reason
@@ -548,6 +548,13 @@ def test_field_diagnostic_proves_no_delivery_not_household_absorption():
             }
         },
         {"battery_power_kw": float("nan")},
+        {
+            "source_age_seconds": {
+                "battery_power_kw": 5,
+                "grid_import_kw": 25,
+                "house_load_kw": 5,
+            }
+        },
     ],
 )
 def test_delivery_watchdog_rejects_inconclusive_measurements(overrides):
@@ -556,7 +563,7 @@ def test_delivery_watchdog_rejects_inconclusive_measurements(overrides):
 
 def test_live_delivery_watchdog_call_needs_no_control_config_sign_attribute():
     # Execute the actual backend call expression with the field snapshot.
-    # ControlConfig has no battery_power_positive_is_discharge attribute.
+    # This path must remain independent of a battery sign setting.
     source = ast.parse(BACKEND.read_text(encoding="utf-8"))
     calls = [
         node
@@ -579,3 +586,20 @@ def test_live_delivery_watchdog_call_needs_no_control_config_sign_attribute():
         },
     )
     assert result == snapshot.timestamp - timedelta(seconds=15.9)
+
+
+def test_stage_lockout_does_not_preempt_independent_local_delivery_recovery():
+    source = BACKEND.read_text(encoding="utf-8")
+    live = source.split("async def async_update(", 1)[1]
+    gate = live.index("stage_export_lockout = bool(")
+    watchdog = live.index("delivery_fallback_requested = bool(")
+    fallback = live.index("control = _subthreshold_paid_export_household_plan(")
+    release = live.index(
+        'if stage_export_lockout and decision.action == "force_discharge":'
+    )
+    assert gate < watchdog < fallback < release
+    assert (
+        "and (not stage_export_lockout or delivery_fallback_requested)"
+        in live[fallback:release]
+    )
+    assert 'action="release"' in live[release : release + 1000]

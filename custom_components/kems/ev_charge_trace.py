@@ -15,7 +15,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_NAMESPACE
-from .kems_core.models import Snapshot
+from .kems_core.cheap_grid_policy import qualified_dynamic_ev_charge_kw
+from .kems_core.models import ControlConfig, Snapshot
 from .kems_core.shared_bus_balance import candidate_extra_slot_house_routing
 
 STORAGE_VERSION = 1
@@ -44,6 +45,7 @@ def build_ev_trace_sample(
     foxess_control: dict[str, Any] | None = None,
     command_shadow: dict[str, Any] | None = None,
     planned_control: Any = None,
+    control_config: ControlConfig | None = None,
     extra_slot_policy: dict[str, Any] | None = None,
     reward_event_active: bool = False,
 ) -> dict[str, Any]:
@@ -66,6 +68,33 @@ def build_ev_trace_sample(
         and (snapshot.ev_charging is True or (snapshot.ev_power_kw or 0.0) > 0.25)
     )
     charge_target = getattr(planned_control, "desired_charge_power_kw", None)
+    config = control_config or ControlConfig()
+    dynamic_profile = bool(
+        config.site_import_limit_kw is not None
+        and config.site_import_limit_kw > 14.5
+        and config.approved_dynamic_site_import_limit_kw > 14.5
+    )
+    charge_cap = 5.0 if confirmed_ev_cheap else None
+    cap_basis = "legacy_fixed" if confirmed_ev_cheap else "not_applicable"
+    if confirmed_ev_cheap and dynamic_profile:
+        cap = qualified_dynamic_ev_charge_kw(
+            snapshot,
+            requested_kw=max(config.max_charge_kw, 0.0),
+            max_charge_kw=min(config.max_charge_kw, config.inverter_limit_kw),
+            site_limit_kw=config.site_import_limit_kw,
+            approved_site_limit_kw=config.approved_dynamic_site_import_limit_kw,
+            maximum_ev_kw=config.approved_ev_max_charge_kw,
+            non_charge_demand_kw=0.0,
+            reserve_kw=0.75,
+            positive_is_discharge=config.battery_power_positive_is_discharge,
+        )
+        charge_cap = cap if cap is not None else 0.0
+        cap_basis = (
+            "dynamic_physical_upper_bound" if cap is not None else "dynamic_unverified"
+        )
+    battery_discharge = snapshot.battery_power_kw
+    if battery_discharge is not None and not config.battery_power_positive_is_discharge:
+        battery_discharge = -battery_discharge
     charging_audit = {
         "confirmed_cheap_ev_charging": confirmed_ev_cheap,
         "desired_battery_charge_power_kw": charge_target,
@@ -74,16 +103,18 @@ def build_ev_trace_sample(
         "site_import_headroom_kw": getattr(
             planned_control, "site_import_headroom_kw", None
         ),
-        "charge_cap_kw_when_ev_charging": 5.0 if confirmed_ev_cheap else None,
+        "charge_cap_kw_when_ev_charging": charge_cap,
+        "charge_cap_basis": cap_basis,
         "cap_target_exceeded": bool(
             confirmed_ev_cheap
+            and charge_cap is not None
             and isinstance(charge_target, (int, float))
-            and charge_target > 5.001
+            and charge_target > charge_cap + 0.001
         ),
         "battery_discharging_during_ev_charge": bool(
             confirmed_ev_cheap
-            and snapshot.battery_power_kw is not None
-            and snapshot.battery_power_kw > 0.3
+            and battery_discharge is not None
+            and battery_discharge > 0.3
         ),
         "source_note": (
             "KEMS desired target and time-aligned sampled physical power; "
@@ -136,16 +167,22 @@ def build_ev_trace_sample(
             and snapshot.ev_charging is True
             and snapshot.ev_power_kw is not None
             and snapshot.grid_import_kw is not None
-            and snapshot.battery_power_kw is not None
+            and battery_discharge is not None
             and snapshot.ev_power_kw - snapshot.grid_import_kw > 0.3
-            and snapshot.battery_power_kw > 0.3
+            and battery_discharge > 0.3
         ),
         "extra_slot_house_routing_candidate": candidate_extra_slot_house_routing(
             snapshot,
             site_import_limit_kw=getattr(planned_control, "site_import_limit_kw", None),
+            battery_positive_is_discharge=config.battery_power_positive_is_discharge,
+            inverter_limit_kw=config.inverter_limit_kw,
+            max_discharge_kw=config.max_discharge_kw,
         ),
         "extra_slot_cost_sample": extra_slot_cost_sample(
-            snapshot, extra_slot_policy, reward_event_active=reward_event_active
+            snapshot,
+            extra_slot_policy,
+            reward_event_active=reward_event_active,
+            positive_is_discharge=config.battery_power_positive_is_discharge,
         ),
         "existing_live_control": {
             "decision_action": control.get("decision_action"),
@@ -213,7 +250,9 @@ def _finite_number(value):
     )
 
 
-def extra_slot_cost_sample(snapshot, policy, *, reward_event_active=False):
+def extra_slot_cost_sample(
+    snapshot, policy, *, reward_event_active=False, positive_is_discharge=True
+):
     """Conservative, non-authoritative price and power evidence for one scan."""
     if not policy or policy.get("estimated_ev_only_discount_candidate") is not True:
         return {"status": "not_qualified"}
@@ -232,6 +271,15 @@ def extra_slot_cost_sample(snapshot, policy, *, reward_event_active=False):
     export = snapshot.grid_export_kw
     if not all(_finite_number(value) for value in (ev, grid, battery, solar, export)):
         return {"status": "incomplete_power"}
+    ev_age = snapshot.ev_power_age_seconds
+    if (
+        not _finite_number(ev_age)
+        or not 0 <= ev_age <= 90
+        or "ev_power_kw" in snapshot.stale_fields
+        or snapshot.timestamp.utcoffset() is None
+    ):
+        return {"status": "stale_ev_power"}
+    battery = battery if positive_is_discharge else -battery
     for field in (
         "grid_import_kw",
         "grid_export_kw",
@@ -277,6 +325,7 @@ def extra_slot_cost_sample(snapshot, policy, *, reward_event_active=False):
     return {
         "status": "candidate",
         "ev_kw": ev,
+        "ev_observed_at": (snapshot.timestamp - timedelta(seconds=ev_age)).isoformat(),
         "day_rate_pence": day,
         "estimated_ev_rate_pence": cheap,
         "supplier_discount_confirmed": False,
@@ -298,6 +347,16 @@ def extra_slot_interval(left, right):
             return None
         elapsed = (end - start).total_seconds()
         if not 0 < elapsed <= 90:
+            return None
+        # A repeated charger report is not a second independent observation.
+        observed_a = datetime.fromisoformat(a["ev_observed_at"])
+        observed_b = datetime.fromisoformat(b["ev_observed_at"])
+        if (
+            observed_a.utcoffset() is None
+            or observed_b.utcoffset() is None
+            or not observed_a < observed_b <= end
+            or observed_a > start
+        ):
             return None
         slot = int(start.timestamp() // 1800)
         if slot != int(end.timestamp() // 1800):
@@ -525,7 +584,12 @@ class EVChargeTraceRecorder:
                 ),
                 "confirmed_cheap_ev_samples": len(audits),
                 "unexpected_battery_discharge_samples": discharge_events,
-                "charge_target_above_5kw_samples": cap_exceedances,
+                "charge_target_above_5kw_samples": sum(
+                    _finite_number(item.get("desired_battery_charge_power_kw"))
+                    and item["desired_battery_charge_power_kw"] > 5.001
+                    for item in audits
+                ),
+                "charge_target_above_applicable_cap_samples": cap_exceedances,
                 "samples_missing_planned_target": sum(
                     item.get("desired_battery_charge_power_kw") is None
                     for item in audits
@@ -588,6 +652,7 @@ class EVChargeTraceRecorder:
         foxess_control: dict[str, Any] | None = None,
         command_shadow: dict[str, Any] | None = None,
         planned_control: Any = None,
+        control_config: ControlConfig | None = None,
         extra_slot_policy: dict[str, Any] | None = None,
         reward_event_active: bool = False,
     ) -> bool:
@@ -620,6 +685,7 @@ class EVChargeTraceRecorder:
             foxess_control=foxess_control,
             command_shadow=command_shadow,
             planned_control=planned_control,
+            control_config=control_config,
             extra_slot_policy=extra_slot_policy,
             reward_event_active=reward_event_active,
         )

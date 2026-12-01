@@ -1,0 +1,269 @@
+"""Exercise the real FoxESS update path with isolated command/readback states."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import sys
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from kems_core.models import ControlConfig, ControlState, Snapshot
+
+
+def _load_backend():
+    root = Path(__file__).parents[1] / "custom_components" / "kems"
+    package = ModuleType("kems_backend_276")
+    package.__path__ = [str(root)]
+    shadow = ModuleType("kems_backend_276.foxess_command_shadow")
+    shadow.build_foxess_command_shadow_snapshot = lambda *_a, **_k: {}
+    ha = ModuleType("homeassistant")
+    ha.__path__ = []
+    helpers = ModuleType("homeassistant.helpers")
+    helpers.__path__ = []
+    storage = ModuleType("homeassistant.helpers.storage")
+    storage.Store = lambda *_a: None
+    loader = ModuleType("homeassistant.loader")
+    loader.async_get_integration = AsyncMock()
+    modules = {
+        package.__name__: package,
+        shadow.__name__: shadow,
+        ha.__name__: ha,
+        helpers.__name__: helpers,
+        storage.__name__: storage,
+        loader.__name__: loader,
+    }
+    with patch.dict(sys.modules, modules):
+        # Use the actual backend, authority and bridge modules; only HA I/O
+        # and reviewed entity binding are substituted.
+        module = importlib.import_module("kems_backend_276.foxess_control_backend")
+    return module
+
+
+class Hardware:
+    """Mock services, retaining command and independent sensor values separately."""
+
+    def __init__(self):
+        self.values = {}
+        self.bindings = {}
+        self.calls = []
+        for key, value in (
+            ("work_mode", "Force Discharge"),
+            ("min_soc_on_grid", 15.0),
+            ("force_charge_power", 0.0),
+            ("force_discharge_power", 4.0),
+            ("export_power_limit", 7000.0),
+        ):
+            command = ("select." if key == "work_mode" else "number.") + key
+            sensor = "sensor." + key
+            attrs = (
+                {"options": ["Self Use", "Back-up", "Force Charge", "Force Discharge"]}
+                if key == "work_mode"
+                else {"min": 10.0 if key == "min_soc_on_grid" else 0.0, "max": 20000}
+            )
+            self.values[command] = SimpleNamespace(state=str(value), attributes=attrs)
+            self.values[sensor] = SimpleNamespace(state=str(value), attributes={})
+            self.bindings[key] = (command, sensor)
+        self.values["sensor.ev_status"] = SimpleNamespace(
+            state="unplugged", attributes={}
+        )
+        self.hass = SimpleNamespace(
+            states=SimpleNamespace(get=self.values.get),
+            services=SimpleNamespace(async_call=self.call),
+        )
+
+    def shadow(self, *_args, **_kwargs):
+        entities = {}
+        for key, (command, sensor) in self.bindings.items():
+            observed = self.values[sensor].state
+            entities[key] = {
+                "entity_id": command,
+                "readback_entity_id": sensor,
+                "status": "PASS",
+                "normalised_observation": (
+                    observed if key == "work_mode" else float(observed)
+                ),
+                "observation_source": "sensor_readback",
+            }
+        return {
+            "entity_binding": {"status": "PASS", "entities": entities},
+            "effective_export_limit_kw": 7.0,
+        }
+
+    async def call(self, domain, service, payload, *, blocking):
+        assert blocking
+        command = payload["entity_id"]
+        value = payload["option"] if domain == "select" else payload["value"]
+        self.calls.append((domain, service, command, value))
+        self.values[command].state = str(value)
+        key = command.split(".", 1)[1]
+        self.values[self.bindings[key][1]].state = str(value)
+
+
+@pytest.fixture
+def rig(monkeypatch):
+    backend = _load_backend()
+    hw = Hardware()
+    store = SimpleNamespace(async_load=AsyncMock(), async_save=AsyncMock())
+    bridge = SimpleNamespace(
+        owned=False,
+        status={},
+        async_prepare=AsyncMock(return_value=False),
+        async_restore_if_safe=AsyncMock(),
+    )
+    monkeypatch.setattr(backend, "Store", lambda *_a: store)
+    monkeypatch.setattr(backend, "OhmeIdleHouseholdBridge", lambda *_a: bridge)
+    monkeypatch.setattr(backend, "build_foxess_command_shadow_snapshot", hw.shadow)
+    entry = SimpleNamespace(entry_id="test", options={})
+    controller = backend.FoxESSControlBackend(hw.hass, entry)
+    monkeypatch.setattr(
+        controller,
+        "_foxess_version",
+        AsyncMock(return_value=backend.FOXESS_MODBUS_REVIEWED_VERSION),
+    )
+    controller._owned = True
+    controller._previous_work_mode = "Back-up"
+    controller._previous_min_soc_on_grid = 100.0
+    controller._previous_force_discharge_power_kw = 0.888
+    controller._previous_export_power_limit_w = 7000.0
+    controller._last_applied_action = "force_discharge"
+    settings = SimpleNamespace(
+        control=ControlConfig(
+            operating_mode="control",
+            control_enabled=True,
+            commissioned=True,
+            normal_reserve_percent=15.0,
+            site_import_limit_kw=14.5,
+        )
+    )
+    coordinator = SimpleNamespace(
+        settings=settings,
+        entry=entry,
+        entities=SimpleNamespace(ev_status="sensor.ev_status", ev_power_kw=None),
+    )
+    now = datetime.now(UTC)
+    snapshot = Snapshot(
+        timestamp=now,
+        next_offpeak_start=now + timedelta(hours=1),
+        off_peak=False,
+        ev_connected=False,
+        ev_charging=False,
+        ev_power_kw=0.0,
+        ev_power_age_seconds=5.0,
+        battery_soc=19.0,
+        battery_power_kw=0.0,
+        grid_import_kw=1.319,
+        house_load_kw=1.319,
+        grid_export_kw=0.0,
+        solar_power_kw=0.0,
+        source_age_seconds={
+            "battery_power_kw": 5.0,
+            "grid_import_kw": 5.0,
+            "house_load_kw": 5.0,
+        },
+    )
+    plan = ControlState(
+        operating_mode="control",
+        operating_reason="agile_rolling_price_optimised",
+        desired_work_mode="Feed-in First",
+        desired_battery_to_home_power_kw=1.319,
+        desired_battery_export_power_kw=2.334,
+        desired_total_discharge_power_kw=3.653,
+        desired_min_soc_percent=15.0,
+        desired_grid_export_allowed=True,
+        data_fresh=True,
+        plan_safe=True,
+        preflight_passed=15,
+        preflight_total=15,
+    )
+    return hw, controller, coordinator, snapshot, plan
+
+
+async def _update(rig, **overrides):
+    _, controller, coordinator, snapshot, plan = rig
+    args = {
+        "coordinator": coordinator,
+        "control": plan,
+        "snapshot": snapshot,
+        "technical_ready": True,
+        "no_paid_export_mode": False,
+        "cheap_period_confirmed": False,
+        "ev_connected": False,
+    }
+    args.update(overrides)
+    return await controller.async_update(**args)
+
+
+def test_real_backend_delivery_lockout_recovers_house_without_replaying_backup(rig):
+    hw, controller, _, _, _ = rig
+    controller._paid_export_stage_blocked = True
+    controller._paid_export_no_delivery_blocked = True
+    result = asyncio.run(_update(rig))
+    assert result["commands_permitted"]
+    assert result["decision_action"] == "self_use"
+    assert result["paid_export_stage_lockout_local_fallback"]
+    assert result["household_only_floor_verified"]
+    assert result["previous_min_soc_on_grid"] == 100.0
+    assert result["owned_by_kems"]
+    assert hw.calls[:2] == [
+        ("select", "select_option", "select.work_mode", "Self Use"),
+        ("number", "set_value", "number.min_soc_on_grid", 10.0),
+    ]
+    assert all(call[3] != "Back-up" for call in hw.calls)
+
+
+def test_real_backend_restart_wait_allows_explicit_unplugged_household_recovery(rig):
+    hw, _, _, _, _ = rig
+    result = asyncio.run(
+        _update(rig, technical_ready=False, restart_local_recovery_ready=True)
+    )
+    assert result["restart_household_fallback"]
+    assert result["household_only_floor_verified"]
+    assert result["decision_action"] == "self_use"
+    assert result["previous_min_soc_on_grid"] == 100.0
+    assert all(call[3] != "Back-up" for call in hw.calls)
+
+
+def test_real_backend_emergency_stop_preserves_external_rollback(rig):
+    hw, _, coordinator, _, _ = rig
+    coordinator.settings.control = replace(
+        coordinator.settings.control, emergency_stop=True
+    )
+    result = asyncio.run(
+        _update(rig, technical_ready=False, restart_local_recovery_ready=True)
+    )
+    assert not result["commands_permitted"]
+    assert not result["restart_household_fallback"]
+    assert hw.values["number.min_soc_on_grid"].state == "100.0"
+    assert hw.values["select.work_mode"].state == "Back-up"
+    assert result["commissioning_restore_pending"]
+
+
+def test_real_backend_watchdog_requires_separate_physical_samples(rig):
+    hw, controller, _, snapshot, _ = rig
+    controller._paid_export_live_proven = True
+    controller._paid_export_delivery_session_started_at = (
+        snapshot.timestamp - timedelta(minutes=2)
+    )
+
+    async def exercise():
+        first = await _update(rig)
+        repeated = await _update(rig)
+        next_snapshot = replace(
+            snapshot, timestamp=snapshot.timestamp + timedelta(seconds=45)
+        )
+        recovered = await _update(rig, snapshot=next_snapshot)
+        return first, repeated, recovered
+
+    first, repeated, recovered = asyncio.run(exercise())
+    assert first["decision_action"] == "force_discharge"
+    assert not repeated["paid_export_no_delivery_blocked"]
+    assert recovered["paid_export_no_delivery_blocked"]
+    assert recovered["paid_export_no_delivery_fallback"]
+    assert recovered["household_only_floor_verified"]
+    assert recovered["decision_action"] == "self_use"
+    assert hw.values["number.min_soc_on_grid"].state == "10.0"

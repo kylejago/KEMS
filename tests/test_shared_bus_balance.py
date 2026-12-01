@@ -215,3 +215,21 @@ def test_extra_slot_candidate_fails_closed_on_conflicting_or_missing_evidence():
         assert result["status"] == "hold_fallback_required"
         assert result["candidate_battery_to_home_kw"] is None
         assert result["hardware_write_authorised"] is False
+
+
+def test_extra_slot_candidate_obeys_configured_power_limits_and_battery_sign():
+    snapshot = _snapshot(
+        off_peak=False,
+        battery_power_kw=-2.0,
+        source_age_seconds=dict(AGES, battery_soc=10.0),
+    )
+    result = candidate_extra_slot_house_routing(
+        snapshot,
+        site_import_limit_kw=18.4,
+        battery_positive_is_discharge=False,
+        max_discharge_kw=1.5,
+        inverter_limit_kw=1.0,
+    )
+    assert result["status"] == "candidate_only"
+    assert result["candidate_battery_to_home_kw"] == 1.0
+    assert not result["hardware_write_authorised"]
