@@ -2648,8 +2648,10 @@ class FoxESSControlBackend:
                             work_mode_entity, "Self Use", writes
                         )
                         if daytime_reserve_mode_verified:
-                            daytime_reserve_mode_verified = await self._async_wait_state(
-                                work_mode_entity, "Self Use"
+                            daytime_reserve_mode_verified = (
+                                await self._async_wait_state(
+                                    work_mode_entity, "Self Use"
+                                )
                             )
                         min_soc_ok = False
                         if daytime_reserve_mode_verified and independent_floor_entity:

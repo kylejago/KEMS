@@ -29,6 +29,9 @@ jobs:
       - name: Packaged dashboard is current
         run: python scripts/sync_packaged_dashboard.py --check
 
+      - name: Repository control writer inventory
+        run: python scripts/audit_control_writers.py
+
       - name: Black
         run: python -m black --check --diff .
 
