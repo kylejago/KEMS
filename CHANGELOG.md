@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.278
+
+- Persist the qualified normal household Self Use/10% operational rollback separately from the external restore snapshot. Retain proven local operation without new commands during bounded transient readiness loss and qualified Core shutdown. Explicit unload, emergency and uncertain evidence keep the existing protective fallback.
+- Keep the 10% household floor, 15% export reserve, configured import/export limits and tariff/EV guards unchanged. Live qualification remains necessary; no claim of universal recurrence prevention.
+
 ## 0.9.0-alpha9.277
 
 - Keep the captured rollback baseline separate from qualified paid-day live EV protection; use an independently observed bounded floor instead of replaying Back-up/100%. Retain an already protective Self Use floor during temporary charger or authority loss without new writes or charger resume.
