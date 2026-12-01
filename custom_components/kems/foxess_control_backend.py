@@ -2538,17 +2538,14 @@ class FoxESSControlBackend:
                             and floor_reported_at.utcoffset() is not None
                             and 0 <= (now - floor_reported_at).total_seconds() <= 120
                         ):
-                            paid_idle_protection_floor = (
-                                bounded_paid_idle_protection_floor(
-                                    snapshot,
-                                    observed_floor=_number(floor_state.state),
-                                    site_limit_kw=(
-                                        coordinator.settings.control.site_import_limit_kw
-                                    ),
-                                    positive_is_discharge=(
-                                        coordinator.settings.control.battery_power_positive_is_discharge
-                                    ),
-                                )
+                            config = coordinator.settings.control
+                            paid_idle_protection_floor = bounded_paid_idle_protection_floor(
+                                snapshot,
+                                observed_floor=_number(floor_state.state),
+                                site_limit_kw=config.site_import_limit_kw,
+                                positive_is_discharge=(
+                                    config.battery_power_positive_is_discharge
+                                ),
                             )
                     effective_min_soc = resolve_live_min_soc_on_grid(
                         decision,
@@ -3303,15 +3300,19 @@ class FoxESSControlBackend:
                     "pending_intelligent_ev_hold_only"
                     if pending_intelligent_ev_hold_active
                     else (
-                        "verified_paused_ohme_household_10_percent"
-                        if bridge_paused_verified and household_floor_authorised
+                        "bounded_paid_idle_ev_protection"
+                        if paid_idle_protection_floor is not None
                         else (
-                            "confirmed_unplugged_household_10_percent"
-                            if household_floor_authorised
+                            "verified_paused_ohme_household_10_percent"
+                            if bridge_paused_verified and household_floor_authorised
                             else (
-                                "normal_active_daytime_floor"
-                                if regular_daytime_floor_authorised
-                                else "preserve_pre_kems_baseline"
+                                "confirmed_unplugged_household_10_percent"
+                                if household_floor_authorised
+                                else (
+                                    "normal_active_daytime_floor"
+                                    if regular_daytime_floor_authorised
+                                    else "preserve_pre_kems_baseline"
+                                )
                             )
                         )
                     )
