@@ -151,7 +151,7 @@ def test_shutdown_never_resumes_owned_idle_bridge_during_latched_grid_loss():
                 _hass=None,
                 _ohme_idle_bridge=bridge,
                 _binding_entities=lambda shadow: {},
-                _entity_id=lambda entities, key: "number.min_soc",
+                _independent_floor_readback_entity_id=lambda entities: "sensor.min_soc",
                 _async_restore=AsyncMock(return_value=True),
                 _commissioning_restore_pending=False,
                 _last_applied_action=None,
@@ -164,7 +164,7 @@ def test_shutdown_never_resumes_owned_idle_bridge_during_latched_grid_loss():
             asyncio.run(scope["async_shutdown"](controller, coordinator))
             bridge.async_restore_if_safe.assert_awaited_once_with(
                 keep_paused=blocked,
-                min_soc_entity="number.min_soc",
+                min_soc_entity="sensor.min_soc",
                 battery_soc=10.0,
             )
 
