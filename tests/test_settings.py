@@ -2,6 +2,10 @@
 
 from pathlib import Path
 
+import pytest
+
+from custom_components.kems.settings import KEMSSettings
+
 ROOT = Path(__file__).parents[1]
 SETTINGS = ROOT / "custom_components" / "kems" / "settings.py"
 CONST = ROOT / "custom_components" / "kems" / "const.py"
@@ -41,3 +45,26 @@ def test_simulation_and_live_control_use_same_effective_site_ceiling():
     source = SETTINGS.read_text(encoding="utf-8")
     assert "site_import_limit = effective_site_import_limit_kw(" in source
     assert source.count("site_import_limit_kw=site_import_limit,") == 2
+
+
+@pytest.mark.parametrize(
+    "requested,approved,ev_max,expected",
+    [
+        (14.5, 0.0, 0.0, 14.5),
+        (18.4, 0.0, 7.6, 14.5),
+        (18.4, 18.4, 0.0, 14.5),
+        (18.4, 18.4, 7.6, 18.4),
+    ],
+)
+def test_runtime_settings_preserve_effective_import_limit(
+    requested, approved, ev_max, expected
+):
+    settings = KEMSSettings.from_options(
+        {
+            "site_import_limit_kw": requested,
+            "approved_dynamic_site_import_limit_kw": approved,
+            "approved_ev_max_charge_kw": ev_max,
+        }
+    )
+    assert settings.control.site_import_limit_kw == expected
+    assert settings.simulation.site_import_limit_kw == expected

@@ -254,3 +254,24 @@ def test_direct_charge_caller_cannot_use_unapproved_higher_ceiling():
         )
         == 0.0
     )
+
+
+def test_regular_overnight_replacement_veto_uses_configured_battery_sign():
+    snapshot = _snapshot(
+        off_peak=True,
+        grid_import_kw=17.0,
+        battery_power_kw=-2.0,
+    )
+    config = _approved_config(battery_power_positive_is_discharge=False)
+    state = regular_overnight_grid_supply(snapshot, _regular_plan(), config)
+    assert state.site_import_limit_exceeded
+    assert state.desired_charge_power_kw == 0.0
+    assert not state.plan_safe
+
+
+def test_regular_overnight_charge_with_inverted_battery_sign():
+    snapshot = _snapshot(off_peak=True, battery_power_kw=5.0)
+    config = _approved_config(battery_power_positive_is_discharge=False)
+    state = regular_overnight_grid_supply(snapshot, _regular_plan(), config)
+    assert state.desired_charge_power_kw == 7.0
+    assert state.desired_min_soc_percent == 100.0

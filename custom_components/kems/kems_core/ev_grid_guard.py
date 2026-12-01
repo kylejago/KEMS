@@ -35,6 +35,16 @@ def _nonnegative(value: float | None) -> float | None:
     return max(float(value), 0.0)
 
 
+def _signed_battery_power(
+    snapshot: Snapshot, *, positive_is_discharge: bool
+) -> float | None:
+    """Express physical power as discharge-positive for replacement demand."""
+    power = snapshot.battery_power_kw
+    if power is None or not isfinite(power):
+        return None
+    return power if positive_is_discharge else -power
+
+
 def measured_ohme_ev_charge_active(snapshot: Snapshot) -> bool:
     """Fresh charger demand is a *hold-only* trigger, never a cheap-rate signal."""
     power = _nonnegative(snapshot.ev_power_kw)
@@ -122,7 +132,11 @@ def protect_measured_ohme_ev_hold(
         )
 
     grid = _nonnegative(snapshot.grid_import_kw)
-    discharge = _nonnegative(snapshot.battery_power_kw)
+    discharge = _nonnegative(
+        _signed_battery_power(
+            snapshot, positive_is_discharge=config.battery_power_positive_is_discharge
+        )
+    )
     limit = config.site_import_limit_kw
     if (
         grid is None
@@ -262,7 +276,11 @@ def protect_pending_intelligent_ev_hold(
         )
 
     grid = _nonnegative(snapshot.grid_import_kw)
-    battery_discharge = _nonnegative(snapshot.battery_power_kw)
+    battery_discharge = _nonnegative(
+        _signed_battery_power(
+            snapshot, positive_is_discharge=config.battery_power_positive_is_discharge
+        )
+    )
     if config.site_import_limit_kw is not None:
         if (
             grid is None
@@ -338,7 +356,12 @@ def protect_pending_intelligent_ev_hold(
 
 
 def _balanced_overnight_site_demand(
-    snapshot: Snapshot, house: float, ev: float, grid: float
+    snapshot: Snapshot,
+    house: float,
+    ev: float,
+    grid: float,
+    *,
+    positive_is_discharge: bool = True,
 ) -> float | None:
     """Corroborate a no-charge hold, not new charging or EV isolation.
 
@@ -369,7 +392,11 @@ def _balanced_overnight_site_demand(
         return None
     # Signed battery power also subtracts existing charge demand from CT
     # import. AC conversion losses remain conservatively in the bound.
-    supply = grid + snapshot.battery_power_kw
+    supply = grid + (
+        snapshot.battery_power_kw
+        if positive_is_discharge
+        else -snapshot.battery_power_kw
+    )
     if abs(supply - house) > 0.5 or supply < ev:
         return None
     return max(supply, house)
@@ -391,7 +418,9 @@ def _charging_overnight_hold_bound(
     night-time balance. Use the entire measured CT import as the conservative
     bound; never infer a new charging setpoint or relax the discharge proof.
     """
-    battery = snapshot.battery_power_kw
+    battery = _signed_battery_power(
+        snapshot, positive_is_discharge=config.battery_power_positive_is_discharge
+    )
     limit = config.site_import_limit_kw
     if (
         snapshot.off_peak is not True
@@ -517,7 +546,9 @@ def regular_overnight_grid_supply(
     # CT contains existing charging demand. Never subtract it to establish
     # a new charge target on uncertain scope. For a hold, CT plus the full
     # measured battery discharge conservatively bounds replacement import.
-    battery = snapshot.battery_power_kw
+    battery = _signed_battery_power(
+        snapshot, positive_is_discharge=config.battery_power_positive_is_discharge
+    )
     ages = {
         key: physical_source_age(snapshot, key)
         for key in ("grid_import_kw", "battery_power_kw")
@@ -837,7 +868,13 @@ def protect_live_cheap_ev(
     # assume that reducing charge independently isolates battery from the EV.
     observed_over_limit = grid > limit + 0.001
     balanced_hold_demand = (
-        _balanced_overnight_site_demand(snapshot, house, ev, grid)
+        _balanced_overnight_site_demand(
+            snapshot,
+            house,
+            ev,
+            grid,
+            positive_is_discharge=config.battery_power_positive_is_discharge,
+        )
         if conservative_demand > limit and not observed_over_limit
         else None
     )

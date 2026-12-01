@@ -403,9 +403,9 @@ def test_extra_slot_cost_estimates_only_qualified_adjacent_samples():
         == "ambiguous_grid_allocation"
     )
     assert (
-        module.extra_slot_cost_sample(
-            replace(snap, ev_power_age_seconds=91.0), policy
-        )["status"]
+        module.extra_slot_cost_sample(replace(snap, ev_power_age_seconds=91.0), policy)[
+            "status"
+        ]
         == "stale_ev_power"
     )
     b["timestamp"] = (NOW + timedelta(minutes=2)).isoformat()
