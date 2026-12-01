@@ -2188,6 +2188,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                     foxess_control=foxess_control,
                     command_shadow=trace_shadow,
                     planned_control=control,
+                    control_config=self.settings.control,
                     extra_slot_policy=extra_slot_policy,
                     reward_event_active=bool(
                         happy_hour_plan.get("happy_hour_import_authority_active")

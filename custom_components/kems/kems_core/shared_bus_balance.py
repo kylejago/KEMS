@@ -202,7 +202,12 @@ def summarise_shared_bus_audits(
 
 
 def candidate_extra_slot_house_routing(
-    snapshot: Snapshot, *, site_import_limit_kw: float | None
+    snapshot: Snapshot,
+    *,
+    site_import_limit_kw: float | None,
+    battery_positive_is_discharge: bool = True,
+    inverter_limit_kw: float = 7.0,
+    max_discharge_kw: float = 7.0,
 ) -> dict[str, object]:
     """Estimate the non-EV discharge ceiling, without authorising a write.
 
@@ -229,8 +234,12 @@ def candidate_extra_slot_house_routing(
         site_import_limit_kw is None
         or not isfinite(site_import_limit_kw)
         or site_import_limit_kw <= 0.0
+        or not isfinite(inverter_limit_kw)
+        or inverter_limit_kw <= 0.0
+        or not isfinite(max_discharge_kw)
+        or max_discharge_kw <= 0.0
     ):
-        result["reason"] = "Site import limit unavailable for candidate"
+        result["reason"] = "Site or inverter power limit unavailable for candidate"
         return result
     if (
         snapshot.battery_soc is None
@@ -250,8 +259,8 @@ def candidate_extra_slot_house_routing(
     audit = assess_shared_bus_balance(
         snapshot,
         no_paid_export_mode=True,
-        battery_positive_is_discharge=True,
-        inverter_limit_kw=7.0,
+        battery_positive_is_discharge=battery_positive_is_discharge,
+        inverter_limit_kw=inverter_limit_kw,
     )
     if audit.status not in {"net_allocation_consistent", "deviation"}:
         result["reason"] = audit.reason
@@ -271,7 +280,11 @@ def candidate_extra_slot_house_routing(
         return result
     net_supply = (
         snapshot.solar_power_kw
-        + snapshot.battery_power_kw
+        + (
+            snapshot.battery_power_kw
+            if battery_positive_is_discharge
+            else -snapshot.battery_power_kw
+        )
         + snapshot.grid_import_kw
         - snapshot.grid_export_kw
     )
@@ -288,7 +301,12 @@ def candidate_extra_slot_house_routing(
             "status": "candidate_only",
             "reason": "Measured shared-bus allocation; live control unverified",
             "candidate_battery_to_home_kw": round(
-                min(audit.house_battery_allowance_kw, 7.0), 3
+                min(
+                    audit.house_battery_allowance_kw,
+                    max_discharge_kw,
+                    max(inverter_limit_kw - max(snapshot.solar_power_kw, 0.0), 0.0),
+                ),
+                3,
             ),
             "candidate_ev_grid_import_kw": audit.ev_power_kw,
         }
