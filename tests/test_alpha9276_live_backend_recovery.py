@@ -562,7 +562,9 @@ def test_operational_rollback_does_not_bypass_protection(rig, loss):
 
 def test_normal_core_stop_preserves_verified_household_and_external_snapshot(rig):
     hw, controller, coordinator, snapshot, plan = _household_rollback_rig(rig)
-    coordinator.data = SimpleNamespace(snapshot=snapshot, control=plan)
+    coordinator.data = SimpleNamespace(
+        snapshot=snapshot, control=plan, happy_hour_active=False
+    )
 
     async def exercise():
         first = await _update(rig, snapshot=snapshot, control=plan)
