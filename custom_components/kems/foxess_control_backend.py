@@ -3603,9 +3603,7 @@ class FoxESSControlBackend:
             "baseline_repair_number_minimum": minimum_min_soc_on_grid,
             "last_applied_action": self._last_applied_action,
             "effective_min_soc_on_grid": (
-                10.0
-                if frozen_operational_rollback
-                else 100.0
+                100.0
                 if frozen_regular_overnight
                 else (
                     float(ev_hold_floor_percent)
@@ -3719,5 +3717,8 @@ class FoxESSControlBackend:
                 "across transient telemetry/readiness loss"
             ),
         }
+        if frozen_operational_rollback:
+            payload["effective_min_soc_on_grid"] = 10.0
+            payload["non_cheap_min_soc_policy"] = "verified_operational_rollback"
         self._status = payload
         return dict(payload)
