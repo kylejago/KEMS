@@ -54,6 +54,36 @@ def _observe_physical_grid(
     ):
         pending.pop("_physical_last_at", None)
         return
+    # Retain one bounded peak context and a count, not a second history
+    # ledger. A sampled import is evidence, not attribution to a load or
+    # proof of a supplier-metered interval.
+    if imported > 0.05:
+        pending["_physical_import_samples_above_50w"] = (
+            int(pending.get("_physical_import_samples_above_50w", 0)) + 1
+        )
+        previous_peak = pending.get("_physical_import_peak")
+        previous_kw = (
+            _number(previous_peak.get("grid_import_kw"))
+            if isinstance(previous_peak, dict)
+            else None
+        )
+        if previous_kw is None or imported > previous_kw:
+            stale = set(snapshot.stale_fields)
+            context = {
+                key: _number(getattr(snapshot, key, None)) if key not in stale else None
+                for key in (
+                    "house_load_kw",
+                    "battery_power_kw",
+                    "solar_power_kw",
+                    "ev_power_kw",
+                )
+            }
+            pending["_physical_import_peak"] = {
+                "sample_at": now.isoformat(),
+                "grid_import_kw": imported,
+                **context,
+                "ev_charging": snapshot.ev_charging,
+            }
     last_at = pending.get("_physical_last_at")
     if isinstance(last_at, str):
         previous = datetime.fromisoformat(last_at)
@@ -91,6 +121,17 @@ def _physical_event_result(pending: dict[str, Any]) -> dict[str, Any]:
         "physical_grid_import_kwh": (
             round(float(pending.get("_physical_import_kwh", 0.0)), 3)
             if samples
+            else None
+        ),
+        "physical_import_audit": (
+            {
+                "scope": "sampled_event_import_not_causal_attribution",
+                "samples_above_50w": int(
+                    pending.get("_physical_import_samples_above_50w", 0)
+                ),
+                "peak_sample": pending.get("_physical_import_peak"),
+            }
+            if "_physical_import_samples_above_50w" in pending
             else None
         ),
         "physical_coverage_hours": round(coverage, 3),
