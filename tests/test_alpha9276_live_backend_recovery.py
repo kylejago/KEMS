@@ -658,3 +658,62 @@ def test_operational_rollback_reports_rejection_and_requalifies(rig):
     hw.values["sensor.min_soc_on_grid"].last_reported = datetime.now(UTC)
     assert qualified(snapshot)
     assert controller._operational_rollback_rejection_reason == "qualified"
+
+
+def test_household_rollback_uses_only_fresh_matching_native_ct_proof(rig):
+    hw, controller, coordinator, snapshot, plan = _household_rollback_rig(rig)
+    entities = hw.shadow()["entity_binding"]["entities"]
+    snapshot = replace(
+        snapshot,
+        source_age_seconds={
+            **snapshot.source_age_seconds,
+            "grid_export_kw": 600.0,
+        },
+    )
+
+    def qualified(sample):
+        return controller._qualified_household_rollback(
+            entities,
+            coordinator,
+            plan,
+            sample,
+            ordinary_window=True,
+            ev_connected=False,
+        )
+
+    assert not qualified(snapshot)
+    assert (
+        controller._operational_rollback_rejection_reason
+        == "grid_export_kw_report_not_fresh_and_matching"
+    )
+    evidence = {
+        "source": "foxess_modbus_1.16.0_KH_133",
+        "oldest_observation_age_seconds": 20.0,
+        "completed_at": (snapshot.timestamp - timedelta(seconds=5)).isoformat(),
+        "values": {"grid_export_kw": 0.0},
+    }
+    assert qualified(replace(snapshot, native_poll_evidence=evidence))
+    assert not qualified(
+        replace(
+            snapshot,
+            native_poll_evidence={
+                **evidence,
+                "oldest_observation_age_seconds": 61.0,
+            },
+        )
+    )
+    assert not qualified(
+        replace(
+            snapshot,
+            native_poll_evidence={
+                **evidence,
+                "values": {"grid_export_kw": 0.04},
+            },
+        )
+    )
+    assert not qualified(
+        replace(
+            snapshot,
+            native_poll_evidence={**evidence, "source": "unreviewed"},
+        )
+    )
