@@ -338,6 +338,32 @@ class SupplierChargeEvidence:
                     else None
                 ),
                 "recent_days": comparisons[-14:],
+                # Signed totals can conceal large offsetting discrepancies.
+                # Keep a bounded audit queue without proposing ledger writes.
+                "absolute_difference_pence": (
+                    round(
+                        sum(
+                            abs(row["supplier_minus_recorded_pence"]) for row in matched
+                        ),
+                        6,
+                    )
+                    if matched
+                    else None
+                ),
+                "largest_absolute_differences": sorted(
+                    (
+                        row
+                        for row in matched
+                        if row["supplier_minus_recorded_pence"] != 0.0
+                    ),
+                    key=lambda row: (
+                        -abs(row["supplier_minus_recorded_pence"]),
+                        row["date"],
+                    ),
+                )[:14],
+                "priced_days_missing_native_record": [
+                    row["date"] for row in comparisons if row["recorded_pence"] is None
+                ],
             }
             if include_daily_audit:
                 result[kind]["daily_charge_audit"] = comparisons
@@ -622,6 +648,8 @@ def exact_completed_baseline(
             left is None
             or right is None
             or not start <= left < right <= end
+            or right - left != _HALF_HOUR
+            or (left - start) % _HALF_HOUR
             or value is None
             or value < 0
             or row.get("is_incomplete_calculation") is not False
@@ -939,7 +967,32 @@ def baseline_capture_diagnostic(attributes, start, end):
     rows = attributes.get("baselines")
     valid = _partial_baseline_rows(attributes, start, end)
     rows = rows if isinstance(rows, list) else []
+    matching = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        left, right = _utc(row.get("start")), _utc(row.get("end"))
+        if left is not None and right is not None and start <= left < right <= end:
+            matching.append(row)
+    complete = exact_completed_baseline(attributes, start, end) is not None
+    if complete:
+        rejection = None
+    elif not rows:
+        rejection = "no_provider_rows"
+    elif not matching:
+        rejection = "provider_rows_do_not_match_event"
+    elif any(row.get("is_incomplete_calculation") is not False for row in matching):
+        rejection = "event_rows_not_explicitly_complete"
+    elif valid:
+        rejection = "event_baseline_partial_or_total_mismatch"
+    else:
+        rejection = "event_baseline_invalid_or_conflicting"
     return {
+        "expected_event_start": start.isoformat(),
+        "expected_event_end": end.isoformat(),
+        "rows_matching_event": len(matching),
+        "rows_outside_event_or_invalid": len(rows) - len(matching),
+        "baseline_rejection_reason": rejection,
         "rows_reported": len(rows),
         "rows_explicitly_incomplete": sum(
             isinstance(row, Mapping) and row.get("is_incomplete_calculation") is True
@@ -952,9 +1005,7 @@ def baseline_capture_diagnostic(attributes, start, end):
             for row in rows
         ),
         "accepted_half_hours": len(valid),
-        "exact_total_available": (
-            exact_completed_baseline(attributes, start, end) is not None
-        ),
+        "exact_total_available": complete,
         "source_period_start": (
             stamp.isoformat()
             if (stamp := _utc(attributes.get("start"))) is not None

@@ -44,6 +44,9 @@ def test_modelled_bonus_with_zero_meter_export_is_not_a_success() -> None:
     assert physical["physical_grid_export_kwh"] == 0.0
     assert physical["physical_coverage_hours"] > 0.95
     assert physical["physical_evidence_status"] == "no_significant_physical_export"
+    assert physical["physical_import_audit"]["samples_above_50w"] == 0
+    assert physical["physical_import_audit"]["context_samples_observed"] == 60
+    assert physical["physical_import_audit"]["peak_sample"] is None
     assert pending["planned_export_kwh"] == 4.631
     assert pending["bonus_pence"] == 46.13
 
@@ -122,3 +125,39 @@ def test_historical_cache_no_longer_allocates_recursively_copied_inputs() -> Non
     assert "self._fingerprint(inputs)" in source
     assert "_capture_snapshot(" not in source
     assert "_unchanged_snapshot(" not in source
+
+
+def test_event_import_peak_context_is_bounded_and_not_settlement() -> None:
+    pending = _pending()
+    start = datetime(2026, 10, 26, 18, 0, tzinfo=UTC)
+    _observe_physical_grid(pending, _sample(start, export=2.0), start)
+    at = start + timedelta(minutes=1)
+    imported = _sample(at, export=0.0)
+    imported.grid_import_kw = 3.0
+    imported.house_load_kw = 10.0
+    imported.battery_power_kw = 7.0
+    imported.ev_power_kw = 0.0
+    imported.stale_fields = ("ev_power_kw",)
+    _observe_physical_grid(pending, imported, at)
+    later = at + timedelta(minutes=1)
+    smaller = _sample(later, export=0.0)
+    smaller.grid_import_kw = 0.2
+    _observe_physical_grid(pending, smaller, later)
+    rejected_at = later + timedelta(minutes=1)
+    rejected = _sample(rejected_at, export=4.0)
+    rejected.grid_import_kw = 6.0
+    _observe_physical_grid(pending, rejected, rejected_at)
+
+    physical = _physical_event_result(pending)
+    result = PowerDownResult.from_dict({**pending, **physical})
+    audit = result.to_dict()["physical_import_audit"]
+    assert audit["samples_above_50w"] == 2
+    assert audit["context_samples_observed"] == 3
+    assert audit["peak_sample"]["sample_at"] == at.isoformat()
+    assert audit["peak_sample"]["grid_import_kw"] == 3.0
+    assert audit["peak_sample"]["house_load_kw"] == 10.0
+    assert audit["peak_sample"]["battery_power_kw"] == 7.0
+    assert audit["peak_sample"]["ev_power_kw"] is None
+    assert result.physical_grid_import_kwh == 0.05
+    assert result.supplier_settled is False
+    assert PowerDownResult.from_dict({}).physical_import_audit is None

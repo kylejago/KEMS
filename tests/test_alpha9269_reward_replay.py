@@ -386,3 +386,18 @@ def test_legacy_shadow_settlement_cannot_debit_canonical_reward_model():
     assert slots[1]["battery_export_kwh"] == 1.0
     assert agile["ending_soc_percent"] == 75.0
     assert agile["reward_model_net_cost_preview_pence"] == 40.0
+
+
+def test_reward_window_selection_preserves_unsorted_and_exact_boundaries():
+    end = START + timedelta(hours=1)
+    next_end = end + timedelta(hours=1)
+    windows = ((START, end), (end, next_end))
+    records = [
+        Snapshot(timestamp=end),
+        Snapshot(timestamp=START + timedelta(minutes=30)),
+        Snapshot(timestamp=START),
+    ]
+    assert reward_windows_for_records(windows, records) == ((START, end),)
+    assert reward_windows_for_records(windows, records[:1]) == ()
+    records.append(Snapshot(timestamp=end + timedelta(seconds=1)))
+    assert reward_windows_for_records(windows, records) == windows

@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from math import isfinite
 
+from .cheap_grid_policy import physical_source_age
 from .models import Snapshot
 from .no_export_cheap import split_no_export_demand
 
@@ -89,7 +90,11 @@ def assess_shared_bus_balance(
     ev = snapshot.ev_power_kw
     if ev is None or not isfinite(ev) or ev <= 0.1:
         return unavailable("Active Ohme power is unavailable or inconsistent")
-    if snapshot.ev_power_age_seconds is None or snapshot.ev_power_age_seconds > 90.0:
+    if (
+        snapshot.ev_power_age_seconds is None
+        or not isfinite(snapshot.ev_power_age_seconds)
+        or not 0 <= snapshot.ev_power_age_seconds <= 90.0
+    ):
         return unavailable("Ohme power report is too old for a matched EV audit")
     if snapshot.ev_load_in_house_load is None:
         return unavailable("EV membership in FoxESS Load Power is unproven")
@@ -105,14 +110,19 @@ def assess_shared_bus_balance(
     # KEMS's existing effective cohort age for that one static zero only.
     if (
         snapshot.source_data_age_seconds is None
-        or snapshot.source_data_age_seconds > max_age_seconds
+        or not isfinite(snapshot.source_data_age_seconds)
+        or not 0 <= snapshot.source_data_age_seconds <= max_age_seconds
     ):
         return unavailable("FoxESS device cohort freshness is unavailable")
     if any(key not in snapshot.source_age_seconds for key in _REQUIRED):
         return unavailable("Required physical source report timestamps are missing")
     if any(
-        age > max_age_seconds
-        and not (key == "grid_export_kw" and snapshot.grid_export_kw == 0.0)
+        not isfinite(age)
+        or age < 0
+        or (
+            age > max_age_seconds
+            and not (key == "grid_export_kw" and snapshot.grid_export_kw == 0.0)
+        )
         for key, age in snapshot.source_age_seconds.items()
         if key in _REQUIRED
     ):
@@ -248,12 +258,21 @@ def candidate_extra_slot_house_routing(
     ):
         result["reason"] = "Battery SOC unavailable or at household floor"
         return result
+    soc_age = physical_source_age(snapshot, "battery_soc")
     if (
         "battery_soc" in snapshot.stale_fields
-        or snapshot.source_age_seconds.get("battery_soc", float("inf")) > 180.0
+        or soc_age is None
+        or not 0 <= soc_age <= 90.0
     ):
-        result["reason"] = "Raw battery SOC report too old for routing candidate"
+        result["reason"] = "Physical battery SOC report too old for routing candidate"
         return result
+    # A diagnostic candidate must be based on actual fresh source reports or
+    # matching reviewed native poll proof, not merely a sibling heartbeat.
+    for key in _REQUIRED:
+        age = physical_source_age(snapshot, key)
+        if age is None or not 0 <= age <= 90.0:
+            result["reason"] = f"Physical {key} report too old for routing candidate"
+            return result
     # Reuse the exact same observation-only measurement checks for the
     # non-export EV interval, even on a property with a paid export tariff.
     audit = assess_shared_bus_balance(
@@ -267,9 +286,10 @@ def candidate_extra_slot_house_routing(
         return result
     if (
         snapshot.grid_export_kw is None
-        or snapshot.grid_export_kw > 0.05
+        or not 0 <= snapshot.grid_export_kw <= 0.05
         or snapshot.grid_import_kw is None
-        or snapshot.grid_import_kw > site_import_limit_kw
+        or not 0 <= snapshot.grid_import_kw <= site_import_limit_kw
+        or (snapshot.grid_import_kw > 0.01 and snapshot.grid_export_kw > 0.01)
         or snapshot.battery_power_kw is None
         or snapshot.solar_power_kw is None
         or audit.site_load_kw is None

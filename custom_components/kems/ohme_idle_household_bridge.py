@@ -502,6 +502,7 @@ class OhmeIdleHouseholdBridge:
         outage_resume_allowed: bool = False,
     ) -> None:
         """Never unpause KEMS-owned Ohme while the physical floor is below SOC."""
+        self._status["resume_blocked_reason"] = None
         if not self._owned:
             return
         now = now or datetime.now(UTC)
@@ -512,23 +513,31 @@ class OhmeIdleHouseholdBridge:
         ):
             if self._outage_resume_requested_at is not None:
                 await self._cancel_outage_resume(now=now)
+            self._status["resume_blocked_reason"] = "outage_cheap_grid_hold_unverified"
             self._last_result = "Outage pause retained until verified cheap grid hold"
             return
         if keep_paused:
+            self._status["resume_blocked_reason"] = "control_requests_pause"
             return
         mode = self._valid_mode_state(now)
         floor_state = self._hass.states.get(min_soc_entity) if min_soc_entity else None
         floor = _real_number(floor_state.state if floor_state else None)
         soc = _real_number(battery_soc)
-        if (
-            mode is None
-            or floor_state is None
-            or floor is None
-            or soc is None
-            or floor < 15.0 - 0.05
-            or floor + 0.05 < soc
-            or not _fresh(floor_state, now=now)
-        ):
+        blocked_reason = None
+        if mode is None:
+            blocked_reason = "charger_mode_unavailable_or_stale"
+        elif floor_state is None or floor is None:
+            blocked_reason = "independent_floor_unavailable"
+        elif soc is None:
+            blocked_reason = "battery_soc_unavailable"
+        elif floor < 15.0 - 0.05:
+            blocked_reason = "physical_floor_below_15_percent"
+        elif floor + 0.05 < soc:
+            blocked_reason = "physical_floor_below_battery_soc"
+        elif not _fresh(floor_state, now=now):
+            blocked_reason = "independent_floor_report_stale"
+        if blocked_reason is not None:
+            self._status["resume_blocked_reason"] = blocked_reason
             if self._outage_resume_requested_at is not None:
                 await self._cancel_outage_resume(now=now)
             self._last_result = (

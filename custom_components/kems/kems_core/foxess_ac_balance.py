@@ -161,6 +161,44 @@ def assess_foxess_ac_side_sample(
         result["status"] = "grid_ct_split_mismatch"
     elif abs(ac_residual_kw) > absolute_tolerance_kw:
         result["status"] = "ac_load_mismatch"
+
+    # The Force Discharge command is not an independently metered AC limit.
+    # Compare only stable commands with a coherent post-command AC cohort.
+    # This observation cannot change any writer or commissioning decision.
+    command = probe.get("force_discharge_power")
+    mode = probe.get("work_mode")
+    written_at = _when(probe.get("last_write_at"))
+    target = _number(command.get("value")) if isinstance(command, dict) else None
+    comparison = {"status": "command_comparison_unavailable"}
+    if (
+        isinstance(mode, dict)
+        and mode.get("value") == "Force Discharge"
+        and mode.get("status") == "PASS"
+        and isinstance(command, dict)
+        and command.get("status") == "PASS"
+        and probe.get("last_applied_action") == "force_discharge"
+        and probe.get("commands_permitted_previous_cycle") is True
+        and target is not None
+        and target >= 0
+    ):
+        if result["status"] != "ac_cross_check_pass":
+            comparison["status"] = "ac_cohort_not_consistent"
+        elif written_at is None or min(inverter_at, ct_at) <= written_at:
+            comparison["status"] = "post_command_readback_unverified"
+        else:
+            comparison = {
+                "status": "coherent_ac_to_command_observation",
+                "commanded_force_discharge_kw": round(target, 3),
+                "observed_inverter_ac_kw": round(inverter_kw, 3),
+                "ac_minus_command_kw": round(inverter_kw - target, 3),
+                "command_write_at": written_at.isoformat(),
+            }
+    result["force_discharge_command_comparison"] = {
+        **comparison,
+        "informational_only": True,
+        "command_is_verified_ac_limit": False,
+        "hardware_write_authorised": False,
+    }
     return result
 
 

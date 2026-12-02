@@ -1031,3 +1031,41 @@ def test_alpha9121_no_quarantine_does_not_require_idle_recovery() -> None:
     )
     assert evidence.ready
     assert evidence.ac_side_audit["post_command_settling_quarantined_count"] == 0
+
+
+def test_ac_command_comparison_requires_coherent_post_command_observation():
+    sample = _observation(
+        battery_kw=7.624,
+        inverter_kw=7.296,
+        ct_kw=4.722,
+        house_kw=2.568,
+        import_kw=0.0,
+        export_kw=4.729,
+    )
+    sample.foxess_balance_probe.update(
+        {
+            "last_write_at": (NOW - timedelta(minutes=2)).isoformat(),
+            "commands_permitted_previous_cycle": True,
+            "work_mode": {"value": "Force Discharge", "status": "PASS"},
+            "force_discharge_power": {"value": 6.999, "status": "PASS"},
+        }
+    )
+    result = assess_foxess_ac_side_sample(sample)
+    comparison = result["force_discharge_command_comparison"]
+    assert comparison["status"] == "coherent_ac_to_command_observation"
+    assert comparison["ac_minus_command_kw"] == pytest.approx(0.297)
+    assert comparison["command_is_verified_ac_limit"] is False
+    assert comparison["hardware_write_authorised"] is False
+
+    sample.foxess_balance_probe["last_write_at"] = NOW.isoformat()
+    result = assess_foxess_ac_side_sample(sample)
+    assert (
+        result["force_discharge_command_comparison"]["status"]
+        == "post_command_readback_unverified"
+    )
+    sample.foxess_balance_probe["inverter_ac_output"]["last_reported"] = (
+        NOW - timedelta(seconds=44)
+    ).isoformat()
+    result = assess_foxess_ac_side_sample(sample)
+    assert result["status"] == "not_time_aligned"
+    assert "force_discharge_command_comparison" not in result

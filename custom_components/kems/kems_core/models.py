@@ -1044,6 +1044,8 @@ class PowerDownResult:
     # Modelled reward and routing are not measured delivery or paid settlement.
     physical_grid_export_kwh: float | None = None
     physical_grid_import_kwh: float | None = None
+    # Optional sampled peak context; old events remain unknown, not zero.
+    physical_import_audit: dict[str, Any] | None = None
     physical_coverage_hours: float = 0.0
     physical_samples_observed: int = 0
     physical_export_verified: bool | None = None

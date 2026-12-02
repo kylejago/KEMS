@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.279
+
+- Preserve historical household rollback evidence separately from current authority; explain requalification failures, accept matching reviewed native CT evidence and bounded incidental Self Use export. Retain protective external fallback and hardware safety gates.
+- Add Ohme resume-blocked reasons and Power Down sampled import context; tighten exact supplier baseline validation. Improve provisional gas, historical financial discrepancy and coherent inverter AC command diagnostics without settlement or new write authority.
+- Harden read-only EV-only routing candidates and reduce reward-window timestamp traversal. Live EV-only routing, settlement and installed-system qualification remain outstanding.
+
 ## 0.9.0-alpha9.278
 
 - Persist the qualified normal household Self Use/10% operational rollback separately from the external restore snapshot. Retain proven local operation without new commands during bounded transient readiness loss and qualified Core shutdown. Explicit unload, emergency and uncertain evidence keep the existing protective fallback.

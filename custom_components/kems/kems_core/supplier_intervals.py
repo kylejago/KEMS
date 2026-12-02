@@ -287,8 +287,14 @@ class SupplierIntervalLedger:
             if day < today.isoformat()
         }
         candidates = defaultdict(list)
+        candidate_rejections = defaultdict(set)
         for (day, setting), rows in by_day.items():
-            if setting not in verified or day >= today or day.isoformat() in selected:
+            if day >= today or day.isoformat() in selected:
+                continue
+            if setting not in verified:
+                candidate_rejections[day.isoformat()].add(
+                    "setting_not_csv_corroborated"
+                )
                 continue
             start = datetime.combine(day, datetime.min.time(), _LONDON)
             end = datetime.combine(
@@ -296,6 +302,9 @@ class SupplierIntervalLedger:
             )
             expected = int((end.astimezone(UTC) - start.astimezone(UTC)) / _HALF_HOUR)
             if len(rows) != expected:
+                candidate_rejections[day.isoformat()].add(
+                    "incomplete_half_hour_coverage"
+                )
                 continue
             values = []
             csv_count = 0
@@ -308,11 +317,17 @@ class SupplierIntervalLedger:
                     and raw.get("consumption_m3") is not None
                     and abs(raw["consumption_m3"] - row["consumption_m3"]) > 0.000001
                 ):
+                    candidate_rejections[day.isoformat()].add(
+                        "csv_conflict_or_raw_volume_mismatch"
+                    )
                     break
                 if csv is not None:
                     if not agrees(row["kwh"], csv["kwh"]) or (
                         (row["kwh"] == 0) != (csv["kwh"] == 0)
                     ):
+                        candidate_rejections[day.isoformat()].add(
+                            "csv_overlap_mismatch"
+                        )
                         break
                     values.append(csv["kwh"])
                     csv_count += 1
@@ -333,6 +348,8 @@ class SupplierIntervalLedger:
         for day, options in candidates.items():
             if len(options) == 1:
                 selected[day] = options[0]
+            else:
+                candidate_rejections[day].add("multiple_corroborated_settings")
 
         # Same-day observed rates only; no retroactive use of today's tariff.
         rates = defaultdict(set)
@@ -358,6 +375,23 @@ class SupplierIntervalLedger:
                 ):
                     target[day].add(round(value, 6))
         for day, row in recent.items():
+            reference = self.gas_daily_reference.get(day)
+            if day in self.gas_daily_reference_conflicts:
+                reference_status = "conflicting_reference"
+                reference = None
+            elif reference is None:
+                reference_status = "reference_unavailable"
+            elif agrees(row["kwh"], reference) and (
+                (row["kwh"] == 0) == (reference == 0)
+            ):
+                reference_status = "daily_reference_agrees"
+            else:
+                reference_status = "daily_reference_differs"
+            row["daily_reference_kwh"] = reference
+            row["daily_reference_status"] = reference_status
+            row["daily_reference_difference_kwh"] = (
+                round(row["kwh"] - reference, 6) if reference is not None else None
+            )
             rate = next(iter(rates[day])) if len(rates[day]) == 1 else None
             charge = next(iter(standing[day])) if len(standing[day]) == 1 else None
             row["observed_day_rate_pence_per_kwh"] = rate
@@ -378,6 +412,12 @@ class SupplierIntervalLedger:
             "complete_csv_days": len(csv_days),
             "provisional_days": sum(row["provisional"] for row in selected.values()),
             "recent_days": list(recent.values()),
+            "recent_withheld_days": [
+                {"date": day, "reasons": sorted(reasons)}
+                for day, reasons in sorted(candidate_rejections.items())
+                if day not in selected
+            ][-14:],
+            "daily_reference_is_corroboration_not_supplier_settlement": True,
             "cost_is_observed_rate_scenario_not_billed": True,
             "supplier_settlement_verified": False,
             "roi_or_ledger_write_authorised": False,
