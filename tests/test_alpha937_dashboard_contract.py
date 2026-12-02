@@ -149,8 +149,8 @@ def test_alpha937_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.278"
-    assert reason.startswith("Alpha9.278:")
+    assert manifest["version"] == "0.9.0-alpha9.279"
+    assert reason.startswith("Alpha9.279:")
     assert "Alpha9.37" in reason
     assert "canonical current-day KEMS cost" in reason
     assert "presentation/reporting only" in reason
