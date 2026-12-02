@@ -587,3 +587,63 @@ def test_normal_core_stop_preserves_verified_household_and_external_snapshot(rig
         assert hw.values["select.work_mode"].state == "Back-up"
 
     asyncio.run(exercise())
+
+
+def test_operational_rollback_historical_evidence_survives_recapture(rig):
+    hw, controller, _, snapshot, plan = _household_rollback_rig(rig)
+
+    async def exercise():
+        first = await _update(rig, snapshot=snapshot, control=plan)
+        qualified_at = first["operational_rollback_verified_at"]
+        assert qualified_at
+        assert first["operational_rollback_last_qualified_at"] == qualified_at
+        controller._owned = False
+        captured, _ = await controller._async_take_ownership(
+            hw.shadow()["entity_binding"]["entities"]
+        )
+        assert captured
+        assert controller._operational_rollback_verified_at is None
+        assert controller._operational_rollback_last_qualified_at == qualified_at
+        saved = controller._store.async_save.call_args.args[0]
+        assert saved["operational_rollback"]["verified_at"] is None
+        assert saved["operational_rollback_last_qualified_at"] == qualified_at
+        assert saved["previous_min_soc_on_grid"] == 10.0
+
+    asyncio.run(exercise())
+
+
+def test_operational_rollback_reports_rejection_and_requalifies(rig):
+    hw, controller, coordinator, snapshot, plan = _household_rollback_rig(rig)
+    entities = hw.shadow()["entity_binding"]["entities"]
+
+    def qualified(sample, ordinary_window=True):
+        return controller._qualified_household_rollback(
+            entities,
+            coordinator,
+            plan,
+            sample,
+            ordinary_window=ordinary_window,
+            ev_connected=False,
+        )
+
+    assert qualified(snapshot)
+    assert controller._operational_rollback_rejection_reason == "qualified"
+    assert not qualified(snapshot, ordinary_window=False)
+    assert (
+        controller._operational_rollback_rejection_reason
+        == "not_ordinary_household_window"
+    )
+    assert not qualified(replace(snapshot, grid_export_kw=0.134))
+    assert (
+        controller._operational_rollback_rejection_reason
+        == "grid_export_outside_household_tolerance"
+    )
+    hw.values["sensor.min_soc_on_grid"].last_reported -= timedelta(minutes=2)
+    assert not qualified(snapshot)
+    assert (
+        controller._operational_rollback_rejection_reason
+        == "independent_floor_report_stale"
+    )
+    hw.values["sensor.min_soc_on_grid"].last_reported = datetime.now(UTC)
+    assert qualified(snapshot)
+    assert controller._operational_rollback_rejection_reason == "qualified"
