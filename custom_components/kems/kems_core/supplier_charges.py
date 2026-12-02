@@ -338,6 +338,33 @@ class SupplierChargeEvidence:
                     else None
                 ),
                 "recent_days": comparisons[-14:],
+                # Signed totals can conceal large offsetting discrepancies.
+                # Keep a bounded audit queue without proposing ledger writes.
+                "absolute_difference_pence": (
+                    round(
+                        sum(
+                            abs(row["supplier_minus_recorded_pence"])
+                            for row in matched
+                        ),
+                        6,
+                    )
+                    if matched
+                    else None
+                ),
+                "largest_absolute_differences": sorted(
+                    (
+                        row
+                        for row in matched
+                        if row["supplier_minus_recorded_pence"] != 0.0
+                    ),
+                    key=lambda row: (
+                        -abs(row["supplier_minus_recorded_pence"]),
+                        row["date"],
+                    ),
+                )[:14],
+                "priced_days_missing_native_record": [
+                    row["date"] for row in comparisons if row["recorded_pence"] is None
+                ],
             }
             if include_daily_audit:
                 result[kind]["daily_charge_audit"] = comparisons
@@ -622,6 +649,8 @@ def exact_completed_baseline(
             left is None
             or right is None
             or not start <= left < right <= end
+            or right - left != _HALF_HOUR
+            or (left - start) % _HALF_HOUR
             or value is None
             or value < 0
             or row.get("is_incomplete_calculation") is not False
