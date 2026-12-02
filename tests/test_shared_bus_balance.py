@@ -233,3 +233,52 @@ def test_extra_slot_candidate_obeys_configured_power_limits_and_battery_sign():
     assert result["status"] == "candidate_only"
     assert result["candidate_battery_to_home_kw"] == 1.0
     assert not result["hardware_write_authorised"]
+
+
+def test_extra_slot_candidate_rejects_invalid_ages_and_conflicting_grid_flow():
+    for overrides in (
+        {"ev_power_age_seconds": float("nan")},
+        {"ev_power_age_seconds": -1.0},
+        {"source_data_age_seconds": float("nan")},
+        {"source_age_seconds": dict(AGES, battery_soc=-1.0)},
+        {"source_age_seconds": dict(AGES, battery_soc=10.0, grid_export_kw=181.0)},
+        {"grid_export_kw": 0.02},
+        {"grid_import_kw": -0.1},
+    ):
+        sample = _snapshot(
+            **{
+                "off_peak": False,
+                "source_age_seconds": dict(AGES, battery_soc=10.0),
+                **overrides,
+            }
+        )
+        result = candidate_extra_slot_house_routing(
+            sample, site_import_limit_kw=14.5
+        )
+        assert result["status"] == "hold_fallback_required"
+        assert result["candidate_battery_to_home_kw"] is None
+        assert result["hardware_write_authorised"] is False
+
+
+def test_extra_slot_candidate_accepts_reviewed_matching_native_soc_and_zero_ct():
+    sample = _snapshot(
+        off_peak=False,
+        source_age_seconds=dict(AGES, battery_soc=600.0, grid_export_kw=181.0),
+        native_poll_evidence={
+            "source": "foxess_modbus_1.16.0_KH_133",
+            "oldest_observation_age_seconds": 20.0,
+            "completed_at": (NOW - timedelta(seconds=5)).isoformat(),
+            "values": {"battery_soc": 75.0, "grid_export_kw": 0.0},
+        },
+    )
+    result = candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)
+    assert result["status"] == "candidate_only"
+    assert result["candidate_battery_to_home_kw"] == 2.0
+    assert result["hardware_write_authorised"] is False
+    sample.native_poll_evidence["values"]["battery_soc"] = 74.0
+    assert (
+        candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)[
+            "status"
+        ]
+        == "hold_fallback_required"
+    )
