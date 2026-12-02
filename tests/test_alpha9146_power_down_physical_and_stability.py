@@ -44,6 +44,9 @@ def test_modelled_bonus_with_zero_meter_export_is_not_a_success() -> None:
     assert physical["physical_grid_export_kwh"] == 0.0
     assert physical["physical_coverage_hours"] > 0.95
     assert physical["physical_evidence_status"] == "no_significant_physical_export"
+    assert physical["physical_import_audit"]["samples_above_50w"] == 0
+    assert physical["physical_import_audit"]["context_samples_observed"] == 60
+    assert physical["physical_import_audit"]["peak_sample"] is None
     assert pending["planned_export_kwh"] == 4.631
     assert pending["bonus_pence"] == 46.13
 
@@ -149,6 +152,7 @@ def test_event_import_peak_context_is_bounded_and_not_settlement() -> None:
     result = PowerDownResult.from_dict({**pending, **physical})
     audit = result.to_dict()["physical_import_audit"]
     assert audit["samples_above_50w"] == 2
+    assert audit["context_samples_observed"] == 3
     assert audit["peak_sample"]["sample_at"] == at.isoformat()
     assert audit["peak_sample"]["grid_import_kw"] == 3.0
     assert audit["peak_sample"]["house_load_kw"] == 10.0
