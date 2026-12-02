@@ -344,9 +344,7 @@ def test_provisional_gas_requires_nonzero_csv_corroboration_and_prefers_csv():
     assert report["recent_days"][1]["kwh"] == 11.164
     assert report["recent_days"][1]["estimated_total_cost_pence"] == 117.312
     day = (start + timedelta(days=1)).date().isoformat()
-    assert (
-        report["recent_days"][1]["daily_reference_status"] == "reference_unavailable"
-    )
+    assert report["recent_days"][1]["daily_reference_status"] == "reference_unavailable"
     assert ledger.ingest_gas_daily_reference(
         [{"date": day, "daily_kwh": 11.18, "lifetime_delta_kwh": 11.18}], now=NOW
     )
@@ -359,9 +357,7 @@ def test_provisional_gas_requires_nonzero_csv_corroboration_and_prefers_csv():
         [{"date": day, "daily_kwh": 12.0, "lifetime_delta_kwh": 12.0}], now=NOW
     )
     report = ledger.provisional_gas_reconciliation([record], now=NOW)
-    assert (
-        report["recent_days"][1]["daily_reference_status"] == "conflicting_reference"
-    )
+    assert report["recent_days"][1]["daily_reference_status"] == "conflicting_reference"
     assert report["recent_days"][1]["daily_reference_kwh"] is None
     assert report["provisional_days"] == 1
     assert report["roi_or_ledger_write_authorised"] is False

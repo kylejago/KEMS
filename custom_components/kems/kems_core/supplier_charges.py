@@ -343,8 +343,7 @@ class SupplierChargeEvidence:
                 "absolute_difference_pence": (
                     round(
                         sum(
-                            abs(row["supplier_minus_recorded_pence"])
-                            for row in matched
+                            abs(row["supplier_minus_recorded_pence"]) for row in matched
                         ),
                         6,
                     )

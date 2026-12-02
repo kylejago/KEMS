@@ -198,8 +198,14 @@ def test_joined_baseline_capture_before_event_completion():
         "baselines": [
             {
                 "start": start.isoformat(),
+                "end": (start + timedelta(minutes=30)).isoformat(),
+                "baseline": 0.2,
+                "is_incomplete_calculation": False,
+            },
+            {
+                "start": (start + timedelta(minutes=30)).isoformat(),
                 "end": end.isoformat(),
-                "baseline": 0.4,
+                "baseline": 0.2,
                 "is_incomplete_calculation": False,
             }
         ]
