@@ -323,7 +323,13 @@ def test_provisional_gas_requires_nonzero_csv_corroboration_and_prefers_csv():
     assert ledger.ingest_gas_conversion(
         rows, source="octopus_estimated_gas", calorific_value=39.3, now=NOW
     )
-    assert ledger.provisional_gas_reconciliation([], now=NOW)["provisional_days"] == 0
+    initial = ledger.provisional_gas_reconciliation([], now=NOW)
+    assert initial["provisional_days"] == 0
+    assert all(
+        day["reasons"] == ["setting_not_csv_corroborated"]
+        for day in initial["recent_withheld_days"]
+    )
+    assert len(initial["recent_withheld_days"]) == 2
     csv = [{**row, "kwh": 11.192 if row["kwh"] else 0} for row in rows[:48]]
     assert ledger.ingest(csv, source="octopus_csv", now=NOW)
     record = SimpleNamespace(
@@ -337,6 +343,27 @@ def test_provisional_gas_requires_nonzero_csv_corroboration_and_prefers_csv():
     assert report["recent_days"][0]["kwh"] == 44.768
     assert report["recent_days"][1]["kwh"] == 11.164
     assert report["recent_days"][1]["estimated_total_cost_pence"] == 117.312
+    day = (start + timedelta(days=1)).date().isoformat()
+    assert (
+        report["recent_days"][1]["daily_reference_status"] == "reference_unavailable"
+    )
+    assert ledger.ingest_gas_daily_reference(
+        [{"date": day, "daily_kwh": 11.18, "lifetime_delta_kwh": 11.18}], now=NOW
+    )
+    report = ledger.provisional_gas_reconciliation([record], now=NOW)
+    assert (
+        report["recent_days"][1]["daily_reference_status"] == "daily_reference_agrees"
+    )
+    assert report["recent_days"][1]["daily_reference_difference_kwh"] == -0.016
+    assert ledger.ingest_gas_daily_reference(
+        [{"date": day, "daily_kwh": 12.0, "lifetime_delta_kwh": 12.0}], now=NOW
+    )
+    report = ledger.provisional_gas_reconciliation([record], now=NOW)
+    assert (
+        report["recent_days"][1]["daily_reference_status"] == "conflicting_reference"
+    )
+    assert report["recent_days"][1]["daily_reference_kwh"] is None
+    assert report["provisional_days"] == 1
     assert report["roi_or_ledger_write_authorised"] is False
     assert ledger.ingest([rows[48]], source="octopus_csv", now=NOW)
     report = ledger.provisional_gas_reconciliation([], now=NOW)
