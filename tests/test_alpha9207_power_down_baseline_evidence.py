@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+from kems_core.supplier_charges import baseline_capture_diagnostic
+
 ROOT = Path(__file__).parents[1]
 SOURCE = ROOT / "custom_components" / "kems" / "power_down.py"
 
@@ -86,3 +88,27 @@ def test_valid_matched_total_fallback_remains_conservative():
     )
     assert baseline(no_export) is None
     assert baseline(negative_net) == -2.0
+
+
+def test_baseline_diagnostic_distinguishes_other_event_from_incomplete_rows():
+    start = datetime(2026, 11, 12, 17, tzinfo=UTC)
+    end = start + timedelta(hours=1)
+    row = {
+        "start": start.isoformat(),
+        "end": (start + timedelta(minutes=30)).isoformat(),
+        "baseline": 1.0,
+        "is_incomplete_calculation": True,
+    }
+    attributes = {"baselines": [row]}
+    current = baseline_capture_diagnostic(attributes, start, end)
+    assert current["rows_matching_event"] == 1
+    assert current["baseline_rejection_reason"] == "event_rows_not_explicitly_complete"
+    assert current["accepted_half_hours"] == 0
+    previous = baseline_capture_diagnostic(
+        attributes, start - timedelta(days=1), end - timedelta(days=1)
+    )
+    assert previous["rows_matching_event"] == 0
+    assert previous["rows_outside_event_or_invalid"] == 1
+    assert previous["baseline_rejection_reason"] == "provider_rows_do_not_match_event"
+    assert previous["exact_total_available"] is False
+    assert previous["supplier_settlement_verified"] is False
