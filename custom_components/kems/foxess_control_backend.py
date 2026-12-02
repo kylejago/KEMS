@@ -32,7 +32,10 @@ from .foxess_modbus_contract import (
     FOXESS_MODBUS_REVIEWED_VERSIONS,
     foxess_modbus_version_is_reviewed,
 )
-from .kems_core.cheap_grid_policy import regular_cheap_window_expired
+from .kems_core.cheap_grid_policy import (
+    native_poll_observation,
+    regular_cheap_window_expired,
+)
 from .kems_core.control_write_authority import (
     FoxESSControlDecision,
     assess_foxess_control_write_authority,
@@ -1350,12 +1353,23 @@ class FoxESSControlBackend:
             )
         ):
             return reject("mode_floor_or_ev_not_verified")
+        snapshot_elapsed = (now - snapshot.timestamp).total_seconds()
         for key in ("grid_import_kw", "grid_export_kw", "battery_power_kw"):
             age = _number(snapshot.source_age_seconds.get(key))
             power = _number(getattr(snapshot, key, None))
             if key in snapshot.stale_fields or power is None or not isfinite(power):
                 return reject(f"{key}_missing_or_stale")
-            if age is not None and 0 <= age <= 60:
+            if age is not None and 0 <= age <= 60 - snapshot_elapsed:
+                continue
+            # Reviewed native poll proof can remeasure an unchanged zero CT
+            # without advancing the HA entity timestamp. Require an exact
+            # snapshot match to avoid crossing the narrow export tolerance.
+            native = native_poll_observation(snapshot, key)
+            if (
+                native is not None
+                and native[1] + snapshot_elapsed <= 60
+                and abs(native[0] - power) <= 0.001
+            ):
                 continue
             # The snapshot's raw timestamp can be older than the current HA
             # report for an unchanged zero CT. Require a fresh matching report
