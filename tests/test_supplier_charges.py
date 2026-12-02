@@ -207,7 +207,7 @@ def test_joined_baseline_capture_before_event_completion():
                 "end": end.isoformat(),
                 "baseline": 0.2,
                 "is_incomplete_calculation": False,
-            }
+            },
         ]
     }
     evidence = capture_joined_baseline(event, baseline, {}, now=NOW)

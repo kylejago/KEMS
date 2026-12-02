@@ -252,9 +252,7 @@ def test_extra_slot_candidate_rejects_invalid_ages_and_conflicting_grid_flow():
                 **overrides,
             }
         )
-        result = candidate_extra_slot_house_routing(
-            sample, site_import_limit_kw=14.5
-        )
+        result = candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)
         assert result["status"] == "hold_fallback_required"
         assert result["candidate_battery_to_home_kw"] is None
         assert result["hardware_write_authorised"] is False
@@ -277,8 +275,6 @@ def test_extra_slot_candidate_accepts_reviewed_matching_native_soc_and_zero_ct()
     assert result["hardware_write_authorised"] is False
     sample.native_poll_evidence["values"]["battery_soc"] = 74.0
     assert (
-        candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)[
-            "status"
-        ]
+        candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)["status"]
         == "hold_fallback_required"
     )
