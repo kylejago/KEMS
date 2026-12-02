@@ -206,6 +206,9 @@ def test_pause_is_requested_then_two_independent_reports_are_required():
             battery_soc=14.0,
             now=now + timedelta(seconds=41),
         )
+        assert (
+            bridge.status["resume_blocked_reason"] == "physical_floor_below_15_percent"
+        )
         still_paused = hass.states.get("select.ohme_epod_charge_mode").state
         floor.state = "15"
         floor.last_reported = now + timedelta(seconds=42)
@@ -223,6 +226,7 @@ def test_pause_is_requested_then_two_independent_reports_are_required():
     assert hass.services.calls == ["Paused", "Smart charge"]
     assert bridge.status["owned"] is False
     assert bridge.status["enabled"] is True
+    assert bridge.status["resume_blocked_reason"] is None
 
 
 def test_bridge_prearms_at_17_percent_but_never_without_independent_gates():
@@ -522,5 +526,37 @@ def test_restored_idle_ownership_reconciles_only_with_safe_physical_floor(
                     **kwargs, now=now + timedelta(seconds=seconds)
                 )
                 assert verified is (seconds == 41)
+
+    asyncio.run(exercise())
+
+
+def test_unplugged_unavailable_mode_does_not_release_pause_ownership():
+    module, store = _bridge_module()
+    store.data.clear()
+    now = datetime.now(UTC)
+    hass = _make_hass(now)
+    bridge = module.OhmeIdleHouseholdBridge(
+        hass, SimpleNamespace(entry_id="bridge-unplugged", options={})
+    )
+
+    async def exercise():
+        await bridge.async_setup()
+        bridge._owned = True
+        bridge._previous_mode = "Smart charge"
+        mode = hass.states.get("select.ohme_epod_charge_mode")
+        mode.state = "unavailable"
+        hass.states.get("sensor.ohme_epod_status").state = "unplugged"
+        await bridge.async_restore_if_safe(
+            keep_paused=False,
+            min_soc_entity="number.foxess_min_soc",
+            battery_soc=10.0,
+            now=now,
+        )
+        assert bridge.owned
+        assert hass.services.calls == []
+        assert (
+            bridge.status["resume_blocked_reason"]
+            == "charger_mode_unavailable_or_stale"
+        )
 
     asyncio.run(exercise())
