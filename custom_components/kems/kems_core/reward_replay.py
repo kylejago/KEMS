@@ -62,8 +62,11 @@ def reward_windows_for_records(
     """Restrict cache identity and replay to the actual represented time span."""
     if not windows or len(records) < 2:
         return ()
-    start = min(record.timestamp for record in records)
-    end = max(record.timestamp for record in records)
+    # Collect the timestamps once. min/max still inspect every record, so
+    # unsorted history, late backfill and exact boundary semantics are intact.
+    stamps = [record.timestamp for record in records]
+    start = min(stamps)
+    end = max(stamps)
     return tuple(window for window in windows if window[0] < end and window[1] > start)
 
 
