@@ -596,6 +596,9 @@ class FoxESSControlBackend:
         self._commissioning_restore_pending = False
         self._paid_activation_baseline_repair_at: str | None = None
         self._operational_rollback_verified_at: str | None = None
+        # Historical evidence survives ownership changes but grants no authority.
+        self._operational_rollback_last_qualified_at: str | None = None
+        self._operational_rollback_rejection_reason = "not_evaluated"
         self._paid_export_live_proven = False
         self._paid_export_stage_samples = 0
         # Never persisted: good-stage samples must be observed again after a
@@ -674,6 +677,12 @@ class FoxESSControlBackend:
             self._operational_rollback_verified_at = (
                 qualified_at if isinstance(qualified_at, str) else None
             )
+            historical_at = data.get("operational_rollback_last_qualified_at")
+            self._operational_rollback_last_qualified_at = (
+                historical_at
+                if isinstance(historical_at, str)
+                else self._operational_rollback_verified_at
+            )
             previous_mode = data.get("previous_work_mode")
             self._previous_work_mode = (
                 str(previous_mode) if previous_mode in _LOCAL_WORK_MODES else None
@@ -740,6 +749,9 @@ class FoxESSControlBackend:
                         self, "_operational_rollback_verified_at", None
                     ),
                 },
+                "operational_rollback_last_qualified_at": getattr(
+                    self, "_operational_rollback_last_qualified_at", None
+                ),
                 "previous_force_discharge_power_kw": (
                     self._previous_force_discharge_power_kw
                 ),
@@ -1260,7 +1272,17 @@ class FoxESSControlBackend:
         Persisted qualification is audit evidence only: current proof is
         mandatory on every use, including shutdown.
         """
+        def reject(reason: str) -> bool:
+            self._operational_rollback_rejection_reason = reason
+            return False
+
         config = coordinator.settings.control
+        if not ordinary_window:
+            return reject("not_ordinary_household_window")
+        if not self._owned or self._last_applied_action != "self_use":
+            return reject("household_ownership_or_action_not_verified")
+        if self._commissioning_restore_pending:
+            return reject("physical_restoration_pending")
         if not (
             ordinary_window
             and self._owned
@@ -1286,7 +1308,7 @@ class FoxESSControlBackend:
             and not snapshot.saving_session_active
             and not physical_grid_dispatch_blocked(snapshot)
         ):
-            return False
+            return reject("control_policy_or_safety_gate")
         now = datetime.now(UTC)
         next_start = snapshot.next_offpeak_start
         if not (
@@ -1297,24 +1319,24 @@ class FoxESSControlBackend:
             and snapshot.timestamp.utcoffset() is not None
             and 0 <= (now - snapshot.timestamp).total_seconds() <= 60
         ):
-            return False
+            return reject("snapshot_or_tariff_boundary_not_fresh")
         status_id = getattr(coordinator.entities, "ev_status", None)
         floor_id = self._independent_floor_readback_entity_id(entities)
         mode_id = self._entity_id(entities, "work_mode")
         if not (status_id and floor_id and mode_id):
-            return False
+            return reject("independent_readback_binding_missing")
         status, floor, mode = (
             self._hass.states.get(entity_id)
             for entity_id in (status_id, floor_id, mode_id)
         )
-        for state in (status, floor):
+        for label, state in (("ev_status", status), ("independent_floor", floor)):
             reported = getattr(state, "last_reported", None)
             if not (
                 isinstance(reported, datetime)
                 and reported.utcoffset() is not None
                 and 0 <= (now - reported).total_seconds() <= 60
             ):
-                return False
+                return reject(f"{label}_report_stale")
         if not (
             mode is not None
             and mode.state == "Self Use"
@@ -1327,14 +1349,14 @@ class FoxESSControlBackend:
                 ev_status=str(status.state).strip().lower(),
             )
         ):
-            return False
+            return reject("mode_floor_or_ev_not_verified")
         for key in ("grid_import_kw", "grid_export_kw", "battery_power_kw"):
             age = _number(snapshot.source_age_seconds.get(key))
             if (
                 key in snapshot.stale_fields
                 or _number(getattr(snapshot, key, None)) is None
             ):
-                return False
+                return reject(f"{key}_missing_or_stale")
             if age is not None and 0 <= age <= 60:
                 continue
             # The snapshot's raw timestamp can be older than the current HA
@@ -1350,13 +1372,14 @@ class FoxESSControlBackend:
                 and _number(state.state) == getattr(snapshot, key)
                 and state.attributes.get("unit_of_measurement") == "kW"
             ):
-                return False
+                return reject(f"{key}_report_not_fresh_and_matching")
         limit = _number(config.site_import_limit_kw)
-        return bool(
-            limit is not None
-            and 0 <= snapshot.grid_import_kw <= limit
-            and 0 <= snapshot.grid_export_kw <= 0.05
-        )
+        if limit is None or not 0 <= snapshot.grid_import_kw <= limit:
+            return reject("grid_import_outside_limit")
+        if not 0 <= snapshot.grid_export_kw <= 0.05:
+            return reject("grid_export_outside_household_tolerance")
+        self._operational_rollback_rejection_reason = "qualified"
+        return True
 
     async def _async_restore(
         self,
@@ -2339,6 +2362,9 @@ class FoxESSControlBackend:
                     site_limit_kw=config.site_import_limit_kw,
                     positive_is_discharge=config.battery_power_positive_is_discharge,
                 )
+        self._operational_rollback_rejection_reason = (
+            "binding_or_version_or_baseline_not_ready"
+        )
         operational_rollback_qualified = bool(
             binding_ready
             and version_matches
@@ -2356,9 +2382,14 @@ class FoxESSControlBackend:
             operational_rollback_qualified
             and decision.commands_permitted
             and decision.action == "self_use"
-            and not getattr(self, "_operational_rollback_verified_at", None)
+            and (
+                not getattr(self, "_operational_rollback_verified_at", None)
+                or not self._status.get("operational_rollback_currently_qualified")
+            )
         ):
-            self._operational_rollback_verified_at = datetime.now(UTC).isoformat()
+            qualified_at = datetime.now(UTC).isoformat()
+            self._operational_rollback_verified_at = qualified_at
+            self._operational_rollback_last_qualified_at = qualified_at
             await self._async_save()
         frozen_operational_rollback = bool(
             operational_rollback_qualified
@@ -3585,6 +3616,12 @@ class FoxESSControlBackend:
             "operational_rollback_min_soc_on_grid": 10.0,
             "operational_rollback_verified_at": getattr(
                 self, "_operational_rollback_verified_at", None
+            ),
+            "operational_rollback_last_qualified_at": getattr(
+                self, "_operational_rollback_last_qualified_at", None
+            ),
+            "operational_rollback_rejection_reason": (
+                self._operational_rollback_rejection_reason
             ),
             "operational_rollback_currently_qualified": operational_rollback_qualified,
             "operational_rollback_retained_without_writes": (
