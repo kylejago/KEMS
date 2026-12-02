@@ -58,6 +58,9 @@ from .product_types import EXPORT_TARIFF_TYPE_AGILE, export_tariff_type_from_opt
 
 _STORAGE_VERSION = 1
 _PAID_EXPORT_STAGE_KW = 1.0
+# Allow a bounded Self Use CT fluctuation only for retaining existing local
+# mode/floor without granting any export or new hardware write authority.
+_HOUSEHOLD_ROLLBACK_EXPORT_TOLERANCE_KW = 0.15
 _PAID_EXPORT_PROOF_PROTOCOL = 3
 _PAID_EXPORT_PROOF_SAMPLES = 2
 _PAID_EXPORT_FAILURE_SAMPLES = 3
@@ -1272,6 +1275,7 @@ class FoxESSControlBackend:
         Persisted qualification is audit evidence only: current proof is
         mandatory on every use, including shutdown.
         """
+
         def reject(reason: str) -> bool:
             self._operational_rollback_rejection_reason = reason
             return False
@@ -1284,11 +1288,7 @@ class FoxESSControlBackend:
         if self._commissioning_restore_pending:
             return reject("physical_restoration_pending")
         if not (
-            ordinary_window
-            and self._owned
-            and self._last_applied_action == "self_use"
-            and not self._commissioning_restore_pending
-            and self._previous_work_mode in {"Self Use", "Back-up"}
+            self._previous_work_mode in {"Self Use", "Back-up"}
             and self._previous_min_soc_on_grid == 100.0
             and config.control_enabled
             and config.commissioned
@@ -1352,10 +1352,8 @@ class FoxESSControlBackend:
             return reject("mode_floor_or_ev_not_verified")
         for key in ("grid_import_kw", "grid_export_kw", "battery_power_kw"):
             age = _number(snapshot.source_age_seconds.get(key))
-            if (
-                key in snapshot.stale_fields
-                or _number(getattr(snapshot, key, None)) is None
-            ):
+            power = _number(getattr(snapshot, key, None))
+            if key in snapshot.stale_fields or power is None or not isfinite(power):
                 return reject(f"{key}_missing_or_stale")
             if age is not None and 0 <= age <= 60:
                 continue
@@ -1376,8 +1374,10 @@ class FoxESSControlBackend:
         limit = _number(config.site_import_limit_kw)
         if limit is None or not 0 <= snapshot.grid_import_kw <= limit:
             return reject("grid_import_outside_limit")
-        if not 0 <= snapshot.grid_export_kw <= 0.05:
+        if not 0 <= snapshot.grid_export_kw <= _HOUSEHOLD_ROLLBACK_EXPORT_TOLERANCE_KW:
             return reject("grid_export_outside_household_tolerance")
+        if snapshot.grid_export_kw > 0.05 and snapshot.grid_import_kw > 0.05:
+            return reject("conflicting_grid_directions")
         self._operational_rollback_rejection_reason = "qualified"
         return True
 
