@@ -10,6 +10,7 @@ from kems_core.supplier_charges import (
     capture_completed_baseline,
     capture_joined_baseline,
     completed_power_down_estimate,
+    exact_completed_baseline,
     historical_charge_adjustment_preview,
     historical_reporting_what_if,
     merge_completed_baseline,
@@ -757,3 +758,57 @@ def test_happy_hour_automatic_comparison_does_not_need_csv_or_guess_missing_rows
     assert result["events"][0]["status"] == "source_estimates_disagree"
     assert result["events"][0]["charge_minus_credit_pence"] is None
     assert result["reward_or_ledger_write_authorised"] is False
+
+
+def test_historical_charge_audit_exposes_offsetting_discrepancies():
+    energy = SupplierIntervalLedger()
+    charges = SupplierChargeEvidence()
+    start = START - timedelta(days=1)
+    rows = _day(start) + _day(START) + _day(START + timedelta(days=1))
+    energy.ingest(rows, source="octopus_csv", now=NOW)
+    charges.ingest(rows, source="octopus_csv", now=NOW)
+    result = charges.reconciliation(
+        energy,
+        {
+            "2026-11-24": {"import_cost_pence": 300.0},
+            "2026-11-25": {"import_cost_pence": 333.6},
+        },
+        now=NOW,
+        commissioning_date="2026-11-23",
+    )
+    data = result["kinds"]["electricity_import"]
+    assert data["difference_pence"] == 0.0
+    assert data["absolute_difference_pence"] == 33.6
+    assert [row["date"] for row in data["largest_absolute_differences"]] == [
+        "2026-11-24",
+        "2026-11-25",
+    ]
+    assert data["priced_days_missing_native_record"] == ["2026-11-26"]
+    assert result["roi_or_ledger_write_authorised"] is False
+
+
+def test_exact_baseline_rejects_aggregate_or_misaligned_rows():
+    end = START + timedelta(hours=1)
+    row = {
+        "start": START.isoformat(),
+        "end": end.isoformat(),
+        "baseline": 1.0,
+        "is_incomplete_calculation": False,
+    }
+    assert exact_completed_baseline({"baselines": [row]}, START, end) is None
+    split = [
+        {
+            **row,
+            "end": (START + timedelta(minutes=15)).isoformat(),
+        },
+        {
+            **row,
+            "start": (START + timedelta(minutes=15)).isoformat(),
+        },
+    ]
+    assert exact_completed_baseline({"baselines": split}, START, end) is None
+    valid = [
+        {**row, "end": (START + timedelta(minutes=30)).isoformat()},
+        {**row, "start": (START + timedelta(minutes=30)).isoformat()},
+    ]
+    assert exact_completed_baseline({"baselines": valid}, START, end) == 2.0
