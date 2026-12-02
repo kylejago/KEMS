@@ -633,10 +633,21 @@ def test_operational_rollback_reports_rejection_and_requalifies(rig):
         controller._operational_rollback_rejection_reason
         == "not_ordinary_household_window"
     )
+    assert qualified(replace(snapshot, grid_export_kw=0.134, grid_import_kw=0.0))
     assert not qualified(replace(snapshot, grid_export_kw=0.134))
     assert (
         controller._operational_rollback_rejection_reason
+        == "conflicting_grid_directions"
+    )
+    assert not qualified(replace(snapshot, grid_export_kw=0.151, grid_import_kw=0.0))
+    assert (
+        controller._operational_rollback_rejection_reason
         == "grid_export_outside_household_tolerance"
+    )
+    assert not qualified(replace(snapshot, battery_power_kw=float("nan")))
+    assert (
+        controller._operational_rollback_rejection_reason
+        == "battery_power_kw_missing_or_stale"
     )
     hw.values["sensor.min_soc_on_grid"].last_reported -= timedelta(minutes=2)
     assert not qualified(snapshot)
