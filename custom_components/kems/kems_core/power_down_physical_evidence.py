@@ -57,6 +57,9 @@ def _observe_physical_grid(
     # Retain one bounded peak context and a count, not a second history
     # ledger. A sampled import is evidence, not attribution to a load or
     # proof of a supplier-metered interval.
+    pending["_physical_import_context_samples"] = (
+        int(pending.get("_physical_import_context_samples", 0)) + 1
+    )
     if imported > 0.05:
         pending["_physical_import_samples_above_50w"] = (
             int(pending.get("_physical_import_samples_above_50w", 0)) + 1
@@ -126,12 +129,15 @@ def _physical_event_result(pending: dict[str, Any]) -> dict[str, Any]:
         "physical_import_audit": (
             {
                 "scope": "sampled_event_import_not_causal_attribution",
+                "context_samples_observed": int(
+                    pending.get("_physical_import_context_samples", 0)
+                ),
                 "samples_above_50w": int(
                     pending.get("_physical_import_samples_above_50w", 0)
                 ),
                 "peak_sample": pending.get("_physical_import_peak"),
             }
-            if "_physical_import_samples_above_50w" in pending
+            if "_physical_import_context_samples" in pending
             else None
         ),
         "physical_coverage_hours": round(coverage, 3),
