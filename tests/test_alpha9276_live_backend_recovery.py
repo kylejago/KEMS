@@ -113,6 +113,7 @@ def rig(monkeypatch):
         owned=False,
         status={},
         async_prepare=AsyncMock(return_value=False),
+        async_reconcile_idle_ownership=AsyncMock(return_value=False),
         async_restore_if_safe=AsyncMock(),
     )
     monkeypatch.setattr(backend, "Store", lambda *_a: store)

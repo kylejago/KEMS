@@ -2357,7 +2357,6 @@ class FoxESSControlBackend:
 
         connected_idle_floor_candidate = bool(
             not no_paid_export_mode
-            and not self._ohme_idle_bridge.owned
             and not self._commissioning_restore_pending
             and decision.commands_permitted
             and decision.action == "self_use"
@@ -2393,6 +2392,11 @@ class FoxESSControlBackend:
             and independent_floor_entity is not None
             and fresh_connected_idle()
         )
+        if connected_idle_floor_candidate and self._ohme_idle_bridge.owned:
+            await self._ohme_idle_bridge.async_reconcile_idle_ownership()
+            connected_idle_floor_candidate = bool(
+                not self._ohme_idle_bridge.owned and fresh_connected_idle()
+            )
         bridge_candidate = household_bridge_eligible(
             opted_in=bool(
                 self._entry.options.get(CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED, False)

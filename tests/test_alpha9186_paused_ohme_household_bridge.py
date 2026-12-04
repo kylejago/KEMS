@@ -560,3 +560,73 @@ def test_unplugged_unavailable_mode_does_not_release_pause_ownership():
         )
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("outage", [False, True])
+def test_stale_resumed_ownership_retires_without_a_charger_write(outage):
+    module, store = _bridge_module()
+    store.data.clear()
+    now = datetime.now(UTC)
+    hass = _make_hass(now)
+    bridge = module.OhmeIdleHouseholdBridge(
+        hass,
+        SimpleNamespace(
+            entry_id="reconcile-resumed",
+            options={"ohme_idle_house_bridge_enabled": True},
+        ),
+    )
+    store.data[bridge._store.key] = {
+        "owned": True,
+        "previous_mode": "Smart charge",
+        "outage_owned": outage,
+    }
+
+    async def exercise():
+        await bridge.async_setup()
+        mode = hass.states.get("select.ohme_epod_charge_mode")
+        first = now + timedelta(seconds=125)
+        mode.last_reported = first
+        assert not await bridge.async_reconcile_idle_ownership(now=first)
+        assert bridge.owned
+        assert not await bridge.async_reconcile_idle_ownership(
+            now=first + timedelta(seconds=25)
+        )
+        mode.last_reported = first + timedelta(seconds=30)
+        result = await bridge.async_reconcile_idle_ownership(now=mode.last_reported)
+        assert result is not outage
+        assert bridge.owned is outage
+        assert bridge.outage_owned is outage
+        assert store.data[bridge._store.key]["owned"] is outage
+
+    asyncio.run(exercise())
+    assert hass.services.calls == []
+
+
+def test_genuinely_paused_owner_cannot_be_retired_by_idle_reconciliation():
+    module, store = _bridge_module()
+    store.data.clear()
+    now = datetime.now(UTC)
+    hass = _make_hass(now)
+    bridge = module.OhmeIdleHouseholdBridge(
+        hass,
+        SimpleNamespace(entry_id="retain-pause", options={}),
+    )
+    store.data[bridge._store.key] = {
+        "owned": True,
+        "previous_mode": "Smart charge",
+        "outage_owned": False,
+    }
+
+    async def exercise():
+        await bridge.async_setup()
+        mode = hass.states.get("select.ohme_epod_charge_mode")
+        mode.state = "Paused"
+        for delay in (125, 155):
+            mode.last_reported = now + timedelta(seconds=delay)
+            assert not await bridge.async_reconcile_idle_ownership(
+                now=mode.last_reported
+            )
+        assert bridge.owned
+
+    asyncio.run(exercise())
+    assert hass.services.calls == []
