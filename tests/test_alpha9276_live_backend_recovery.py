@@ -830,3 +830,71 @@ def test_regular_overnight_overload_stop_only_preserves_verified_floor(
         assert floor.state == "100"
     else:
         assert not result["owned_by_kems"]
+
+
+@pytest.mark.parametrize("status", ["plugged_in", "plugged in", "finished", "completed"])
+def test_fresh_connected_idle_uses_ten_percent_without_new_pause(rig, status):
+    hw, controller, coordinator, snapshot, plan = rig
+    coordinator.entry.options["ohme_idle_house_bridge_enabled"] = True
+    hw.values["sensor.ev_status"].state = status
+    hw.values["sensor.ev_status"].last_reported = datetime.now(UTC)
+    hw.values["select.work_mode"].state = "Self Use"
+    hw.values["sensor.work_mode"].state = "Self Use"
+    controller._last_applied_action = "self_use"
+    controller._previous_work_mode = "Self Use"
+    controller._previous_min_soc_on_grid = 15.0
+    snapshot = replace(snapshot, battery_soc=18.0, ev_connected=True)
+    plan = replace(
+        plan,
+        desired_work_mode="Self Use",
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=1.319,
+        desired_grid_export_allowed=False,
+    )
+    result = asyncio.run(
+        _update(rig, snapshot=snapshot, control=plan, ev_connected=True)
+    )
+    assert result["commands_permitted"]
+    assert result["effective_min_soc_on_grid"] == 10.0
+    assert result["non_cheap_min_soc_policy"] == (
+        "confirmed_connected_idle_household_10_percent"
+    )
+    assert hw.values["sensor.min_soc_on_grid"].state == "10.0"
+    assert (
+        controller._ohme_idle_bridge.async_prepare.call_args.kwargs["eligible"]
+        is False
+    )
+    assert controller._previous_min_soc_on_grid == 15.0
+    assert all(call[3] not in {"Force Charge", "Force Discharge"} for call in hw.calls)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"ev_charging": True},
+        {"ev_power_kw": 0.3},
+        {"ev_power_age_seconds": 61.0},
+        {"ev_power_kw": None},
+        {"ev_power_kw": float("nan")},
+        {"ev_connected": None},
+        {"stale_fields": ("ev_power_kw",)},
+    ],
+)
+def test_connected_idle_floor_requires_fresh_consistent_zero_power(rig, changes):
+    _, controller, _, snapshot, _ = rig
+    check = controller.async_update.__func__.__globals__[
+        "_fresh_connected_idle_household"
+    ]
+    now = datetime.now(UTC)
+    status = SimpleNamespace(state="plugged_in", last_reported=now)
+    snapshot = replace(snapshot, timestamp=now, ev_connected=True)
+    assert check(
+        snapshot, status, ev_connected=True, now=now
+    )
+    assert not check(
+        replace(snapshot, **changes), status, ev_connected=True, now=now
+    )
+    status.last_reported = now - timedelta(seconds=61)
+    assert not check(
+        snapshot, status, ev_connected=True, now=now
+    )

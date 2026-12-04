@@ -86,6 +86,51 @@ def _number(value: object) -> float | None:
         return None
 
 
+def _fresh_connected_idle_household(
+    snapshot: Any,
+    status: Any,
+    *,
+    ev_connected: bool | None,
+    now: datetime,
+) -> bool:
+    """Qualify a connected idle EV for the ordinary 10% household floor.
+
+    Plugged in is not a charging session. Require recent explicit status and
+    matching zero power, rather than treating unknown or a planned slot as
+    proof. This permits only local Self Use; it is not export, tariff or EV
+    resume authority. Measured charging still uses the existing EV hold.
+    """
+    reported = getattr(status, "last_reported", None)
+    captured = getattr(snapshot, "timestamp", None)
+    power = _number(snapshot.ev_power_kw)
+    age = _number(snapshot.ev_power_age_seconds)
+    if not (
+        status is not None
+        and str(status.state).strip().lower()
+        in {"plugged_in", "plugged in", "finished", "completed"}
+        and ev_connected is True
+        and snapshot.ev_connected is True
+        and snapshot.ev_charging is False
+        and power is not None
+        and 0.0 <= power <= 0.05
+        and age is not None
+        and isfinite(age)
+        and 0.0 <= age
+        and "ev_power_kw" not in snapshot.stale_fields
+        and isinstance(reported, datetime)
+        and reported.utcoffset() is not None
+        and isinstance(captured, datetime)
+        and captured.utcoffset() is not None
+    ):
+        return False
+    elapsed = (now - captured).total_seconds()
+    return bool(
+        0.0 <= (now - reported).total_seconds() <= 60.0
+        and 0.0 <= elapsed <= 60.0
+        and age + elapsed <= 60.0
+    )
+
+
 def _cheap_ev_restart_protective_floor(
     *,
     cheap_period_confirmed: bool,
@@ -2264,10 +2309,61 @@ class FoxESSControlBackend:
                 restart_household_decision = None
                 restart_household_control = None
 
-        # Alpha9.186: plugged-in zero power alone cannot lower FoxESS MinSOC.
-        # Require a separately opted-in, physically verified Paused charger.
+        # A fresh, explicitly idle connected EV can use ordinary Self Use.
+        # Keep the old pause ownership/restart paths until their safe handover
+        # has been proven; do not acquire a new idle pause for this case.
         bridge_control = restart_household_control or control
         bridge_decision = restart_household_decision or decision
+        connected_idle_status_id = getattr(coordinator.entities, "ev_status", None)
+
+        def fresh_connected_idle():
+            status = (
+                self._hass.states.get(connected_idle_status_id)
+                if connected_idle_status_id
+                else None
+            )
+            return _fresh_connected_idle_household(
+                snapshot, status, ev_connected=ev_connected, now=datetime.now(UTC)
+            )
+
+        connected_idle_floor_candidate = bool(
+            not no_paid_export_mode
+            and not self._ohme_idle_bridge.owned
+            and not self._commissioning_restore_pending
+            and decision.commands_permitted
+            and decision.action == "self_use"
+            and decision.reason
+            == "Paid-export idle Self Use is inside the bounded live scope"
+            and decision.min_soc_on_grid_percent is not None
+            and 10.0 <= decision.min_soc_on_grid_percent <= 15.0
+            and snapshot.off_peak is False
+            and not snapshot.tariff_stale_fields
+            and not cheap_period_confirmed
+            and not snapshot.saving_session_active
+            and not force_restore
+            and not commissioning_export_test
+            and not hold_only_ev_active
+            and not ev_hold_source_grace_active
+            and ev_hold_floor_percent is None
+            and not power_down_export_authorised
+            and not happy_hour_charge_authorised
+            and not happy_hour_house_grid_hold_authorised
+            and control.plan_safe
+            and control.data_fresh
+            and control.grid_available
+            and not control.island_mode_active
+            and not control.eps_critical
+            and not control.site_import_limit_exceeded
+            and not control.alpha969_routing_shadow_only
+            and control.ev_grid_guard_status == "inactive"
+            and control.desired_work_mode == "Self Use"
+            and control.desired_charge_power_kw <= 0.001
+            and control.desired_battery_export_power_kw <= 0.001
+            and minimum_min_soc_on_grid is not None
+            and minimum_min_soc_on_grid <= 10.05
+            and independent_floor_entity is not None
+            and fresh_connected_idle()
+        )
         bridge_candidate = household_bridge_eligible(
             opted_in=bool(
                 self._entry.options.get(CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED, False)
@@ -2277,6 +2373,7 @@ class FoxESSControlBackend:
                 and bridge_decision.action == "self_use"
                 and bridge_decision.reason
                 == "Paid-export idle Self Use is inside the bounded live scope"
+                and not connected_idle_floor_candidate
                 and bridge_control.plan_safe
                 and bridge_control.data_fresh
                 and not force_restore
@@ -2345,6 +2442,7 @@ class FoxESSControlBackend:
 
         expired_regular_window = regular_window_expired()
         household_floor_authorised = False
+        connected_idle_floor_authorised = False
         regular_daytime_floor_authorised = False
         daytime_reserve_transition = False
         daytime_reserve_mode_verified = False
@@ -3084,11 +3182,19 @@ class FoxESSControlBackend:
                                 + 0.5
                             )
                         )
-                    # Finished is a real non-charging state, not unknown.
-                    # Apply the active daytime reserve without modifying the
-                    # original settings used to relinquish KEMS ownership.
+                    # Recheck after the asynchronous bridge preparation. A
+                    # changed or stale charger observation cannot lower a floor.
+                    connected_idle_floor_authorised = bool(
+                        connected_idle_floor_candidate and fresh_connected_idle()
+                    )
+                    household_floor_authorised = (
+                        household_floor_authorised or connected_idle_floor_authorised
+                    )
+                    # Keep the legacy handoff for other explicitly non-charging
+                    # cases until their restart/ownership migration is qualified.
                     regular_daytime_floor_authorised = bool(
-                        not no_paid_export_mode
+                        not connected_idle_floor_authorised
+                        and not no_paid_export_mode
                         and not cheap_period_confirmed
                         and not power_down_export_authorised
                         and not happy_hour_charge_authorised
@@ -3284,6 +3390,15 @@ class FoxESSControlBackend:
                                 "not verified; preserve export reserve"
                             )
                             min_soc_ok = False
+                        elif (
+                            connected_idle_floor_authorised
+                            and not fresh_connected_idle()
+                        ):
+                            min_soc_ok = False
+                            self._household_floor_status = "ev_idle_proof_changed"
+                            self._last_write_result = (
+                                "Household 10% withheld: fresh EV idle proof changed"
+                            )
                         else:
                             readback_entity = self._observation_entity_id(
                                 entities, "min_soc_on_grid"
@@ -4000,12 +4115,16 @@ class FoxESSControlBackend:
                             "verified_paused_ohme_household_10_percent"
                             if bridge_paused_verified and household_floor_authorised
                             else (
-                                "confirmed_unplugged_household_10_percent"
-                                if household_floor_authorised
+                                "confirmed_connected_idle_household_10_percent"
+                                if connected_idle_floor_authorised
                                 else (
-                                    "normal_active_daytime_floor"
-                                    if regular_daytime_floor_authorised
-                                    else "preserve_pre_kems_baseline"
+                                    "confirmed_unplugged_household_10_percent"
+                                    if household_floor_authorised
+                                    else (
+                                        "normal_active_daytime_floor"
+                                        if regular_daytime_floor_authorised
+                                        else "preserve_pre_kems_baseline"
+                                    )
                                 )
                             )
                         )
