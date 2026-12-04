@@ -582,12 +582,16 @@ def test_reviewed_native_stage_uses_distinct_post_command_acquisitions():
         now - timedelta(seconds=20),
         now - timedelta(seconds=5),
     )
-    assert native_stage(
-        snapshot, **dict(kwargs, previous_sample_upper_at=result[1])
-    ) is None
-    assert native_stage(
-        snapshot, **dict(kwargs, stage_applied_at=now - timedelta(seconds=10))
-    ) is None
+    assert (
+        native_stage(snapshot, **dict(kwargs, previous_sample_upper_at=result[1]))
+        is None
+    )
+    assert (
+        native_stage(
+            snapshot, **dict(kwargs, stage_applied_at=now - timedelta(seconds=10))
+        )
+        is None
+    )
     snapshot.native_poll_evidence["values"] = dict(values, grid_export_kw=0)
     assert native_stage(snapshot, **kwargs) is None
 
@@ -607,3 +611,69 @@ def test_historical_export_qualification_does_not_restore_authority():
     assert backend._paid_export_last_qualification["historical_only"]
     assert not backend._paid_export_live_proven
     assert backend._paid_export_stage_samples == 0
+
+
+def test_unchanged_ha_reports_can_qualify_with_two_separate_native_polls():
+    now = datetime(2026, 12, 4, 16, 2, tzinfo=UTC)
+    backend = _backend(_MemoryStore({}))
+    backend._last_applied_action = "force_discharge"
+    backend._paid_export_stage_applied_at = now - timedelta(seconds=30)
+    values = {
+        "battery_power_kw": 2.0,
+        "grid_export_kw": 0.8,
+        "grid_import_kw": 0.0,
+        "house_load_kw": 1.2,
+        "solar_power_kw": 0.0,
+    }
+    snapshot = SimpleNamespace(
+        timestamp=now,
+        stale_fields=(),
+        source_age_seconds={"battery_power_kw": 15, "grid_export_kw": 15},
+        native_poll_evidence={
+            "source": "foxess_modbus_1.16.0_KH_133",
+            "oldest_observation_age_seconds": 20.0,
+            "completed_at": (now - timedelta(seconds=5)).isoformat(),
+            "values": values,
+        },
+        **values,
+    )
+    entities = {
+        key: {
+            "status": "PASS",
+            "entity_id": "test." + key,
+            "unique_id": "KH7_" + key,
+            "device_id": "test-device",
+            "normalised_observation": value,
+        }
+        for key, value in (
+            ("work_mode", "Force Discharge"),
+            ("export_power_limit", 7000),
+            ("min_soc_on_grid", 15),
+            ("force_discharge_power", 2),
+        )
+    }
+    config = SimpleNamespace(
+        battery_power_positive_is_discharge=True, export_limit_kw=7.0
+    )
+
+    def observe():
+        asyncio.run(
+            OBSERVE(backend, snapshot=snapshot, entities=entities, config=config)
+        )
+
+    observe()
+    assert backend._paid_export_stage_samples == 1
+    assert backend._paid_export_sample_basis == "native_complete_poll"
+    observe()
+    assert backend._paid_export_stage_samples == 1
+    snapshot.timestamp = now + timedelta(seconds=40)
+    snapshot.source_age_seconds = {"battery_power_kw": 55, "grid_export_kw": 55}
+    snapshot.native_poll_evidence["completed_at"] = (
+        snapshot.timestamp - timedelta(seconds=5)
+    ).isoformat()
+    observe()
+    assert backend._paid_export_stage_samples == 2
+    assert backend._paid_export_live_proven
+    saved = backend._store.value
+    assert saved["paid_export_last_qualification"]["historical_only"]
+    assert "paid_export_live_proven" not in saved

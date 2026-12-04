@@ -255,9 +255,10 @@ def test_long_horizon_uses_complete_date_bound_profile_and_keeps_live_floor():
     bounded, reason = house_forecast_to_cheap_deadline(12.0, **args)
     assert bounded == pytest.approx(12.0 * 8 / 9.5)
     assert reason == "verified_earlier_cheap_deadline_with_learned_profile"
-    assert house_forecast_to_cheap_deadline(
-        12.0, **dict(args, house_load_kw=2.0)
-    )[0] == 12.0
+    assert (
+        house_forecast_to_cheap_deadline(12.0, **dict(args, house_load_kw=2.0))[0]
+        == 12.0
+    )
     for change in (
         {"confidence": 84},
         {"data_coverage": 79},
@@ -266,6 +267,7 @@ def test_long_horizon_uses_complete_date_bound_profile_and_keeps_live_floor():
         {"today_house_profile_kw": tuple(profile[:95] + [None])},
     ):
         invalid = SimpleNamespace(**(vars(learned) | change))
-        assert house_forecast_to_cheap_deadline(
-            12.0, **dict(args, learned=invalid)
-        )[0] == 12.0
+        assert (
+            house_forecast_to_cheap_deadline(12.0, **dict(args, learned=invalid))[0]
+            == 12.0
+        )

@@ -196,7 +196,12 @@ def _paid_export_qualification_record(
 ) -> dict[str, Any] | None:
     """Audit prior command-binding qualification; never restore live authority."""
     bindings = {}
-    for key in ("work_mode", "force_discharge_power", "export_power_limit", "min_soc_on_grid"):
+    for key in (
+        "work_mode",
+        "force_discharge_power",
+        "export_power_limit",
+        "min_soc_on_grid",
+    ):
         item = entities.get(key)
         if not isinstance(item, dict) or item.get("status") != "PASS":
             return None
