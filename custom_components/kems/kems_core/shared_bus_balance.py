@@ -114,7 +114,8 @@ def assess_shared_bus_balance(
         or not 0 <= snapshot.source_data_age_seconds <= max_age_seconds
     ):
         return unavailable("FoxESS device cohort freshness is unavailable")
-    if any(key not in snapshot.source_age_seconds for key in _REQUIRED):
+    ages = {key: physical_source_age(snapshot, key) for key in _REQUIRED}
+    if any(age is None for age in ages.values()):
         return unavailable("Required physical source report timestamps are missing")
     if any(
         not isfinite(age)
@@ -123,8 +124,7 @@ def assess_shared_bus_balance(
             age > max_age_seconds
             and not (key == "grid_export_kw" and snapshot.grid_export_kw == 0.0)
         )
-        for key, age in snapshot.source_age_seconds.items()
-        if key in _REQUIRED
+        for key, age in ages.items()
     ):
         return unavailable("A changing physical source exceeds the audit age limit")
 

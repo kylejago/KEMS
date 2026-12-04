@@ -278,3 +278,37 @@ def test_extra_slot_candidate_accepts_reviewed_matching_native_soc_and_zero_ct()
         candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)["status"]
         == "hold_fallback_required"
     )
+
+
+def test_candidate_uses_matching_native_evidence_through_both_audit_layers():
+    sample = _snapshot(
+        off_peak=False,
+        source_age_seconds=dict(AGES, battery_soc=10.0, house_load_kw=181.0),
+        native_poll_evidence={
+            "source": "foxess_modbus_1.16.0_KH_133",
+            "oldest_observation_age_seconds": 20.0,
+            "completed_at": (NOW - timedelta(seconds=5)).isoformat(),
+            "values": {"house_load_kw": 8.0},
+        },
+    )
+    result = candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)
+    assert result["status"] == "candidate_only"
+    assert not result["hardware_write_authorised"]
+    sample.native_poll_evidence["values"]["house_load_kw"] = 7.0
+    assert (
+        candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)["status"]
+        == "hold_fallback_required"
+    )
+
+
+def test_stale_solar_zero_without_native_pv_proof_remains_blocked():
+    sample = _snapshot(
+        off_peak=False,
+        source_age_seconds=dict(AGES, battery_soc=10.0, solar_power_kw=1800.0),
+    )
+    result = candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)
+    assert result["status"] == "hold_fallback_required"
+    assert (
+        result["reason"] == "Physical solar_power_kw report too old for routing candidate"
+    )
+    assert not result["hardware_write_authorised"]

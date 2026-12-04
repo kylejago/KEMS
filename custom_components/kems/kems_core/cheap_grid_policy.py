@@ -41,6 +41,49 @@ def effective_site_import_limit_kw(
     return LEGACY_SITE_IMPORT_CEILING_KW
 
 
+def site_capacity_profile_diagnostic(
+    configured_kw: Any,
+    approved_site_limit_kw: Any,
+    approved_ev_max_kw: Any,
+    *,
+    active_limit_kw: Any,
+) -> dict[str, Any]:
+    """Distinguish requested, declared-approved and effective power limits.
+
+    A configuration declaration is not independent electrical commissioning.
+    This reporting helper never changes settings or enables a charge request.
+    """
+    requested = _finite_number(configured_kw)
+    approved = _finite_number(approved_site_limit_kw)
+    ev_max = _finite_number(approved_ev_max_kw)
+    active = _finite_number(active_limit_kw)
+    expected = (
+        effective_site_import_limit_kw(requested, approved or 0.0, ev_max or 0.0)
+        if requested is not None
+        else None
+    )
+    if requested is None or requested <= 0.0:
+        status = "not_configured"
+    elif active != expected:
+        status = "effective_limit_mismatch"
+    elif requested <= LEGACY_SITE_IMPORT_CEILING_KW:
+        status = "legacy_or_lower_limit_selected"
+    elif expected != requested:
+        status = "higher_capacity_approval_incomplete"
+    else:
+        status = "higher_capacity_profile_selected"
+    return {
+        "requested_site_import_limit_kw": requested,
+        "declared_approved_site_import_limit_kw": approved,
+        "declared_approved_ev_max_charge_kw": ev_max,
+        "effective_site_import_limit_kw": active,
+        "expected_effective_site_import_limit_kw": expected,
+        "status": status,
+        "independent_electrical_capacity_verified_by_kems": False,
+        "hardware_write_authorised": False,
+    }
+
+
 def regular_cheap_window_expired(snapshot: Any, *, now: datetime) -> bool:
     """Reject an elapsed resolved regular window, not an Intelligent extra.
 
