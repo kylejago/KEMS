@@ -68,8 +68,10 @@ def test_frozen_alpha7_regression_evidence_remains_non_runtime() -> None:
     source = COMPAT.read_text(encoding="utf-8")
     normalised = " ".join(source.split())
 
+    assert "Historical version-named modules remain regression evidence" in source
     assert (
-        "Historical version-named modules remain packaged regression evidence" in source
+        "copies used only by tests are retained in the legacy fixture directory"
+        in normalised
     )
     assert "New Alpha8 behaviour must be implemented in canonical modules" in normalised
     assert "agile_alpha730" not in source
