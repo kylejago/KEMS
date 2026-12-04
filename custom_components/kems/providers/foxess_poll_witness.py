@@ -293,12 +293,10 @@ class FoxESSNativePollWitness:
                 try:
                     strings = [read(list(pair), signed=True) for pair in _PV_WORDS]
                     if all(
-                        value is not None and abs(value) <= 100000
-                        for value in strings
+                        value is not None and abs(value) <= 100000 for value in strings
                     ):
                         self._values["solar_power_kw"] = sum(
-                            max(round(value / 1000.0, 2), 0.0)
-                            for value in strings
+                            max(round(value / 1000.0, 2), 0.0) for value in strings
                         )
                 except Exception:
                     pass

@@ -309,6 +309,7 @@ def test_stale_solar_zero_without_native_pv_proof_remains_blocked():
     result = candidate_extra_slot_house_routing(sample, site_import_limit_kw=14.5)
     assert result["status"] == "hold_fallback_required"
     assert (
-        result["reason"] == "Physical solar_power_kw report too old for routing candidate"
+        result["reason"]
+        == "Physical solar_power_kw report too old for routing candidate"
     )
     assert not result["hardware_write_authorised"]
