@@ -497,8 +497,7 @@ def measured_charge_shedding_candidate(
         return False
     signed = battery[0] if positive_is_discharge else -battery[0]
     return bool(
-        signed < -0.25
-        and 0 <= grid + signed <= limit - EV_CHEAP_GRID_IMPORT_RESERVE_KW
+        signed < -0.25 and 0 <= grid + signed <= limit - EV_CHEAP_GRID_IMPORT_RESERVE_KW
     )
 
 

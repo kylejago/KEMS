@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import importlib.util
 import json
@@ -310,12 +311,22 @@ def test_explicit_disconnect_or_usable_off_state_releases_without_grace() -> Non
 
 def test_backend_grace_and_freeze_paths_issue_no_new_writes() -> None:
     source = BACKEND.read_text(encoding="utf-8")
-    freeze = source.split("if frozen_ev_hold:", 1)[1].split(
-        "elif not decision.commands_permitted:", 1
-    )[0]
-    assert "await self._async_number" not in freeze
-    assert "await self._async_select" not in freeze
-    assert "services.async_call" not in freeze
+    # Inspect each actual branch body, not later sibling recovery branches.
+    tree = ast.parse(source)
+    for name in ("frozen_ev_hold", "hold_grace_unverified"):
+        branches = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == name
+        ]
+        assert len(branches) == 1, name
+        for statement in branches[0].body:
+            assert not any(
+                isinstance(node, ast.Await) for node in ast.walk(statement)
+            ), name
+            assert "services.async_call" not in ast.unparse(statement)
     assert '"hold_grace_unverified"' in source
     assert '"last_verified_min_soc_on_grid"' in source
 
