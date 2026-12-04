@@ -1,3 +1,11 @@
+## 0.9.0-alpha9.281
+
+- Use the exact reviewed live KH_133 native SOC acquisition as a conservative physical-energy anchor for paid Agile planning and its independent guard. Retain raw HA ages, a full percentage-point quantisation reserve, worst-case unobserved discharge, and exact same-scan provenance. Never promote a saved native witness during historical replay.
+- Stabilise long-term Agile ROI projections using a recent 14-day energy-weighted recorded gross export yield when enough prior financial-period evidence exists. Retain actual savings, daily rates and the separate reward ledgers; estimates are not verified settlement.
+- Explain final discharge shortfalls, pre-final ledger differences and physical AC budget cuts. Withhold residual attribution when reserved Power Down discharge or the chronological solar path changes the accounting basis. No new dispatch authority.
+- Retain the qualified higher-capacity configuration, 7 kW DNO export ceiling, 15% deliberate export floor, 10% household floor, 5 kW concurrent EV battery-charge cap, regular overnight grid protection and all existing physical command gates. No hardware settings changed by the release preparation.
+- Live higher-capacity stress, cheap exit/operational rollback, daytime EV-only physical isolation, full chronological guarded arrival reconciliation, historical charge/gas adjustments and unsettled reward evidence remain separate acceptance/backlog items. This release does not certify electrical capacity, supplier payments or live installation.
+
 ## 0.9.0-alpha9.280
 
 - Expose requested, declared-approved and effective site capacity separately. Preserve existing settings, independent electrical qualification, 14.5 kW legacy ceiling and 7 kW DNO export limit.

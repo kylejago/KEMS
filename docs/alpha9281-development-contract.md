@@ -46,3 +46,16 @@ reports the difference between the published required and final planned
 energy, but does not attribute a residual to a specific cap when Power Down
 credit or chronological solar changes the accounting basis. This is not a
 new export entitlement or a proof of final SOC.
+
+## Scoped release candidate
+
+The runtime changes in this release are limited to the physical-energy anchor,
+projection-only export-yield input, and diagnostic budget reporting described
+above. No change to FoxESS write methods, EV-only tariff authority, supplier
+settlement, configuration approval or reward ledger mutations is included.
+The agreed 18.4 kW profile is user-qualified; installed heavy-load operation,
+10% rollback/overnight exit and physically verified daytime EV-only routing
+remain distinct live acceptance gates. The financial preview, incomplete gas
+and event receipts, and legacy cleanup remain outstanding. Final chronological
+SOC replay is not claimed. Release identity is 0.9.0-alpha9.281; all checks
+must pass on the exact final head before merge and on main before publication.

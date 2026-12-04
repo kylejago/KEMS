@@ -4,7 +4,6 @@ from datetime import timedelta
 
 from kems_core.agile_live_reserve import physical_energy_evidence_matches_snapshot
 from kems_core.agile_physical_energy import PaidAgilePhysicalEnergyTracker
-
 from test_alpha995_physical_energy_ledger import CONFIG, SIM, START, _snapshot
 
 
