@@ -112,7 +112,12 @@ def test_isolated_historical_helper_keeps_legacy_base_rate():
 def _reconciler():
     return _extract(
         KEMS / "kems_core" / "agile_plan_budget_reconciliation.py",
-        {"_number", "_current_slot_export_alignment", "reconcile_agile_budget"},
+        {
+            "_number",
+            "_current_slot_export_alignment",
+            "total_discharge_gap_breakdown",
+            "reconcile_agile_budget",
+        },
         {"datetime": datetime, "isfinite": __import__("math").isfinite},
     ).reconcile_agile_budget
 

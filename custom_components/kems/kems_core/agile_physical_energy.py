@@ -34,6 +34,54 @@ def _number(value: object) -> float | None:
     return result if isfinite(result) else None
 
 
+def physical_soc_anchor_age(
+    snapshot: Snapshot, *, allow_native: bool = True
+) -> tuple[float | None, str]:
+    """Select a real SOC acquisition bound, without refreshing HA state ages.
+
+    The exact-version provider verifies the complete native poll, BMS,
+    device identity and matching HA values. The oldest possible acquisition,
+    not callback completion, bounds the age of the register reading.
+    """
+    raw_age = _number(snapshot.source_age_seconds.get("battery_soc"))
+    if (
+        not allow_native
+        or raw_age is None
+        or raw_age < 0
+        or "battery_soc" in snapshot.stale_fields
+        or snapshot.timestamp.tzinfo is None
+    ):
+        return raw_age, "ha_soc_report"
+    native = snapshot.native_poll_evidence
+    if not isinstance(native, dict) or native.get("source") != (
+        "foxess_modbus_1.16.0_KH_133"
+    ):
+        return raw_age, "ha_soc_report"
+    age = _number(native.get("oldest_observation_age_seconds"))
+    values = native.get("values")
+    soc = _number(snapshot.battery_soc)
+    if (
+        age is None
+        or not 0 <= age <= 60
+        or age >= raw_age
+        or not isinstance(values, dict)
+        or soc is None
+        or not 0 <= soc <= 100
+        or _number(values.get("battery_soc")) != soc
+    ):
+        return raw_age, "ha_soc_report"
+    try:
+        completed = datetime.fromisoformat(native["completed_at"])
+        if completed.tzinfo is None:
+            return raw_age, "ha_soc_report"
+        completion_age = (snapshot.timestamp - completed).total_seconds()
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return raw_age, "ha_soc_report"
+    if not 0 <= completion_age <= age + 0.001:
+        return raw_age, "ha_soc_report"
+    return age, "native_complete_poll"
+
+
 @dataclass(frozen=True, slots=True)
 class PhysicalEnergyEvidence:
     """Audit-friendly energy estimate for one exactly-matched control scan."""
@@ -47,6 +95,7 @@ class PhysicalEnergyEvidence:
     pessimistic_discharge_kwh: float
     worst_case_gap_kwh: float
     direct_power_age_seconds: float | None
+    source_soc_basis: str = "ha_soc_report"
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -63,6 +112,7 @@ class PhysicalEnergyEvidence:
                 else None
             ),
             "source_soc_percent": self.source_soc_percent,
+            "source_soc_basis": self.source_soc_basis,
             "samples": self.samples,
             "total_pessimistic_discharge_kwh": round(self.pessimistic_discharge_kwh, 3),
             "worst_case_gap_kwh": round(self.worst_case_gap_kwh, 3),
@@ -90,6 +140,7 @@ class PaidAgilePhysicalEnergyTracker:
         self._last_at: datetime | None = None
         self._soc_at: datetime | None = None
         self._soc_percent: float | None = None
+        self._soc_basis = "ha_soc_report"
         self._energy_kwh: float | None = None
         self._previous_discharge_kw: float | None = None
         self._samples = 0
@@ -116,6 +167,7 @@ class PaidAgilePhysicalEnergyTracker:
             pessimistic_discharge_kwh=self._total_debit_kwh,
             worst_case_gap_kwh=self._gap_debit_kwh,
             direct_power_age_seconds=power_age,
+            source_soc_basis=self._soc_basis,
         )
 
     def observe(
@@ -125,6 +177,7 @@ class PaidAgilePhysicalEnergyTracker:
         control: ControlConfig,
         *,
         now: datetime,
+        allow_native: bool = True,
     ) -> PhysicalEnergyEvidence:
         """Consume exactly one chronological physical scan, never simulation SOC."""
         cap = _number(simulation.battery_capacity_kwh)
@@ -136,7 +189,9 @@ class PaidAgilePhysicalEnergyTracker:
             _number(control.inverter_limit_kw) or 0.0,
         )
         power_age = _number(snapshot.source_age_seconds.get("battery_power_kw"))
-        soc_age = _number(snapshot.source_age_seconds.get("battery_soc"))
+        soc_age, soc_basis = physical_soc_anchor_age(
+            snapshot, allow_native=allow_native
+        )
         soc = _number(snapshot.battery_soc)
         overall_age = _number(snapshot.source_data_age_seconds)
         valid_shape = (
@@ -183,6 +238,9 @@ class PaidAgilePhysicalEnergyTracker:
             else None
         )
         soc_sample_at = snapshot.timestamp - timedelta(seconds=soc_age)
+        # Integer native SOC has unknown rounding; reserve a full percentage
+        # point. Never use a repeated integer as exact stored energy.
+        anchor_soc = max(soc - 1.0, 0.0) if soc_basis == "native_complete_poll" else soc
 
         # Never seed from a SOC that is already more than an hour old.
         # This is a deliberate cold-start protection, not a timer reset.
@@ -193,7 +251,8 @@ class PaidAgilePhysicalEnergyTracker:
             seed_debit = worst_kw * soc_age / (3600.0 * efficiency)
             self._soc_at = soc_sample_at
             self._soc_percent = soc
-            self._energy_kwh = max(cap * soc / 100.0 - seed_debit, 0.0)
+            self._soc_basis = soc_basis
+            self._energy_kwh = max(cap * anchor_soc / 100.0 - seed_debit, 0.0)
             self._last_at = now
             self._previous_discharge_kw = discharge_kw
             self._samples = 1
@@ -222,7 +281,8 @@ class PaidAgilePhysicalEnergyTracker:
             seed_debit = worst_kw * soc_age / (3600.0 * efficiency)
             self._soc_at = soc_sample_at
             self._soc_percent = soc
-            self._energy_kwh = max(cap * soc / 100.0 - seed_debit, 0.0)
+            self._soc_basis = soc_basis
+            self._energy_kwh = max(cap * anchor_soc / 100.0 - seed_debit, 0.0)
             self._last_at = now
             self._previous_discharge_kw = discharge_kw
             self._samples += 1
@@ -300,4 +360,6 @@ class PaidAgilePhysicalEnergyTracker:
             key=lambda item: item.timestamp,
         )
         for item in recent:
-            self.observe(item, simulation, control, now=item.timestamp)
+            self.observe(
+                item, simulation, control, now=item.timestamp, allow_native=False
+            )

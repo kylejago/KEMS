@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta
+from math import isfinite
 
 from .models import LifetimeLedger, ROIConfig, ROIState, SimulationState
 from .system_profile import FOXHOLE_PROPOSAL_PROFILE
@@ -122,6 +123,47 @@ def _seasonally_adjusted_annual_saving(
             annual_export_gbp = projected_annual_export_kwh * export_rate_pence / 100
 
     return annual_non_export_gbp + annual_export_gbp
+
+
+def recent_recorded_export_yield(
+    daily_records: dict[str, dict[str, float]],
+    *,
+    today: date,
+    commissioning_date: date | None,
+) -> tuple[float | None, int]:
+    """Energy-weighted recorded export yield for an Agile ROI projection.
+
+    Use only prior dated financial-period rows, never today's evolving
+    plan or a price fallback. These are recorded gross earnings, not
+    independently settled supplier payments or a forecast of future prices.
+    """
+    if commissioning_date is None:
+        return None, 0
+    start = max(today - timedelta(days=14), commissioning_date)
+    energy = income = 0.0
+    days = 0
+    for key, row in daily_records.items():
+        if not isinstance(row, dict):
+            continue
+        try:
+            day = date.fromisoformat(key)
+            kwh = row["grid_export_kwh"]
+            pence = row["export_income_pence"]
+            if isinstance(kwh, bool) or isinstance(pence, bool):
+                continue
+            kwh, pence = float(kwh), float(pence)
+        except (KeyError, ValueError, TypeError, OverflowError):
+            continue
+        if not (start <= day < today and isfinite(kwh) and isfinite(pence)):
+            continue
+        if kwh < 0.1:
+            continue
+        energy += kwh
+        income += pence
+        days += 1
+    if days < 3 or energy < 1 or not isfinite(energy) or not isfinite(income):
+        return None, days
+    return income / energy, days
 
 
 def _projected_payback_months(

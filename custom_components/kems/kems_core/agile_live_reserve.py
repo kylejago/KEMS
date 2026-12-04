@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import Any
 
-from .agile_physical_energy import PhysicalEnergyEvidence
+from .agile_physical_energy import PhysicalEnergyEvidence, physical_soc_anchor_age
 from .models import ControlConfig, ControlState, SimulationConfig, Snapshot
 
 _MIN_PLANNING_RESERVE_PERCENT = 15.0
@@ -208,11 +208,7 @@ def physical_energy_evidence_matches_snapshot(
     An old coordinator cycle, a changed SOC report, an invalid physical source,
     or stale device power can never re-authorise live battery export.
     """
-    physical_age = _finite(
-        snapshot.source_age_seconds.get("battery_soc")
-        if isinstance(snapshot.source_age_seconds, dict)
-        else None
-    )
+    physical_age, soc_basis = physical_soc_anchor_age(snapshot)
     observed = _finite(snapshot.battery_soc)
     physical_power_age = _finite(
         snapshot.source_age_seconds.get("battery_power_kw")
@@ -234,6 +230,7 @@ def physical_energy_evidence_matches_snapshot(
         and evidence.source_soc_at is not None
         and evidence.source_soc_percent is not None
         and evidence.samples >= 2
+        and evidence.source_soc_basis == soc_basis
         and physical_age is not None
         and physical_age >= 0.0
         and observed is not None

@@ -909,6 +909,9 @@ class ROIState:
     system_paid_back: bool = False
     net_investment_gbp: float = 0.0
     predicted_annual_saving_gbp: float | None = None
+    projection_export_rate_pence: float | None = None
+    projection_export_rate_basis: str = "current_model_rate"
+    projection_export_rate_days: int = 0
     predicted_payback_years: float | None = None
     predicted_payback_date: datetime | None = None
     predicted_net_value_gbp: float | None = None

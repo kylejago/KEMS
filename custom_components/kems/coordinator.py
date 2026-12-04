@@ -108,6 +108,7 @@ from .kems_core.happy_hour_financial import estimate_happy_hour_credit
 from .kems_core.historical_reward_backfill import (
     estimate_historical_happy_hour_credits,
 )
+from .kems_core.roi import recent_recorded_export_yield
 from .kems_core.roi_provisional_happy_hour import estimate_partial_reward_hours
 from .kems_core.roi_rewards import apply_reward_roi
 from .kems_core.scenario_report_gate import ScenarioReportGate
@@ -1885,11 +1886,43 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
             )
             lifetime = LifetimeLedger.from_dict(stored_lifetime.to_dict())
             periods = self._lifetime.period_summaries(now)
+            # Only the long-term projection uses a completed-day yield.
+            # Keep today's replay, lifetime ledger and physical control unchanged.
+            projection_simulation = roi_simulation
+            projection_basis = "current_model_rate"
+            projection_days = 0
+            if (
+                selected_export_tariff == EXPORT_TARIFF_TYPE_AGILE
+                and roi_simulation.export_tariff_active
+            ):
+                yield_pence, projection_days = recent_recorded_export_yield(
+                    self._lifetime.completed_daily_meter_totals,
+                    today=now.date(),
+                    commissioning_date=self.settings.roi.commissioning_date,
+                )
+                if yield_pence is not None:
+                    projection_simulation = replace(
+                        roi_simulation,
+                        effective_export_rate_pence=max(yield_pence, 0.0),
+                    )
+                    projection_basis = "recent_recorded_gross_export_yield"
+                else:
+                    projection_basis = "current_model_rate_insufficient_history"
             roi = self._roi.evaluate(
                 lifetime,
-                roi_simulation,
+                projection_simulation,
                 now,
                 self.settings.roi,
+            )
+            roi = replace(
+                roi,
+                projection_export_rate_pence=(
+                    projection_simulation.effective_export_rate_pence
+                    if projection_simulation.export_tariff_active
+                    else 0.0
+                ),
+                projection_export_rate_basis=projection_basis,
+                projection_export_rate_days=projection_days,
             )
             detail_seconds["lifetime_periods_and_roi"] = round(
                 perf_counter() - lifetime_started, 3
