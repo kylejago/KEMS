@@ -521,12 +521,18 @@ class KEMSWhatsAppNotifications:
         snapshot = getattr(data, "snapshot", None)
         details = {"battery_soc": self._fresh_value(snapshot, "battery_soc")}
         if value == "on":
-            if "current_import_rate" not in getattr(snapshot, "tariff_stale_fields", ()):
+            if "current_import_rate" not in getattr(
+                snapshot, "tariff_stale_fields", ()
+            ):
                 details["rate"] = getattr(snapshot, "current_import_rate", None)
             details["end"] = getattr(snapshot, "offpeak_end", None)
         elif self._offpeak_started_at:
             details["start"] = self._offpeak_started_at
-            details.update(self._window_totals(self._offpeak_started_at, changed_at, "grid_import_kw"))
+            details.update(
+                self._window_totals(
+                    self._offpeak_started_at, changed_at, "grid_import_kw"
+                )
+            )
         proposal = regular_offpeak_message(
             state=value, changed_at=changed_at, now=now, details=details
         )
@@ -608,9 +614,11 @@ class KEMSWhatsAppNotifications:
             self._ohme_charge_off_since = None
         details = {"soc": self._fresh_value(snapshot, "ev_soc"), "power": power}
         if state == "off" and self._ev_started_at:
-            details.update(self._window_totals(
-                self._ev_started_at, self._ohme_charge_off_since, "ev_power_kw"
-            ))
+            details.update(
+                self._window_totals(
+                    self._ev_started_at, self._ohme_charge_off_since, "ev_power_kw"
+                )
+            )
         proposal = ohme_charging_message(
             state=state, observed_at=now, now=now, details=details
         )
@@ -623,7 +631,9 @@ class KEMSWhatsAppNotifications:
             self._ohme_charge_off_since = None
             await self._persist()
 
-    def _event_details(self, category: str, event: dict, data: Any, now: datetime) -> dict:
+    def _event_details(
+        self, category: str, event: dict, data: Any, now: datetime
+    ) -> dict:
         """Enrich the confirmed event only with exact-window read-only evidence."""
         event = dict(event)
         start = _aware(event.get("start"))
@@ -636,13 +646,18 @@ class KEMSWhatsAppNotifications:
                 getattr(sim, "saving_session_start", None) == start
                 and getattr(sim, "saving_session_end", None) == end
             ):
-                event["reward_rate_pence"] = getattr(sim, "saving_session_bonus_rate_pence", None)
-                event["planned_export_kwh"] = getattr(sim, "estimated_saving_session_export_kwh", None)
+                event["reward_rate_pence"] = getattr(
+                    sim, "saving_session_bonus_rate_pence", None
+                )
+                event["planned_export_kwh"] = getattr(
+                    sim, "estimated_saving_session_export_kwh", None
+                )
             result = getattr(data, "last_power_down", None)
             if (
                 now >= end
                 and getattr(result, "available", False) is True
-                and str(getattr(result, "session_id", None)) == str(event.get("event_id"))
+                and str(getattr(result, "session_id", None))
+                == str(event.get("event_id"))
                 and getattr(result, "session_start", None) == start
                 and getattr(result, "session_end", None) == end
                 and getattr(result, "physical_export_verified", False) is True
@@ -661,7 +676,10 @@ class KEMSWhatsAppNotifications:
                     and row.get("flow_scope") == "future booked reward half-hour"
                     and _aware(row.get("valid_from")) is not None
                     and _aware(row.get("valid_to")) is not None
-                    and start <= _aware(row["valid_from"]) < _aware(row["valid_to"]) <= end
+                    and start
+                    <= _aware(row["valid_from"])
+                    < _aware(row["valid_to"])
+                    <= end
                 ]
                 rows.sort(key=lambda row: _aware(row["valid_from"]))
                 if (
@@ -669,17 +687,27 @@ class KEMSWhatsAppNotifications:
                     and _aware(rows[0]["valid_from"]) == start
                     and _aware(rows[0]["valid_to"]) == _aware(rows[1]["valid_from"])
                     and _aware(rows[1]["valid_to"]) == end
-                    and all(isinstance(row.get("flow_battery_charge_kwh"), (int, float)) for row in rows)
+                    and all(
+                        isinstance(row.get("flow_battery_charge_kwh"), (int, float))
+                        for row in rows
+                    )
                 ):
-                    event["planned_charge_kwh"] = sum(row["flow_battery_charge_kwh"] for row in rows)
+                    event["planned_charge_kwh"] = sum(
+                        row["flow_battery_charge_kwh"] for row in rows
+                    )
         if now >= end:
             audit = getattr(getattr(data, "roi", None), "reward_audit", {}) or {}
             matches = [
-                row for row in audit.get("entries", [])
-                if row.get("type") == ("power_down" if category == "Power Down" else "happy_hour")
+                row
+                for row in audit.get("entries", [])
+                if row.get("type")
+                == ("power_down" if category == "Power Down" else "happy_hour")
                 and _aware(row.get("start")) == start
                 and _aware(row.get("end")) == end
-                and (category != "Power Down" or str(row.get("event_id")) == str(event.get("event_id")))
+                and (
+                    category != "Power Down"
+                    or str(row.get("event_id")) == str(event.get("event_id"))
+                )
             ]
             if len(matches) == 1:
                 receipt = matches[0]
@@ -691,7 +719,9 @@ class KEMSWhatsAppNotifications:
                     if isinstance(observed, (int, float)) and observed >= 0:
                         event["eligible_import_kwh"] = min(observed, 16.0)
                     event["saving_pence"] = receipt.get("estimated_reward_pence")
-                    event["partial_receipt"] = str(receipt.get("evidence_source", "")).startswith("provisional_")
+                    event["partial_receipt"] = str(
+                        receipt.get("evidence_source", "")
+                    ).startswith("provisional_")
             if category == "Happy Hour":
                 event["battery_charge_kwh"] = self._window_totals(
                     start, end, "battery_power_kw"
@@ -709,7 +739,11 @@ class KEMSWhatsAppNotifications:
             if not await self._send(key, message, private=True, now=now):
                 return
         running = status.get("running_kems_version")
-        if isinstance(running, str) and running and running != self._last_running_version:
+        if (
+            isinstance(running, str)
+            and running
+            and running != self._last_running_version
+        ):
             self._last_running_version = running
             await self._persist()
 
@@ -870,7 +904,8 @@ class KEMSWhatsAppNotifications:
                             joined_events=[
                                 self._event_details(category, event, data, now)
                                 for event in events
-                                if event.get("start") is not None and event.get("end") is not None
+                                if event.get("start") is not None
+                                and event.get("end") is not None
                             ],
                             now=now,
                             sent_keys=self._delivered,

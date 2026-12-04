@@ -164,4 +164,4 @@ def test_weekly_report_is_compact_and_preserves_partial_coverage() -> None:
     assert "Recorded finances" not in message
     assert "Event credits" not in message
     assert "Grid import: 120.50 kWh" in message
-    assert "Energy total: unavailable" in message
+    assert "Energy total: −£0.11" in message

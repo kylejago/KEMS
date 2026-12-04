@@ -76,11 +76,15 @@ def test_sampled_window_refuses_gaps_and_unconfirmed_cost():
         }
         for i in range(13)
     ]
-    result = sampled_window_totals(records, NOW, NOW + timedelta(hours=1), "ev_power_kw")
+    result = sampled_window_totals(
+        records, NOW, NOW + timedelta(hours=1), "ev_power_kw"
+    )
     assert abs(result["energy"] - 6) < 0.001
     assert abs(result["cost"] - 39.6) < 0.001
     records[5]["off_peak"] = False
-    result = sampled_window_totals(records, NOW, NOW + timedelta(hours=1), "ev_power_kw")
+    result = sampled_window_totals(
+        records, NOW, NOW + timedelta(hours=1), "ev_power_kw"
+    )
     assert result["cost"] is None
     assert result["energy"] is not None
     assert sampled_window_totals(
@@ -101,7 +105,9 @@ def test_update_success_requires_running_and_installed_identity():
         "restart_activation_pending": False,
     }
     assert "Update Successful" in update_notification(status, NOW)[1]
-    assert update_notification({**status, "restart_activation_pending": True}, NOW) is None
+    assert (
+        update_notification({**status, "restart_activation_pending": True}, NOW) is None
+    )
     assert update_notification(status, NOW + timedelta(days=2)) is None
     result["result"] = "failed"
     text = update_notification(status, NOW)[1]

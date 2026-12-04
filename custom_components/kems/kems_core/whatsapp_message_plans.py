@@ -70,9 +70,7 @@ def event_notifications(
         if category == "Power Down":
             if phase != "ended":
                 rate = _number(event.get("reward_rate_pence"))
-                lines.append(
-                    f"💰 Reward: {_quantity(rate, 'p/kWh')}"
-                )
+                lines.append(f"💰 Reward: {_quantity(rate, 'p/kWh')}")
                 lines.append(
                     "🔋 Planned export: "
                     + _quantity(event.get("planned_export_kwh"), "kWh")
@@ -89,8 +87,11 @@ def event_notifications(
                         + _quantity(event.get("physical_import_kwh"), "kWh"),
                         "💷 Estimated export income: "
                         + _pounds(event.get("export_income_pence")),
-                        ("🎁 Confirmed bonus: " if event.get("supplier_settled") is True
-                         else "🎁 Estimated bonus: ")
+                        (
+                            "🎁 Confirmed bonus: "
+                            if event.get("supplier_settled") is True
+                            else "🎁 Estimated bonus: "
+                        )
                         + _pounds(event.get("bonus_pence")),
                     ]
                 )
@@ -507,12 +508,18 @@ def sampled_window_totals(
     """
     unavailable = {"energy": None, "cost": None}
     start, end = _aware(start), _aware(end)
-    if start is None or end is None or not timedelta(0) < end - start <= timedelta(hours=24):
+    if (
+        start is None
+        or end is None
+        or not timedelta(0) < end - start <= timedelta(hours=24)
+    ):
         return unavailable
     samples = []
     for row in records:
         at = _aware(_field(row, "timestamp"))
-        if at is not None and start - timedelta(minutes=6) <= at <= end + timedelta(minutes=6):
+        if at is not None and start - timedelta(minutes=6) <= at <= end + timedelta(
+            minutes=6
+        ):
             samples.append((at, row))
     samples.sort(key=lambda item: item[0])
     energy = cost = covered = 0.0
@@ -535,15 +542,22 @@ def sampled_window_totals(
         ]
         if field == "battery_power_kw" and isinstance(positive_is_discharge, bool):
             sign = -1.0 if positive_is_discharge else 1.0
-            values = [max(value * sign, 0.0) if value is not None else None for value in values]
-        if any(value is None or value < 0 for value in values) or any(
-            age is None or not 0 <= age <= 180 for age in ages
-        ) or any(field in (_field(row, "stale_fields") or ()) for row in (a, b)):
+            values = [
+                max(value * sign, 0.0) if value is not None else None
+                for value in values
+            ]
+        if (
+            any(value is None or value < 0 for value in values)
+            or any(age is None or not 0 <= age <= 180 for age in ages)
+            or any(field in (_field(row, "stale_fields") or ()) for row in (a, b))
+        ):
             continue
         # Clip interpolation to the actual event boundary.
         first = (max(left, start) - left).total_seconds() / seconds
         last = (min(right, end) - left).total_seconds() / seconds
-        amount = (values[0] + (values[1] - values[0]) * (first + last) / 2) * overlap / 3600
+        amount = (
+            (values[0] + (values[1] - values[0]) * (first + last) / 2) * overlap / 3600
+        )
         energy += amount
         covered += overlap
         rates = [_number(_field(row, "current_import_rate")) for row in (a, b)]
@@ -552,7 +566,10 @@ def sampled_window_totals(
             or rates[0] != rates[1]
             or any(
                 _field(row, "off_peak") is not True
-                or bool({"current_import_rate", "off_peak"} & set(_field(row, "tariff_stale_fields") or ()))
+                or bool(
+                    {"current_import_rate", "off_peak"}
+                    & set(_field(row, "tariff_stale_fields") or ())
+                )
                 for row in (a, b)
             )
         ):
@@ -575,8 +592,10 @@ def update_notification(
     target = result.get("target")
     running = status.get("running_kems_version")
     if (
-        at is None or not timedelta(0) <= now - at <= timedelta(hours=24)
-        or not isinstance(target, str) or not target
+        at is None
+        or not timedelta(0) <= now - at <= timedelta(hours=24)
+        or not isinstance(target, str)
+        or not target
     ):
         return None
     outcome = result.get("result")
