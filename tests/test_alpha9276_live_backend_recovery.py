@@ -840,6 +840,12 @@ def test_fresh_connected_idle_uses_ten_percent_without_new_pause(rig, status):
     coordinator.entry.options["ohme_idle_house_bridge_enabled"] = True
     hw.values["sensor.ev_status"].state = status
     hw.values["sensor.ev_status"].last_reported = datetime.now(UTC)
+    coordinator.entities.ev_power_kw = "sensor.ev_power"
+    hw.values["sensor.ev_power"] = SimpleNamespace(
+        state="0",
+        attributes={"unit_of_measurement": "kW"},
+        last_reported=datetime.now(UTC),
+    )
     hw.values["select.work_mode"].state = "Self Use"
     hw.values["sensor.work_mode"].state = "Self Use"
     controller._last_applied_action = "self_use"
@@ -888,14 +894,115 @@ def test_connected_idle_floor_requires_fresh_consistent_zero_power(rig, changes)
     ]
     now = datetime.now(UTC)
     status = SimpleNamespace(state="plugged_in", last_reported=now)
-    snapshot = replace(snapshot, timestamp=now, ev_connected=True)
-    assert check(
-        snapshot, status, ev_connected=True, now=now
+    power = SimpleNamespace(
+        state="0", attributes={"unit_of_measurement": "W"}, last_reported=now
     )
+    snapshot = replace(snapshot, timestamp=now, ev_connected=True)
+    assert check(snapshot, status, power, ev_connected=True, now=now)
     assert not check(
-        replace(snapshot, **changes), status, ev_connected=True, now=now
+        replace(snapshot, **changes), status, power, ev_connected=True, now=now
     )
     status.last_reported = now - timedelta(seconds=61)
-    assert not check(
-        snapshot, status, ev_connected=True, now=now
+    assert not check(snapshot, status, power, ev_connected=True, now=now)
+    status.last_reported = now
+    power.state = "350"
+    assert not check(snapshot, status, power, ev_connected=True, now=now)
+    power.state = "0"
+    power.last_reported = now - timedelta(seconds=61)
+    assert not check(snapshot, status, power, ev_connected=True, now=now)
+
+
+def test_connected_idle_floor_rechecks_live_power_after_await(rig):
+    hw, controller, coordinator, snapshot, plan = rig
+    hw.values["sensor.ev_status"].state = "plugged_in"
+    hw.values["sensor.ev_status"].last_reported = datetime.now(UTC)
+    coordinator.entities.ev_power_kw = "sensor.ev_power"
+    power = SimpleNamespace(
+        state="0",
+        attributes={"unit_of_measurement": "W"},
+        last_reported=datetime.now(UTC),
+    )
+    hw.values["sensor.ev_power"] = power
+    hw.values["select.work_mode"].state = "Self Use"
+    hw.values["sensor.work_mode"].state = "Self Use"
+    controller._last_applied_action = "self_use"
+    controller._previous_work_mode = "Self Use"
+    controller._previous_min_soc_on_grid = 15.0
+    snapshot = replace(snapshot, battery_soc=18.0, ev_connected=True)
+    plan = replace(
+        plan,
+        desired_work_mode="Self Use",
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=1.319,
+        desired_grid_export_allowed=False,
+    )
+
+    async def start_charge(**_kwargs):
+        power.state = "3000"
+        return False
+
+    controller._ohme_idle_bridge.async_prepare.side_effect = start_charge
+    result = asyncio.run(
+        _update(rig, snapshot=snapshot, control=plan, ev_connected=True)
+    )
+    assert result["effective_min_soc_on_grid"] == 15.0
+    assert hw.values["sensor.min_soc_on_grid"].state == "15.0"
+    assert not any(call[3] == 10.0 for call in hw.calls)
+
+
+def test_measured_extra_ev_hold_requires_independent_floor_readback(rig):
+    hw, controller, _, snapshot, plan = rig
+    hw.values["sensor.ev_status"].state = "charging"
+    hw.values["select.work_mode"].state = "Self Use"
+    hw.values["sensor.work_mode"].state = "Self Use"
+    controller._last_applied_action = "self_use"
+    controller._previous_work_mode = "Self Use"
+    controller._previous_min_soc_on_grid = 10.0
+    snapshot = replace(snapshot, ev_connected=True, ev_charging=True, ev_power_kw=3.0)
+    plan = replace(
+        plan,
+        desired_work_mode="Self Use",
+        desired_battery_export_power_kw=0.0,
+        desired_battery_to_home_power_kw=0.0,
+        desired_total_discharge_power_kw=0.0,
+        desired_grid_export_allowed=False,
+        desired_min_soc_percent=20.0,
+        ev_grid_guard_status="ev_battery_hold_ohme_measured",
+    )
+    original_call = hw.call
+    floor = hw.values["sensor.min_soc_on_grid"]
+
+    async def command_echo_only(domain, service, payload, *, blocking):
+        if payload["entity_id"] == "number.min_soc_on_grid":
+            hw.calls.append((domain, service, payload["entity_id"], payload["value"]))
+            hw.values["number.min_soc_on_grid"].state = str(payload["value"])
+            return
+        await original_call(domain, service, payload, blocking=blocking)
+
+    async def exercise():
+        hw.hass.services.async_call = command_echo_only
+        args = {
+            "snapshot": snapshot,
+            "control": plan,
+            "ev_connected": True,
+            "observed_ohme_hold_active": True,
+            "paid_agile_ev_hold_eligible": True,
+            "ev_hold_floor_percent": 20.0,
+        }
+        first = await _update(rig, **args)
+        assert first["observed_ohme_hold_readback_pending"]
+        assert not first["observed_ohme_hold_floor_readback_verified"]
+        assert first["last_verified_min_soc_on_grid"] != 20.0
+        assert first["owned_by_kems"]
+        assert floor.state == "15.0"
+        hw.hass.services.async_call = original_call
+        second = await _update(rig, **args)
+        assert second["observed_ohme_hold_floor_readback_verified"]
+        assert not second["observed_ohme_hold_readback_pending"]
+        assert second["last_verified_min_soc_on_grid"] == 20.0
+        assert floor.state == "20.0"
+
+    asyncio.run(exercise())
+    assert all(
+        call[3] not in {"Force Charge", "Force Discharge", 10.0} for call in hw.calls
     )

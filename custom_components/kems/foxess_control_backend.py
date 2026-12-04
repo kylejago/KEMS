@@ -89,6 +89,7 @@ def _number(value: object) -> float | None:
 def _fresh_connected_idle_household(
     snapshot: Any,
     status: Any,
+    live_power: Any,
     *,
     ev_connected: bool | None,
     now: datetime,
@@ -104,6 +105,13 @@ def _fresh_connected_idle_household(
     captured = getattr(snapshot, "timestamp", None)
     power = _number(snapshot.ev_power_kw)
     age = _number(snapshot.ev_power_age_seconds)
+    live_reported = getattr(live_power, "last_reported", None)
+    live_kw = _number(live_power.state if live_power is not None else None)
+    unit = str(
+        (getattr(live_power, "attributes", {}) or {}).get("unit_of_measurement", "")
+    ).strip().casefold()
+    if unit in {"w", "watt", "watts"} and live_kw is not None:
+        live_kw /= 1000.0
     if not (
         status is not None
         and str(status.state).strip().lower()
@@ -113,6 +121,11 @@ def _fresh_connected_idle_household(
         and snapshot.ev_charging is False
         and power is not None
         and 0.0 <= power <= 0.05
+        and unit in {"w", "watt", "watts", "kw", "kilowatt", "kilowatts"}
+        and live_kw is not None
+        and 0.0 <= live_kw <= 0.05
+        and isinstance(live_reported, datetime)
+        and live_reported.utcoffset() is not None
         and age is not None
         and isfinite(age)
         and 0.0 <= age
@@ -126,6 +139,7 @@ def _fresh_connected_idle_household(
     elapsed = (now - captured).total_seconds()
     return bool(
         0.0 <= (now - reported).total_seconds() <= 60.0
+        and 0.0 <= (now - live_reported).total_seconds() <= 60.0
         and 0.0 <= elapsed <= 60.0
         and age + elapsed <= 60.0
     )
@@ -1920,6 +1934,7 @@ class FoxESSControlBackend:
             self._owned
             and self._last_applied_action == "self_use"
             and ev_hold_floor_percent is not None
+            and (not observed_ohme_hold_active or independent_floor_entity is not None)
             and observed_min_soc is not None
             and observed_min_soc + 0.05 >= float(ev_hold_floor_percent)
             and self._last_verified_min_soc_on_grid != observed_min_soc
@@ -2315,6 +2330,7 @@ class FoxESSControlBackend:
         bridge_control = restart_household_control or control
         bridge_decision = restart_household_decision or decision
         connected_idle_status_id = getattr(coordinator.entities, "ev_status", None)
+        connected_idle_power_id = getattr(coordinator.entities, "ev_power_kw", None)
 
         def fresh_connected_idle():
             status = (
@@ -2322,8 +2338,17 @@ class FoxESSControlBackend:
                 if connected_idle_status_id
                 else None
             )
+            live_power = (
+                self._hass.states.get(connected_idle_power_id)
+                if connected_idle_power_id
+                else None
+            )
             return _fresh_connected_idle_household(
-                snapshot, status, ev_connected=ev_connected, now=datetime.now(UTC)
+                snapshot,
+                status,
+                live_power,
+                ev_connected=ev_connected,
+                now=datetime.now(UTC),
             )
 
         connected_idle_floor_candidate = bool(
@@ -2451,6 +2476,8 @@ class FoxESSControlBackend:
         paid_idle_protection_retained = False
         ev_restart_floor_target: float | None = None
         ev_restart_floor_verified = False
+        observed_hold_floor_verified = False
+        observed_hold_readback_pending = False
         household_floor_transition = False
         household_floor_verified = False
         household_mode_verified = False
@@ -2480,7 +2507,11 @@ class FoxESSControlBackend:
             owned_by_kems=self._owned,
             latched_min_soc_percent=ev_hold_floor_percent,
             last_applied_action=self._last_applied_action,
-            observed_min_soc_on_grid_percent=observed_min_soc,
+            observed_min_soc_on_grid_percent=(
+                None
+                if observed_ohme_hold_active and independent_floor_entity is None
+                else observed_min_soc
+            ),
             last_verified_min_soc_on_grid_percent=(self._last_verified_min_soc_on_grid),
             cheap_period_confirmed=cheap_period_confirmed,
             source_uncertainty_grace_active=ev_hold_source_grace_active,
@@ -3512,6 +3543,51 @@ class FoxESSControlBackend:
                                 "retain Self Use ownership and retry"
                             )
                     elif (
+                        observed_ohme_hold_active
+                        and not cheap_period_confirmed
+                        and decision.action == "self_use"
+                        and effective_min_soc is not None
+                    ):
+                        # Extra EV sessions reuse Self Use and the existing
+                        # latched floor, never Force Charge. A command echo
+                        # is not physical proof of battery protection.
+                        observed_hold_floor_verified = False
+                        if independent_floor_entity is not None:
+                            physical_state = self._hass.states.get(
+                                independent_floor_entity
+                            )
+                            physical_floor = _number(
+                                physical_state.state
+                                if physical_state is not None
+                                else None
+                            )
+                            if physical_floor is not None:
+                                observed_hold_floor_verified = bool(
+                                    await self._async_number(
+                                        min_soc_entity,
+                                        effective_min_soc,
+                                        writes,
+                                        tolerance=0.05,
+                                        force_write=abs(
+                                            physical_floor - effective_min_soc
+                                        )
+                                        > 0.05,
+                                    )
+                                    and await self._async_wait_number(
+                                        entities,
+                                        "min_soc_on_grid",
+                                        effective_min_soc,
+                                        tolerance=0.05,
+                                    )
+                                )
+                        min_soc_ok = observed_hold_floor_verified
+                        observed_hold_readback_pending = not min_soc_ok
+                        if observed_hold_readback_pending:
+                            self._last_write_result = (
+                                "Measured EV hold awaits independent MinSOC "
+                                "readback; no physical isolation claim"
+                            )
+                    elif (
                         decision.action == "force_discharge"
                         and planned_discharge is None
                     ):
@@ -3739,7 +3815,16 @@ class FoxESSControlBackend:
                             decision.action == "self_use"
                             and ev_hold_floor_percent is not None
                         ):
-                            current_state = self._hass.states.get(min_soc_entity)
+                            floor_readback_id = (
+                                independent_floor_entity
+                                if observed_ohme_hold_active
+                                else min_soc_entity
+                            )
+                            current_state = (
+                                self._hass.states.get(floor_readback_id)
+                                if floor_readback_id is not None
+                                else None
+                            )
                             current_min_soc = _number(
                                 current_state.state
                                 if current_state is not None
@@ -3749,6 +3834,10 @@ class FoxESSControlBackend:
                                 current_min_soc is not None
                                 and current_min_soc + 0.05
                                 >= float(ev_hold_floor_percent)
+                                and (
+                                    not observed_ohme_hold_active
+                                    or observed_hold_floor_verified
+                                )
                             ):
                                 self._last_verified_min_soc_on_grid = current_min_soc
                                 self._last_verified_min_soc_at = datetime.now(
@@ -3842,6 +3931,15 @@ class FoxESSControlBackend:
                             or (
                                 daytime_reserve_transition
                                 and daytime_reserve_mode_verified
+                            )
+                            or (
+                                observed_hold_readback_pending
+                                and self._owned
+                                and self._last_applied_action == "self_use"
+                                and (entities.get("work_mode") or {}).get(
+                                    "normalised_observation"
+                                )
+                                == "Self Use"
                             )
                         ):
                             await self._async_restore(
@@ -4030,6 +4128,8 @@ class FoxESSControlBackend:
             "ev_hold_source_grace_active": ev_hold_source_grace_active,
             "pending_intelligent_ev_hold_active": pending_intelligent_ev_hold_active,
             "observed_ohme_hold_active": observed_ohme_hold_active,
+            "observed_ohme_hold_floor_readback_verified": observed_hold_floor_verified,
+            "observed_ohme_hold_readback_pending": observed_hold_readback_pending,
             "ev_hold_grace_unverified": hold_grace_unverified,
             "latched_ev_hold_min_soc_percent": ev_hold_floor_percent,
             "observed_min_soc_on_grid": observed_min_soc,
