@@ -154,12 +154,9 @@ def recent_recorded_export_yield(
             kwh, pence = float(kwh), float(pence)
         except (KeyError, ValueError, TypeError, OverflowError):
             continue
-        if not (
-            start <= day < today
-            and isfinite(kwh)
-            and isfinite(pence)
-            and kwh >= 0.1
-        ):
+        if not (start <= day < today and isfinite(kwh) and isfinite(pence)):
+            continue
+        if kwh < 0.1:
             continue
         energy += kwh
         income += pence

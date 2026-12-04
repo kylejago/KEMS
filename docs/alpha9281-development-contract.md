@@ -37,3 +37,12 @@ promote a saved native witness. Missing/mismatched evidence fails closed.
 - Diagnostic-only decomposition of final total-discharge shortfall and
   physical AC budget cuts. A curtailed budget is not wasted or safely
   available energy. No new control authority or ledger edits.
+
+## Validation correction
+
+The Alpha9.141 isolated AST test harness needs the new pure helper alongside
+its existing dependencies. Preserve all original assertions. The breakdown
+reports the difference between the published required and final planned
+energy, but does not attribute a residual to a specific cap when Power Down
+credit or chronological solar changes the accounting basis. This is not a
+new export entitlement or a proof of final SOC.

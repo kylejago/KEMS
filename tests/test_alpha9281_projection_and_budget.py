@@ -39,10 +39,30 @@ def test_final_discharge_gap_separates_physical_budget_cut():
             "total_discharge_unallocated_kwh": 6.481,
             "physical_ac_export_budget_applied": True,
             "physical_ac_export_budget_removed_kwh": 6.081,
+            "power_down_reserved_discharge_credit_kwh": 0.0,
         }
     )
     assert report["calculated_shortfall_kwh"] == 6.481
     assert report["reported_shortfall_matches"] is True
     assert report["physical_ac_budget_removed_kwh"] == 6.081
     assert report["remaining_shortfall_after_budget_cut_attribution_kwh"] == 0.4
+    assert report["dispatch_authority"] is False
+
+
+def test_event_and_solar_path_do_not_claim_recoverable_discharge():
+    plan = {
+        "total_discharge_ledger_active": True,
+        "total_discharge_required_kwh": 23.292,
+        "planned_total_battery_discharge_kwh": 16.811,
+        "total_discharge_unallocated_kwh": 0.4,
+        "physical_ac_export_budget_applied": True,
+        "physical_ac_export_budget_removed_kwh": 6.081,
+        "power_down_reserved_discharge_credit_kwh": 4.0,
+        "forecast_path_scheduler_active": True,
+    }
+    report = total_discharge_gap_breakdown(plan)
+    assert report["reported_shortfall_matches"] is False
+    assert report["physical_ac_budget_removed_kwh"] == 6.081
+    assert report["remaining_shortfall_after_budget_cut_attribution_kwh"] is None
+    assert report["power_down_reserved_discharge_credit_kwh"] == 4.0
     assert report["dispatch_authority"] is False

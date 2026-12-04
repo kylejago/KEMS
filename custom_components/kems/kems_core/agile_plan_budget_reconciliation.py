@@ -71,6 +71,8 @@ def total_discharge_gap_breakdown(plan: dict[str, Any]) -> dict[str, Any]:
     planned = _number(plan.get("planned_total_battery_discharge_kwh"))
     reported = _number(plan.get("total_discharge_unallocated_kwh"))
     removed = _number(plan.get("physical_ac_export_budget_removed_kwh"))
+    event_credit = _number(plan.get("power_down_reserved_discharge_credit_kwh"))
+    path_active = plan.get("forecast_path_scheduler_active") is True
     if (
         plan.get("total_discharge_ledger_active") is not True
         or required is None
@@ -90,6 +92,11 @@ def total_discharge_gap_breakdown(plan: dict[str, Any]) -> dict[str, Any]:
         ),
         "physical_ac_budget_removed_kwh": None,
         "remaining_shortfall_after_budget_cut_attribution_kwh": None,
+        "power_down_reserved_discharge_credit_kwh": event_credit,
+        "forecast_path_scheduler_active": path_active,
+        "basis": "published_required_minus_final_planned_discharge",
+        "reported_shortfall_basis": "pre_final_budget_total_discharge_ledger",
+        "attribution_is_arithmetic_only": True,
         "dispatch_authority": False,
     }
     if (
@@ -100,9 +107,14 @@ def total_discharge_gap_breakdown(plan: dict[str, Any]) -> dict[str, Any]:
         # This is an accounting decomposition only, not proof that the
         # withheld energy could be safely exported or that it was wasted.
         result["physical_ac_budget_removed_kwh"] = round(removed, 3)
-        result["remaining_shortfall_after_budget_cut_attribution_kwh"] = round(
-            max(shortfall - removed, 0.0), 3
-        )
+        if not path_active and event_credit == 0:
+            result["remaining_shortfall_after_budget_cut_attribution_kwh"] = round(
+                max(shortfall - removed, 0.0), 3
+            )
+        else:
+            result["attribution_unavailable_reason"] = (
+                "event_or_forecast_path_changes_accounting_basis"
+            )
     return result
 
 
