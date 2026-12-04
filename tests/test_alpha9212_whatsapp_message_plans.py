@@ -39,7 +39,7 @@ def test_joined_only_with_durable_once_only_phases_and_rescheduled_identity():
         sent_keys={},
     )
     assert len(planned) == 1
-    assert "*⚡ Power Down — Confirmed booking*" in planned[0][1]
+    assert "*⚡ Power Down — Scheduled*" in planned[0][1]
     assert (
         mod.event_notifications(
             category="Power Down",
@@ -62,7 +62,7 @@ def test_joined_only_with_durable_once_only_phases_and_rescheduled_identity():
         now=start + timedelta(hours=1),
         sent_keys={},
     )
-    assert "Supplier-settled rewards are not yet verified" in ended[0][1]
+    assert "Estimated bonus: unavailable" in ended[0][1]
     assert (
         mod.event_notifications(
             category="Power Down",
@@ -137,7 +137,8 @@ def test_stale_yesterday_label_and_incomplete_week_cannot_publish_old_money():
     assert "No recorded period totals available" in daily
     assert "Partial coverage" in weekly
     assert "£999.99" not in daily
-    assert "£999.99" in weekly  # Explicitly reported as partial recorded income.
+    assert "£999.99" not in weekly  # Isolated export credit is not the energy total.
+    assert "Energy total: unavailable" in weekly
 
 
 def test_completed_period_money_separates_export_hh_and_supplier_award():

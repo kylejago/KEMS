@@ -86,8 +86,8 @@ def test_normal_offpeak_messages_use_source_transition_not_forecast():
     )
     assert start_key.startswith("regular-offpeak:on:")
     assert end_key.startswith("regular-offpeak:off:")
-    assert "Off-Peak Active" in on and "23:30" in on
-    assert "Off-Peak Ended" in off and "05:30" in off
+    assert "Off-Peak — Started" in on and "23:30" in on
+    assert "Off-Peak — Finished" in off and "05:30" in off
     assert "\\n" not in on + off
     assert "\n" in on + off
 

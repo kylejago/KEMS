@@ -194,6 +194,8 @@ def _pounds(pence: Any) -> str:
 
 
 def _number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
     except (ValueError, TypeError, OverflowError):
@@ -490,7 +492,12 @@ def ohme_charging_message(
 
 
 def sampled_window_totals(
-    records: list[Any], start: Any, end: Any, field: str
+    records: list[Any],
+    start: Any,
+    end: Any,
+    field: str,
+    *,
+    positive_is_discharge: bool | None = None,
 ) -> dict[str, float | None]:
     """Reporting-only trapezoidal estimate over observed, bounded intervals.
 
@@ -526,6 +533,9 @@ def sampled_window_totals(
             )
             for row in (a, b)
         ]
+        if field == "battery_power_kw" and isinstance(positive_is_discharge, bool):
+            sign = -1.0 if positive_is_discharge else 1.0
+            values = [max(value * sign, 0.0) if value is not None else None for value in values]
         if any(value is None or value < 0 for value in values) or any(
             age is None or not 0 <= age <= 180 for age in ages
         ) or any(field in (_field(row, "stale_fields") or ()) for row in (a, b)):
@@ -542,7 +552,7 @@ def sampled_window_totals(
             or rates[0] != rates[1]
             or any(
                 _field(row, "off_peak") is not True
-                or "current_import_rate" in (_field(row, "tariff_stale_fields") or ())
+                or bool({"current_import_rate", "off_peak"} & set(_field(row, "tariff_stale_fields") or ()))
                 for row in (a, b)
             )
         ):
