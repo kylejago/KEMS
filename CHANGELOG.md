@@ -1,3 +1,11 @@
+## 0.9.0-alpha9.284
+
+- Concise family WhatsApp notifications for confirmed Power Down and Happy Hour events, regular overnight off-peak and observed Ohme charging; remove repetitive explanatory text. Add the energy-saving and free-energy reminders, and source-bound planning, consumption, reward and estimated cost fields. Missing information stays unavailable.
+- Weekly summary uses the same compact energy totals and exact-period refund-adjusted bill basis as daily; retain a short partial-coverage warning for weekly data.
+- Send private recent verified update outcomes using running and installed versions; preserve existing technical warnings and recoveries. Never infer rollback or hardware readiness from a version number.
+- Test All exercises all active automatic message templates using clearly labelled examples and recorded recaps, without recording scheduled deliveries or changing control.
+- Notification-only release: no changes to tariff policy, inverter or EV commands, physical protection, financial accounting, or installation scheduling. See docs/alpha9284-whatsapp-contract.md for evidence limitations and live acceptance.
+
 ## 0.9.0-alpha9.283
 
 - Accept complete reviewed native KH_133 post-command poll evidence for the staged paid-export verification, retaining two distinct physical battery/grid direction samples, the 1 kW incremental stage, export-limit readback and existing failure gates. Do not count a stale or overlapping native acquisition twice.
