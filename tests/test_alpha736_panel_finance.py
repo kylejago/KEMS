@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 
 
@@ -47,7 +48,7 @@ def test_alpha8_release_targets_coordinated_panel_and_web() -> None:
 
 def test_alpha736_panel_flow_comes_from_final_current_routing_snapshot() -> None:
     """Panel flow must mirror the same coherent Agile route used by the dashboard."""
-    source = (KEMS / "agile_alpha736_panel_flow.py").read_text(encoding="utf-8")
+    source = (LEGACY_RUNTIME / "agile_alpha736_panel_flow.py").read_text(encoding="utf-8")
     ast.parse(source)
     assert 'state.get("current_routing_snapshot")' in source
     assert '"sensor.kems_panel_full_kems_agile_flow_now"' in source

@@ -6,10 +6,11 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 FACADE = KEMS / "agile_event_priority.py"
 RUNTIME = KEMS / "agile_event_priority_runtime.py"
-HISTORICAL = KEMS / "agile_alpha743_event_priority.py"
+HISTORICAL = LEGACY_RUNTIME / "agile_alpha743_event_priority.py"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 
 

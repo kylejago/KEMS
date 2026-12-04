@@ -9,8 +9,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
-EVENTS = KEMS / "agile_alpha743_event_priority.py"
+EVENTS = LEGACY_RUNTIME / "agile_alpha743_event_priority.py"
 HAPPY = KEMS / "happy_hour.py"
 LOADER = KEMS / "agile_smart_export_runtime.py"
 INIT = KEMS / "__init__.py"

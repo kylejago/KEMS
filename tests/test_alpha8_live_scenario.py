@@ -6,13 +6,14 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_live_scenario.py"
 LIVE_RUNTIME = KEMS / "agile_live_scenario_runtime.py"
 GUARD_RUNTIME = KEMS / "agile_live_scenario_yaml_guard_runtime.py"
 HISTORICAL_LIVE = KEMS / "agile_smart_export_live.py"
-HISTORICAL_GUARD = KEMS / "agile_dashboard_yaml_guard.py"
+HISTORICAL_GUARD = LEGACY_RUNTIME / "agile_dashboard_yaml_guard.py"
 HISTORICAL_LOADER = KEMS / "agile_smart_export_runtime.py"
 MANIFEST = KEMS / "manifest.json"
 DOC = ROOT / "docs" / "alpha8-live-scenario-canonicalisation.md"

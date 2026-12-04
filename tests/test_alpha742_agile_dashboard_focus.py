@@ -7,9 +7,10 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
-FOCUS = KEMS / "agile_alpha742_dashboard_focus.py"
-LIVE = KEMS / "agile_alpha742_live_graph_telemetry.py"
+FOCUS = LEGACY_RUNTIME / "agile_alpha742_dashboard_focus.py"
+LIVE = LEGACY_RUNTIME / "agile_alpha742_live_graph_telemetry.py"
 LOADER = KEMS / "agile_smart_export_runtime.py"
 DOC = ROOT / "docs" / "alpha742-focused-agile-dashboard.md"
 

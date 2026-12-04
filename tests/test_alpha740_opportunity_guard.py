@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE = ROOT / "custom_components" / "kems" / "agile_alpha740_opportunity_guard.py"
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
+MODULE = LEGACY_RUNTIME / "agile_alpha740_opportunity_guard.py"
 
 
 def _load_economic_guard():

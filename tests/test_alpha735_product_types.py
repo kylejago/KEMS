@@ -11,9 +11,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 MANIFEST = KEMS / "manifest.json"
-PATCH = KEMS / "agile_alpha735_cheap_handover.py"
+PATCH = LEGACY_RUNTIME / "agile_alpha735_cheap_handover.py"
 RUNTIME = KEMS / "agile_smart_export_runtime.py"
 SELECT = KEMS / "select.py"
 CONST = KEMS / "const.py"

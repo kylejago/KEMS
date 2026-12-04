@@ -9,12 +9,13 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_economic_opportunity.py"
 RUNTIME = KEMS / "agile_economic_opportunity_runtime.py"
 DASHBOARD_RUNTIME = KEMS / "dashboard_economic_opportunity_runtime.py"
-HISTORICAL_RUNTIME = KEMS / "agile_alpha740_opportunity_guard.py"
+HISTORICAL_RUNTIME = LEGACY_RUNTIME / "agile_alpha740_opportunity_guard.py"
 HISTORICAL_DASHBOARD = KEMS / "dashboard_alpha740_agile_primary.py"
 
 

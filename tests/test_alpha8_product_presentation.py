@@ -6,12 +6,13 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_product_presentation.py"
 PANEL_RUNTIME = KEMS / "agile_panel_presentation_runtime.py"
 DASHBOARD_RUNTIME = KEMS / "dashboard_product_finance_runtime.py"
-HISTORICAL_PANEL = KEMS / "agile_alpha736_panel_flow.py"
+HISTORICAL_PANEL = LEGACY_RUNTIME / "agile_alpha736_panel_flow.py"
 HISTORICAL_DASHBOARD = KEMS / "dashboard_alpha736_finance.py"
 
 

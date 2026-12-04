@@ -18,3 +18,10 @@ owners. Keep historical behavioural and source-parity assertions.
 - `agile_alpha720_preinstall.py` → canonical `agile_preinstall_evidence_runtime.py`
 - `agile_alpha727_price_recovery.py` → canonical `agile_price_recovery_runtime.py`
 - `agile_alpha729_live_routing.py` → canonical `agile_live_routing_runtime.py`
+- `agile_alpha735_cheap_handover.py` → canonical `agile_cheap_window_handover_runtime.py`
+- `agile_alpha736_panel_flow.py` → canonical `agile_panel_presentation_runtime.py`
+- `agile_alpha740_opportunity_guard.py` → canonical `agile_economic_opportunity_runtime.py`
+- `agile_alpha742_dashboard_focus.py` → canonical `agile_operator_dashboard_runtime.py`
+- `agile_alpha742_live_graph_telemetry.py` → canonical `agile_live_graph_runtime.py`
+- `agile_alpha743_event_priority.py` → canonical `agile_event_priority_runtime.py`
+- `agile_dashboard_yaml_guard.py` → canonical `agile_live_scenario_yaml_guard_runtime.py`
