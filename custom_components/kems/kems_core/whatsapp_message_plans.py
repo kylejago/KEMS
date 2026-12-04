@@ -57,29 +57,74 @@ def event_notifications(
         label = "⚡ Power Down" if category == "Power Down" else "🟢 Happy Hour"
         if now < start <= now + timedelta(hours=24):
             phase = "planned"
-            message = (
-                f"*{label} — Confirmed booking*\n"
-                f"📅 {display}\n"
-                "✅ Joined with Octopus\n"
-                "KEMS will follow its configured event controls."
-            )
+            title = "Scheduled"
         elif start <= now < start + timedelta(minutes=2):
             phase = "started"
-            message = (
-                f"*{label} — Started*\n"
-                f"🕒 {display}\n"
-                "✅ Confirmed joined session is active."
-            )
+            title = "Started"
         elif end <= now < end + timedelta(minutes=2):
             phase = "ended"
-            message = (
-                f"*{label} — Finished*\n"
-                f"🕒 {display}\n"
-                "💷 Supplier-settled rewards are not yet verified. "
-                "Any estimated credit is separate from confirmed earnings."
-            )
+            title = "Finished"
         else:
             continue
+        lines = [f"*{label} — {title}*", f"🕒 {display}"]
+        if category == "Power Down":
+            if phase != "ended":
+                rate = _number(event.get("reward_rate_pence"))
+                lines.append(
+                    f"💰 Reward: {_quantity(rate, 'p/kWh')}"
+                )
+                lines.append(
+                    "🔋 Planned export: "
+                    + _quantity(event.get("planned_export_kwh"), "kWh")
+                )
+                lines.extend(
+                    ["", "💡 Please try to use as little electricity as possible."]
+                )
+            else:
+                lines.extend(
+                    [
+                        "⬆️ Electricity exported: "
+                        + _quantity(event.get("physical_export_kwh"), "kWh"),
+                        "⬇️ Electricity imported: "
+                        + _quantity(event.get("physical_import_kwh"), "kWh"),
+                        "💷 Estimated export income: "
+                        + _pounds(event.get("export_income_pence")),
+                        ("🎁 Confirmed bonus: " if event.get("supplier_settled") is True
+                         else "🎁 Estimated bonus: ")
+                        + _pounds(event.get("bonus_pence")),
+                    ]
+                )
+                income = _number(event.get("export_income_pence"))
+                bonus = _number(event.get("bonus_pence"))
+                if income is not None and bonus is not None:
+                    lines.append(
+                        f"💰 *Total estimated earnings: {_pounds(income + bonus)}*"
+                    )
+        elif phase != "ended":
+            if phase == "planned":
+                lines.append(
+                    "🔋 Planned battery charge: "
+                    + _quantity(event.get("planned_charge_kwh"), "kWh")
+                )
+            lines.extend(
+                [
+                    "",
+                    "🎉 Free electricity during this hour (up to 16 kWh)!",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "⚡ Recorded eligible import: "
+                    + _quantity(event.get("eligible_import_kwh"), "kWh"),
+                    "🔋 Estimated battery charge: "
+                    + _quantity(event.get("battery_charge_kwh"), "kWh"),
+                    f"💷 *Estimated saving: {_pounds(event.get('saving_pence'))}*",
+                ]
+            )
+            if event.get("partial_receipt") is True:
+                lines.append("⚠️ Partial recorded coverage")
+        message = "\n".join(lines)
         key = f"{identity}:{phase}"
         if key not in sent_keys:
             messages.append((key, message))
@@ -230,16 +275,6 @@ def completed_period_message(
         and complete == days
         and _field(period, "incomplete_days") == 0
     )
-    coverage = (
-        "✅ Recorded totals available; simulation replay coverage complete. "
-        "Independent meter completeness not verified."
-        if fully_covered
-        else f"⚠️ *Partial coverage* — simulation replay "
-        f"({complete}/{days} complete days; {included}/{days} days recorded). "
-        "Saved totals are shown, but missing intervals may understate them. "
-        "Independent meter completeness not verified."
-    )
-
     standing_daily = _number(standing_charge_pence_per_day)
     base_net = _number(_field(period, "actual_net_cost_pence"))
     estimated_refund = _number(_field(period, "happy_hour_estimated_credit_pence"))
@@ -253,51 +288,19 @@ def completed_period_message(
         else None
     )
 
-    if not weekly:
-        # Use the same canonical, refund-adjusted TOTAL ENERGY COST as the
-        # dashboard. Only fall back to the period ledger's refund-adjusted
-        # estimate when an exact-date canonical bill is unavailable.
-        bill_total = _bill_effective_total(bill_equivalent_periods, start, end)
-        daily_total = bill_total if bill_total is not None else after_credit
-        # Coverage and unsettled credit details remain in KEMS diagnostics
-        # and the separate detailed weekly summary.
-        return key, "\n".join(
-            [
-                title,
-                "",
-                f"⬇️ Grid import: {_quantity(_field(period, 'grid_import_kwh'), 'kWh')}",
-                f"⬆️ Grid export: {_quantity(_field(period, 'grid_export_kwh'), 'kWh')}",
-                "☀️ Solar generated: "
-                + _quantity(_field(period, "solar_generation_kwh"), "kWh"),
-                f"💷 *Energy total: {_pounds(daily_total)}*",
-            ]
-        )
-
+    bill_total = _bill_effective_total(bill_equivalent_periods, start, end)
+    total = bill_total if bill_total is not None else after_credit
     lines = [
         title,
-        coverage,
         "",
-        "*⚡ Recorded energy*",
         f"⬇️ Grid import: {_quantity(_field(period, 'grid_import_kwh'), 'kWh')}",
         f"⬆️ Grid export: {_quantity(_field(period, 'grid_export_kwh'), 'kWh')}",
         "☀️ Solar generated: "
         + _quantity(_field(period, "solar_generation_kwh"), "kWh"),
-        "",
-        "*💷 Recorded finances*",
-        f"Electricity import: {_pounds(_field(period, 'import_cost_pence'))}",
-        f"Electricity standing charge: {_pounds(standing)}",
-        f"Agile export income: {_pounds(_field(period, 'export_income_pence'))}",
-        f"Gas cost: {_pounds(_field(period, 'gas_cost_pence'))}",
-        f"*Gross energy total (dashboard basis): {_pounds(gross)}*",
-        "",
-        "*🎁 Event credits*",
-        "Happy Hour refund (estimated, unsettled): " + _pounds(estimated_refund),
-        "Power Down supplier-confirmed award: unavailable in period ledger",
-        "*Net after estimated Happy Hour refund: " + _pounds(after_credit) + "*",
-        "",
-        "ℹ️ Estimated refunds are not supplier-confirmed. "
-        "A partial report is not a verified full-period bill.",
+        f"💷 *Energy total: {_pounds(total)}*",
     ]
+    if weekly and not fully_covered:
+        lines.append(f"⚠️ Partial coverage ({complete}/{days} complete days)")
     return key, "\n".join(lines)
 
 
@@ -352,6 +355,7 @@ def regular_offpeak_message(
     state: str,
     changed_at: datetime,
     now: datetime,
+    details: Mapping[str, Any] | None = None,
 ) -> tuple[str, str] | None:
     """Only observed normal tariff off-peak ON/OFF transitions.
 
@@ -365,19 +369,36 @@ def regular_offpeak_message(
         return None
     timestamp = changed_at.astimezone(LONDON)
     key = "regular-offpeak:" + state + ":" + changed_at.astimezone(UTC).isoformat()
+    details = details or {}
+    soc = _number(details.get("battery_soc"))
+    level = f"{soc:.0f}%" if soc is not None and 0 <= soc <= 100 else "unavailable"
     if state == "on":
+        end = _aware(details.get("end"))
+        end_label = (
+            end.astimezone(LONDON).strftime("%H:%M")
+            if end is not None and changed_at < end <= changed_at + timedelta(hours=24)
+            else "TBC"
+        )
         return (
             key,
-            "⚡ *Octopus Off-Peak Active*\n"
-            f"🕒 Start: {timestamp:%H:%M}\n"
-            "The regular cheap import period is active. "
-            "KEMS will power the home from the grid and charge the battery when safe.",
+            "⚡ *Octopus Off-Peak — Started*\n"
+            f"🕒 {timestamp:%H:%M}–{end_label}\n"
+            f"💰 Import rate: {_quantity(details.get('rate'), 'p/kWh')}\n"
+            f"🔋 Battery level: {level}",
         )
+    start = _aware(details.get("start"))
+    start_label = (
+        start.astimezone(LONDON).strftime("%H:%M")
+        if start is not None and start < changed_at <= start + timedelta(hours=24)
+        else "TBC"
+    )
     return (
         key,
-        "⚡ *Octopus Off-Peak Ended*\n"
-        f"🕒 End: {timestamp:%H:%M}\n"
-        "KEMS has returned to its normal battery and Agile export protections.",
+        "⚡ *Octopus Off-Peak — Finished*\n"
+        f"🕒 {start_label}–{timestamp:%H:%M}\n"
+        f"🔋 Battery level: {level}\n"
+        f"⬇️ Estimated import: {_quantity(details.get('energy'), 'kWh')}\n"
+        f"💷 *Estimated import cost: {_pounds(details.get('cost'))}*",
     )
 
 
@@ -431,6 +452,7 @@ def ohme_charging_message(
     state: str,
     observed_at: datetime,
     now: datetime,
+    details: Mapping[str, Any] | None = None,
 ) -> tuple[str, str] | None:
     """Announce *observed charger activity*, never a supplier-discount claim.
 
@@ -445,20 +467,134 @@ def ohme_charging_message(
         return None
     timestamp = observed_at.astimezone(LONDON)
     key = "ohme-charge:" + state + ":" + observed_at.astimezone(UTC).isoformat()
+    details = details or {}
+    soc = _number(details.get("soc"))
+    level = f"{soc:.0f}%" if soc is not None and 0 <= soc <= 100 else "unavailable"
     if state == "on":
         return (
             key,
             "🔌 *Ohme — EV Charging Started*\n"
             f"🕒 Observed: {timestamp:%H:%M}\n"
-            "KEMS has observed the charger drawing power. "
-            "This does not confirm an Octopus discounted slot "
-            "or whole-home cheap rate.\n"
-            "KEMS continues to protect the home battery.",
+            f"🔋 Battery level: {level}\n"
+            f"🎯 Charge target: {_quantity(details.get('target'), '%')}\n"
+            f"⚡ Charging power: {_quantity(details.get('power'), 'kW')}",
         )
     return (
         key,
         "🔌 *Ohme — EV Charging Stopped*\n"
         f"🕒 Observed: {timestamp:%H:%M}\n"
-        "KEMS has observed charging stop. This is not evidence that an "
-        "Octopus discounted period has ended. Battery protection remains active.",
+        f"🔋 Battery level: {level}\n"
+        f"⚡ Estimated energy supplied: {_quantity(details.get('energy'), 'kWh')}\n"
+        f"💷 *Estimated charging cost: {_pounds(details.get('cost'))}*",
     )
+
+
+def sampled_window_totals(
+    records: list[Any], start: Any, end: Any, field: str
+) -> dict[str, float | None]:
+    """Reporting-only trapezoidal estimate over observed, bounded intervals.
+
+    No interpolation across missing/stale gaps, no extrapolation at either
+    boundary, and no tariff cost unless every accepted interval has a fresh,
+    unchanged, regular off-peak rate. Require 95% temporal coverage.
+    """
+    unavailable = {"energy": None, "cost": None}
+    start, end = _aware(start), _aware(end)
+    if start is None or end is None or not timedelta(0) < end - start <= timedelta(hours=24):
+        return unavailable
+    samples = []
+    for row in records:
+        at = _aware(_field(row, "timestamp"))
+        if at is not None and start - timedelta(minutes=6) <= at <= end + timedelta(minutes=6):
+            samples.append((at, row))
+    samples.sort(key=lambda item: item[0])
+    energy = cost = covered = 0.0
+    cost_valid = True
+    for (left, a), (right, b) in zip(samples, samples[1:]):
+        seconds = (right - left).total_seconds()
+        if not 0 < seconds <= 390:
+            continue
+        overlap = (min(right, end) - max(left, start)).total_seconds()
+        if overlap <= 0:
+            continue
+        values = [_number(_field(row, field)) for row in (a, b)]
+        ages = [
+            _number(
+                _field(row, "ev_power_age_seconds")
+                if field == "ev_power_kw"
+                else (_field(row, "source_age_seconds") or {}).get(field)
+            )
+            for row in (a, b)
+        ]
+        if any(value is None or value < 0 for value in values) or any(
+            age is None or not 0 <= age <= 180 for age in ages
+        ) or any(field in (_field(row, "stale_fields") or ()) for row in (a, b)):
+            continue
+        # Clip interpolation to the actual event boundary.
+        first = (max(left, start) - left).total_seconds() / seconds
+        last = (min(right, end) - left).total_seconds() / seconds
+        amount = (values[0] + (values[1] - values[0]) * (first + last) / 2) * overlap / 3600
+        energy += amount
+        covered += overlap
+        rates = [_number(_field(row, "current_import_rate")) for row in (a, b)]
+        if (
+            rates[0] is None
+            or rates[0] != rates[1]
+            or any(
+                _field(row, "off_peak") is not True
+                or "current_import_rate" in (_field(row, "tariff_stale_fields") or ())
+                for row in (a, b)
+            )
+        ):
+            cost_valid = False
+        else:
+            cost += amount * rates[0]
+    if covered < 0.95 * (end - start).total_seconds():
+        return unavailable
+    return {"energy": energy, "cost": cost if cost_valid else None}
+
+
+def update_notification(
+    status: Mapping[str, Any], now: datetime, *, previous_version: Any = None
+) -> tuple[str, str] | None:
+    """Only durable recent update results; never infer rollback or readiness."""
+    result = status.get("last_result")
+    if not isinstance(result, Mapping):
+        return None
+    at = _aware(result.get("completed_at"))
+    target = result.get("target")
+    running = status.get("running_kems_version")
+    if (
+        at is None or not timedelta(0) <= now - at <= timedelta(hours=24)
+        or not isinstance(target, str) or not target
+    ):
+        return None
+    outcome = result.get("result")
+    key = f"private:update:{target}:{at.isoformat()}:{outcome}"
+    if outcome in {"success", "already_active_local_core_and_dashboard"}:
+        if (
+            running != target
+            or status.get("installed_files_kems_version") != target
+            or status.get("restart_activation_pending") is not False
+        ):
+            return None
+        lines = ["🔄 *KEMS — Update Successful*"]
+        if isinstance(previous_version, str) and previous_version != target:
+            lines.append(f"📦 Previous version: {previous_version}")
+        lines.extend(
+            [
+                f"🆕 Installed version: {target}",
+                f"🕒 Verified: {at.astimezone(LONDON):%d %b %H:%M}",
+                "✅ Running core and installed files match.",
+            ]
+        )
+        return key, "\n".join(lines)
+    if outcome == "failed":
+        return key, (
+            "🚨 *KEMS — Update Failed*\n"
+            f"📦 Attempted version: {target}\n"
+            f"🕒 Time: {at.astimezone(LONDON):%d %b %H:%M}\n"
+            f"⚠️ {str(result.get('error') or 'Installation unsuccessful')[:240]}\n"
+            f"Running version: {running or 'unavailable'}"
+        )
+    return None
