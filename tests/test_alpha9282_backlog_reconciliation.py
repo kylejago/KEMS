@@ -96,12 +96,16 @@ def test_fixed_path_withholds_unproven_results(change, reason):
 
 
 def test_fixed_path_rejects_overlapping_or_over_capacity_slots():
-    assert MODULE.replay_final_forecast_path(
-        _basis(), [_slot(2), _slot(1)], now=NOW
-    )["reason"] == "overlapping_final_slots"
-    assert MODULE.replay_final_forecast_path(
-        _basis(), [_slot(4)], now=NOW
-    )["reason"] == "final_slot_exceeds_model_capacity"
+    assert (
+        MODULE.replay_final_forecast_path(_basis(), [_slot(2), _slot(1)], now=NOW)[
+            "reason"
+        ]
+        == "overlapping_final_slots"
+    )
+    assert (
+        MODULE.replay_final_forecast_path(_basis(), [_slot(4)], now=NOW)["reason"]
+        == "final_slot_exceeds_model_capacity"
+    )
 
 
 def test_reward_recovery_counts_completed_events_before_display_limit():

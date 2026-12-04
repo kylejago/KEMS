@@ -54,8 +54,11 @@ def replay_final_forecast_path(
 
     start = _time(basis.get("generated_at"))
     deadline = _time(basis.get("deadline"))
-    if now.tzinfo is None or start != now.astimezone(UTC) or (
-        deadline is None or deadline <= now.astimezone(UTC)
+    if (
+        now.tzinfo is None
+        or start != now.astimezone(UTC)
+        or deadline is None
+        or deadline <= now.astimezone(UTC)
     ):
         return withheld("missing_or_mismatched_scan")
     if basis.get("excluded_event_window") is not False:

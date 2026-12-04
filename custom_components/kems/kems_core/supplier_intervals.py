@@ -428,6 +428,7 @@ class SupplierIntervalLedger:
             "complete_csv_days": len(csv_days),
             "provisional_days": sum(row["provisional"] for row in selected.values()),
             "all_provisional_day_reference_counts": dict(provisional_reference_counts),
+            "complete_evidence_day_dates": sorted(selected),
             "recent_days": list(recent.values()),
             "recent_withheld_days": [
                 {"date": day, "reasons": sorted(reasons)}

@@ -235,8 +235,10 @@ def _apply_forecast_path(
         }
     )
     plan["forecast_path_scheduler"] = evidence
-    if path.available and isinstance(physical_house_proof, dict) and (
-        physical_house_proof.get("available")
+    if (
+        path.available
+        and isinstance(physical_house_proof, dict)
+        and physical_house_proof.get("available")
     ):
         # Private same-scan model input, consumed by the final AC budget layer.
         # Never reuse an old plan or infer actual event discharge from a reserve.

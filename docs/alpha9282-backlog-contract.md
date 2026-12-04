@@ -31,3 +31,14 @@ cleanup remain outstanding if sufficient source evidence is absent.
 
 Run exact-head software validation before release. Do not manually install during
 the user's export or Power Down event. No live settings changed.
+
+## Automatic gas-history intake
+
+The existing uniquely bound account/meter gas consumption entity joins the
+bounded read-only Recorder search. Historical attributes retain their original
+calorific setting and estimated status. Formula-consistency checks and CSV
+corroboration remain mandatory for provisional daily evidence; raw integration
+gas stays quarantined. A bounded gap search starts at the first complete
+retained evidence day, not an assumed install date. If Recorder never retained
+the required attributes, the missing days remain unresolved. No original gas
+ledger or bill adjustment is authorised.

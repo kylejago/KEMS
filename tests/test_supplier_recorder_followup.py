@@ -508,3 +508,31 @@ def test_history_mapping_change_discards_old_result_even_if_mapping_returns():
         )
 
     asyncio.run(exercise())
+
+
+def test_historical_gas_recovery_retains_original_calorific_setting():
+    module = _load_recorder_module()
+    recorder = module.SupplierIntervalRecorder(SimpleNamespace(), "test")
+    start = NOW - timedelta(days=1)
+    # Formula-consistent rounded native gas reading, not supplier-settled.
+    row = {
+        "kind": "gas",
+        "start": start.isoformat(),
+        "end": (start + timedelta(minutes=30)).isoformat(),
+        "consumption_m3": 1.0,
+        "kwh": round(1.02264 * 39.3 / 3.6, 3),
+    }
+    item = {
+        "gas_history_evidence": row,
+        "source": "octopus_estimated_gas",
+        "calorific_value": 39.3,
+    }
+    assert recorder._ingest_historical_gas([item], NOW)
+    assert not recorder._ingest_historical_gas([item], NOW)
+    assert not recorder._ledger.rows
+    assert len(recorder._ledger.quarantined_gas) == 1
+    assert (start.isoformat(), 39.3) in recorder._ledger.gas_conversion_rows
+    # Invalid conversion setting cannot create formula-consistent proof.
+    invalid = dict(item, calorific_value=980)
+    assert not recorder._ingest_historical_gas([invalid], NOW)
+    assert len(recorder._ledger.gas_conversion_rows) == 1
