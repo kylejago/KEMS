@@ -446,7 +446,7 @@ def native_min_soc_readback_verified(
             return False
         elapsed = (now - timestamp).total_seconds()
         return bool(
-            0 <= elapsed
+            elapsed >= 0
             and age + elapsed <= 60
             and 0 <= (timestamp - completed).total_seconds() <= age + 0.001
             and (timestamp - written).total_seconds() > age
