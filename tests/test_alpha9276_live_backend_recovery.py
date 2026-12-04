@@ -822,7 +822,8 @@ def test_regular_overnight_overload_stop_only_preserves_verified_floor(
     )
     assert not result["commands_permitted"]
     assert result["overload_charge_stop_attempted"] is fresh_floor
-    assert result["overload_charge_stop_verified"] is fresh_floor
+    assert result["overload_charge_stop_mode_acknowledged"] is fresh_floor
+    assert result["overload_charge_stop_physical_delivery_verified"] is False
     if fresh_floor:
         assert result["owned_by_kems"]
         assert hw.calls == [("select", "select_option", "select.work_mode", "Self Use")]

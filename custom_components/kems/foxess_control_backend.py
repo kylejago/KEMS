@@ -2532,7 +2532,7 @@ class FoxESSControlBackend:
         )
         active_policy_handoff_verified = False
         overload_charge_stop_attempted = False
-        overload_charge_stop_verified = False
+        overload_charge_stop_mode_acknowledged = False
         # An actual overload veto remains active. The only exceptional
         # operation is stopping an already-owned Force Charge while keeping
         # the independently proven overnight 100% floor unchanged.
@@ -2600,6 +2600,13 @@ class FoxESSControlBackend:
             and not physical_grid_dispatch_blocked(snapshot)
             and native_grid_recovery_verified(snapshot, now=overload_stop_at)
             and control.site_import_limit_exceeded
+            and control.operating_reason
+            in {
+                "awaiting_export_tariff_charge",
+                "confirmed_cheap_charge",
+                "agile_rolling_cheap_charge",
+            }
+            and control.desired_work_mode == "No change"
             and control.blocked_reason
             == "Regular cheap-period physical site-import safety veto"
             and control.desired_charge_power_kw == 0.0
@@ -2779,17 +2786,17 @@ class FoxESSControlBackend:
                 and await self._async_wait_state(overload_mode_entity, "Self Use")
             )
             floor_after = self._hass.states.get(independent_floor_entity)
-            overload_charge_stop_verified = bool(
+            overload_charge_stop_mode_acknowledged = bool(
                 stopped
                 and floor_after is not None
                 and _number(floor_after.state) == 100.0
             )
-            if overload_charge_stop_verified:
+            if overload_charge_stop_mode_acknowledged:
                 self._last_applied_action = "self_use"
                 applied = True
                 reason = (
-                    "Site import overload: stopped Force Charge, retained "
-                    "100% overnight floor; fresh safe plan required"
+                    "Site import overload: Self Use acknowledged, retained "
+                    "100% overnight floor; fresh physical scan required"
                 )
                 self._last_write_result = reason
                 await self._async_save()
@@ -2800,7 +2807,9 @@ class FoxESSControlBackend:
             decision = FoxESSControlDecision(
                 backend_available=decision.backend_available,
                 commands_permitted=False,
-                action="none" if overload_charge_stop_verified else "release",
+                action=(
+                    "none" if overload_charge_stop_mode_acknowledged else "release"
+                ),
                 reason=reason,
                 min_soc_on_grid_percent=100.0,
             )
@@ -3684,7 +3693,10 @@ class FoxESSControlBackend:
             ),
             "regular_overnight_hold_frozen": frozen_regular_overnight,
             "overload_charge_stop_attempted": overload_charge_stop_attempted,
-            "overload_charge_stop_verified": overload_charge_stop_verified,
+            "overload_charge_stop_mode_acknowledged": (
+                overload_charge_stop_mode_acknowledged
+            ),
+            "overload_charge_stop_physical_delivery_verified": False,
             "scope": "alpha9.83_bounded_control_with_export_commissioning",
             "reviewed_foxess_modbus_version": FOXESS_MODBUS_REVIEWED_VERSION,
             "reviewed_foxess_modbus_versions": list(FOXESS_MODBUS_REVIEWED_VERSIONS),

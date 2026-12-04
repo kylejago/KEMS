@@ -413,8 +413,8 @@ def native_min_soc_readback_verified(
     """Accept an unchanged independent floor only after a fresh full poll.
 
     The entire acquisition window must postdate the last KEMS write. This
-    is evidence for retention of an existing household state, never a
-    permission to lower a floor, discharge or ignore a physical safety veto.
+    is evidence for retention of an existing household or cheap-period
+    hold, never permission to lower a floor, discharge or ignore a veto.
     """
     evidence = getattr(snapshot, "native_poll_evidence", None)
     if not isinstance(evidence, dict):
