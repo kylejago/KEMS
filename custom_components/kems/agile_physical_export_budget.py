@@ -81,7 +81,7 @@ def replay_final_forecast_path(
     if not (
         0 < capacity <= 300
         and 10 <= house_floor <= export_floor <= 100
-        and 15 <= export_floor
+        and export_floor >= 15
         and house_floor <= soc <= 100
         and 0 < ce <= 1
         and 0 < de <= 1
