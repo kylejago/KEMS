@@ -225,3 +225,41 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
     unsupported = module.FoxESSNativePollWitness(hass, entities, "1.17.0")
     assert not unsupported.observe(expired, registry)
     assert not new.listeners
+
+
+def test_optional_native_pv_requires_all_four_string_registers(monkeypatch):
+    module = _witness_module()
+    base = datetime(2026, 12, 4, tzinfo=UTC)
+    clock = SimpleNamespace(now=lambda tz: base)
+    monkeypatch.setattr(module, "datetime", clock)
+    raw = {
+        31016: 2000,
+        31022: -7000,
+        31024: 86,
+        37002: 1,
+        (39169, 39168): -9000,
+        (39280, 39279): 1234,
+        (39282, 39281): 567,
+        (39284, 39283): -10,
+        (39286, 39285): 0,
+    }
+    witness = module.FoxESSNativePollWitness(None, None, "1.16.0")
+    witness._controller = SimpleNamespace(
+        read=lambda address, signed: raw[
+            tuple(address) if isinstance(address, list) else address
+        ]
+    )
+    full = set(module._REQUIRED_REGISTERS | module._PV_REGISTERS)
+    witness.update_callback(full)
+    clock.now = lambda tz: base + timedelta(seconds=10)
+    witness.update_callback(full)
+    assert abs(witness._values["solar_power_kw"] - 1.8) < 0.000001
+    clock.now = lambda tz: base + timedelta(seconds=20)
+    witness.update_callback(full - {39285})
+    assert "solar_power_kw" not in witness._values
+    assert witness._values["grid_import_kw"] == 9.0
+    clock.now = lambda tz: base + timedelta(seconds=30)
+    raw[(39286, 39285)] = None
+    witness.update_callback(full)
+    assert "solar_power_kw" not in witness._values
+    assert witness._values["battery_power_kw"] == -7.0

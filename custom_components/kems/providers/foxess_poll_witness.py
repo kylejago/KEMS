@@ -21,6 +21,10 @@ _SOURCE = "foxess_modbus_1.16.0_KH_133"
 _REQUIRED_REGISTERS = frozenset({31016, 31022, 31024, 37002, 39168, 39169})
 # Independent read-only cohort; battery/BMS availability is not required.
 _GRID_REGISTERS = frozenset({31016, 31027, 39168, 39169})
+# v1.16.0 KH_133 pv_power_now sums four signed 32-bit PV string
+# sensors, individually scaled, rounded and clamped at zero.
+_PV_WORDS = ((39280, 39279), (39282, 39281), (39284, 39283), (39286, 39285))
+_PV_REGISTERS = frozenset(word for pair in _PV_WORDS for word in pair)
 _NATIVE_KEYS = {
     "house_load_kw": "load_power",
     "battery_power_kw": "invbatpower",
@@ -283,6 +287,21 @@ class FoxESSNativePollWitness:
                 "grid_import_kw": max(-grid, 0) / 1000.0,
                 "grid_export_kw": max(grid, 0) / 1000.0,
             }
+            # Optional read-only proof; missing PV words must not invalidate
+            # the existing battery/CT witness or request any new reads.
+            if changed_addresses >= _PV_REGISTERS:
+                try:
+                    strings = [read(list(pair), signed=True) for pair in _PV_WORDS]
+                    if all(
+                        value is not None and abs(value) <= 100000
+                        for value in strings
+                    ):
+                        self._values["solar_power_kw"] = sum(
+                            max(round(value / 1000.0, 2), 0.0)
+                            for value in strings
+                        )
+                except Exception:
+                    pass
         except Exception:
             self._clear()
 
@@ -314,8 +333,25 @@ class FoxESSNativePollWitness:
             # Native entity availability and matching values are also needed.
             # Do not promote a disconnected BMS, a changed mapping, or a
             # filtered/lagging HA value which disagrees with the physical poll.
+            values = dict(self._values)
             for key, value in self._values.items():
                 state = self._hass.states.get(getattr(self._entities, key))
+                if key == "solar_power_kw":
+                    # Optional PV evidence must match the bound aggregate.
+                    # A missing or mismatched aggregate does not discard the
+                    # independent CT/battery evidence.
+                    try:
+                        unit = state.attributes.get("unit_of_measurement")
+                        actual = float(state.state)
+                        if unit == "W":
+                            actual /= 1000.0
+                        elif unit != "kW":
+                            raise ValueError("Unexpected PV unit")
+                        if not isfinite(actual) or abs(actual - value) > 0.05:
+                            raise ValueError("PV aggregate disagrees")
+                    except (AttributeError, TypeError, ValueError):
+                        values.pop(key)
+                    continue
                 if state is None:
                     return {}
                 unit = state.attributes.get("unit_of_measurement")
@@ -336,7 +372,7 @@ class FoxESSNativePollWitness:
                 "source": _SOURCE,
                 "oldest_observation_age_seconds": round(age, 3),
                 "completed_at": self._completed_at.isoformat(),
-                "values": dict(self._values),
+                "values": values,
             }
         except Exception:
             return {}
