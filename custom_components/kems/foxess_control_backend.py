@@ -145,6 +145,87 @@ def _paid_export_physical_observed_at(snapshot: Any) -> datetime | None:
     return captured - timedelta(seconds=max(readings))
 
 
+def _paid_export_native_stage_sample(
+    snapshot: Any,
+    *,
+    stage_applied_at: datetime | None,
+    previous_sample_upper_at: datetime | None,
+    positive_is_discharge: bool,
+) -> tuple[datetime, datetime] | None:
+    """Accept only a complete, separate, post-command native acquisition.
+
+    The provider validates the reviewed KH_133 poll, device and HA agreement.
+    Its oldest possible acquisition must follow the stage acknowledgement and
+    the preceding sample's upper time bound. No saved proof is replayed.
+    """
+    if not isinstance(stage_applied_at, datetime) or stage_applied_at.tzinfo is None:
+        return None
+    fields = (
+        "battery_power_kw",
+        "grid_export_kw",
+        "grid_import_kw",
+        "house_load_kw",
+        "solar_power_kw",
+    )
+    observations = [native_poll_observation(snapshot, field) for field in fields]
+    if any(item is None for item in observations):
+        return None
+    battery, exported, imported, house, solar = [item[0] for item in observations]
+    if not positive_is_discharge:
+        battery = -battery
+    if (
+        battery < _PAID_EXPORT_MIN_BATTERY_DISCHARGE_KW
+        or exported < _PAID_EXPORT_MIN_GRID_EXPORT_KW
+        or not 0 <= imported <= 0.05
+        or min(house, solar) < 0
+    ):
+        return None
+    captured = snapshot.timestamp
+    age = observations[0][1]
+    oldest = captured - timedelta(seconds=age)
+    completed = datetime.fromisoformat(snapshot.native_poll_evidence["completed_at"])
+    if oldest <= stage_applied_at or (
+        previous_sample_upper_at is not None and oldest <= previous_sample_upper_at
+    ):
+        return None
+    return oldest, completed
+
+
+def _paid_export_qualification_record(
+    entities: dict[str, Any], config: Any, verified_at: datetime
+) -> dict[str, Any] | None:
+    """Audit prior command-binding qualification; never restore live authority."""
+    bindings = {}
+    for key in ("work_mode", "force_discharge_power", "export_power_limit", "min_soc_on_grid"):
+        item = entities.get(key)
+        if not isinstance(item, dict) or item.get("status") != "PASS":
+            return None
+        if not all(
+            isinstance(item.get(field), str) and item[field]
+            for field in ("device_id", "unique_id", "entity_id")
+        ):
+            return None
+        bindings[key] = {
+            field: item.get(field)
+            for field in ("device_id", "unique_id", "entity_id", "readback_entity_id")
+        }
+    if len({item["device_id"] for item in bindings.values()}) != 1:
+        return None
+    limit = _number(getattr(config, "export_limit_kw", None))
+    if limit is None or not isfinite(limit) or limit <= 0:
+        return None
+    return {
+        "verified_at": verified_at.isoformat(),
+        "command_bindings": bindings,
+        "export_limit_kw": limit,
+        "battery_positive_is_discharge": bool(
+            getattr(config, "battery_power_positive_is_discharge", True)
+        ),
+        "proof_protocol": _PAID_EXPORT_PROOF_PROTOCOL,
+        "historical_only": True,
+    }
+
+
 def _paid_export_no_delivery_observed_at(snapshot: Any) -> datetime | None:
     """Prove household import with absent battery delivery, not net-export lag."""
     captured = getattr(snapshot, "timestamp", None)
@@ -613,6 +694,10 @@ class FoxESSControlBackend:
         # restart, in the same physical Force Discharge session.
         self._paid_export_first_sample_at: datetime | None = None
         self._paid_export_last_physical_at: datetime | None = None
+        self._paid_export_stage_applied_at: datetime | None = None
+        self._paid_export_sample_upper_at: datetime | None = None
+        self._paid_export_sample_basis = "not_observed"
+        self._paid_export_last_qualification: dict[str, Any] | None = None
         self._paid_export_stage_failures = 0
         self._paid_export_stage_blocked = False
         self._paid_export_no_delivery_blocked = False
@@ -707,6 +792,10 @@ class FoxESSControlBackend:
             # Physical paid-export proof is session-scoped.  A restart must
             # re-stage at 1 kW before full Force Discharge is allowed.
             self._paid_export_live_proven = False
+            historical = data.get("paid_export_last_qualification")
+            self._paid_export_last_qualification = (
+                dict(historical) if isinstance(historical, dict) else None
+            )
             self._paid_export_stage_blocked = bool(
                 data.get("paid_export_stage_blocked", False)
             )
@@ -765,6 +854,9 @@ class FoxESSControlBackend:
                 ),
                 "previous_export_power_limit_w": self._previous_export_power_limit_w,
                 "paid_export_proof_protocol": _PAID_EXPORT_PROOF_PROTOCOL,
+                "paid_export_last_qualification": getattr(
+                    self, "_paid_export_last_qualification", None
+                ),
                 "paid_export_stage_blocked": self._paid_export_stage_blocked,
                 "paid_export_stage_reason": self._paid_export_stage_reason,
                 "paid_export_no_delivery_blocked": bool(
@@ -1080,6 +1172,7 @@ class FoxESSControlBackend:
     ) -> None:
         """Promote the 1 kW first-export stage only after physical direction proof."""
         if self._last_applied_action != "force_discharge":
+            self._paid_export_stage_applied_at = None
             # A Self Use, charge, release or restore breaks the physical proof
             # session. Never carry a good sample into a later Force Discharge.
             self._paid_export_stage_samples = 0
@@ -1092,6 +1185,7 @@ class FoxESSControlBackend:
         work = entities.get("work_mode") or {}
         mode = str(work.get("normalised_observation") or "")
         if mode != "Force Discharge":
+            self._paid_export_stage_applied_at = None
             self._paid_export_stage_samples = 0
             self._paid_export_first_sample_at = None
             self._paid_export_last_physical_at = None
@@ -1214,6 +1308,34 @@ class FoxESSControlBackend:
         if limit_verified and direction_verified:
             physical_at = _paid_export_physical_observed_at(snapshot)
             previous_at = getattr(self, "_paid_export_last_physical_at", None)
+            previous_upper = (
+                getattr(self, "_paid_export_sample_upper_at", None)
+                if self._paid_export_stage_samples
+                else None
+            )
+            previous_basis = getattr(self, "_paid_export_sample_basis", None)
+            native = _paid_export_native_stage_sample(
+                snapshot,
+                stage_applied_at=getattr(self, "_paid_export_stage_applied_at", None),
+                previous_sample_upper_at=previous_upper,
+                positive_is_discharge=bool(
+                    getattr(config, "battery_power_positive_is_discharge", True)
+                ),
+            )
+            sample_basis = "ha_physical_reports"
+            sample_upper = captured_at
+            if native is not None:
+                physical_at, sample_upper = native
+                sample_basis = "native_complete_poll"
+            elif (
+                previous_basis == "native_complete_poll"
+                and previous_upper is not None
+                and (physical_at is None or physical_at <= previous_upper)
+            ):
+                self._paid_export_stage_reason = (
+                    "Waiting for an independent poll after the previous native proof"
+                )
+                return
             if isinstance(captured_at, datetime) and physical_at is None:
                 self._paid_export_stage_reason = (
                     "Waiting for verified timestamp of fresh battery and "
@@ -1235,6 +1357,8 @@ class FoxESSControlBackend:
                     captured_at if isinstance(captured_at, datetime) else None
                 )
             self._paid_export_last_physical_at = physical_at
+            self._paid_export_sample_upper_at = sample_upper
+            self._paid_export_sample_basis = sample_basis
             self._paid_export_stage_samples += 1
             self._paid_export_stage_failures = 0
             self._paid_export_stage_reason = (
@@ -1243,6 +1367,12 @@ class FoxESSControlBackend:
             )
             if self._paid_export_stage_samples >= _PAID_EXPORT_PROOF_SAMPLES:
                 self._paid_export_live_proven = True
+                if isinstance(captured_at, datetime) and captured_at.tzinfo is not None:
+                    record = _paid_export_qualification_record(
+                        entities, config, captured_at
+                    )
+                    if record is not None:
+                        self._paid_export_last_qualification = record
                 self._paid_export_stage_reason = (
                     "Physical battery-discharge and grid-export directions proven"
                 )
@@ -3445,6 +3575,12 @@ class FoxESSControlBackend:
                                     "Force Discharge",
                                 )
                         if action_ok and not self._paid_export_live_proven:
+                            if (
+                                getattr(self, "_paid_export_stage_applied_at", None)
+                                is None
+                                or self._last_applied_action != "force_discharge"
+                            ):
+                                self._paid_export_stage_applied_at = datetime.now(UTC)
                             self._paid_export_stage_reason = (
                                 "Solar-aware 1.0 kW incremental battery-export "
                                 "stage applied; awaiting two physical direction samples"
@@ -3643,6 +3779,8 @@ class FoxESSControlBackend:
             outage_resume_allowed=outage_resume_allowed,
         )
 
+        if decision.action != "force_discharge" or not applied:
+            self._paid_export_stage_applied_at = None
         if not self._paid_export_live_proven and (
             decision.action != "force_discharge" or not applied
         ):
@@ -3908,6 +4046,12 @@ class FoxESSControlBackend:
                 else None
             ),
             "paid_export_stage_failures": self._paid_export_stage_failures,
+            "paid_export_stage_sample_basis": getattr(
+                self, "_paid_export_sample_basis", "not_observed"
+            ),
+            "paid_export_last_qualification": getattr(
+                self, "_paid_export_last_qualification", None
+            ),
             "paid_export_stage_blocked": self._paid_export_stage_blocked,
             "paid_export_stage_reason": self._paid_export_stage_reason,
             "previous_force_discharge_power_kw": (

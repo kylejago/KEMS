@@ -230,3 +230,42 @@ def test_planner_uses_identical_house_horizon_and_does_not_change_twin(
     assert 3.0 < budget < 3.3
     assert report["exportable_ac_kwh"] == pytest.approx(budget * 0.95, abs=0.001)
     assert snapshot.battery_soc == 22.885
+
+
+def test_long_horizon_uses_complete_date_bound_profile_and_keeps_live_floor():
+    now = NOW.replace(hour=15, minute=30)
+    profile = [1.0] * 96
+    for index in range(94, 96):
+        profile[index] = 3.0
+    learned = SimpleNamespace(
+        ready=True,
+        confidence=93,
+        data_coverage=86,
+        days_observed=90,
+        today_house_profile_date=now.date().isoformat(),
+        today_house_profile_kw=tuple(profile),
+    )
+    args = {
+        "now": now,
+        "deadline": CHEAP,
+        "house_load_kw": 0.7,
+        "house_age_seconds": 10,
+        "learned": learned,
+    }
+    bounded, reason = house_forecast_to_cheap_deadline(12.0, **args)
+    assert bounded == pytest.approx(12.0 * 8 / 9.5)
+    assert reason == "verified_earlier_cheap_deadline_with_learned_profile"
+    assert house_forecast_to_cheap_deadline(
+        12.0, **dict(args, house_load_kw=2.0)
+    )[0] == 12.0
+    for change in (
+        {"confidence": 84},
+        {"data_coverage": 79},
+        {"days_observed": 13},
+        {"today_house_profile_date": "2026-10-28"},
+        {"today_house_profile_kw": tuple(profile[:95] + [None])},
+    ):
+        invalid = SimpleNamespace(**(vars(learned) | change))
+        assert house_forecast_to_cheap_deadline(
+            12.0, **dict(args, learned=invalid)
+        )[0] == 12.0

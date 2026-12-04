@@ -260,6 +260,7 @@ def house_forecast_to_cheap_deadline(
     house_load_kw: float | None,
     house_age_seconds: float | None,
     house_stale: bool = False,
+    learned: Any = None,
 ) -> tuple[float, str]:
     """Restrict the remaining-calendar-day forecast to verified precheap demand.
 
@@ -302,7 +303,58 @@ def house_forecast_to_cheap_deadline(
     # Use only a short near-cheap horizon. Over longer windows, a linear
     # daily mean is not reliable enough to reduce the physical reserve.
     if deadline_hours > 4.0:
-        return expected, "full_calendar_day_cheap_window_too_far_away"
+        # A complete date-bound quarter-hour profile supports a longer horizon.
+        # Calibrate its pre-cheap share to the existing calendar-day forecast;
+        # also retain the absolute profile and measured-load floors. Never
+        # subtract a guessed amount of demand after the cheap window starts.
+        profile = getattr(learned, "today_house_profile_kw", ())
+        confidence = _finite(getattr(learned, "confidence", None))
+        coverage = _finite(getattr(learned, "data_coverage", None))
+        days = _finite(getattr(learned, "days_observed", None))
+        if not (
+            deadline_hours <= 12
+            and now.utcoffset() == timedelta(0)
+            and deadline.utcoffset() == timedelta(0)
+            and getattr(learned, "ready", False)
+            and getattr(learned, "today_house_profile_date", None)
+            == now_utc.date().isoformat()
+            and isinstance(profile, (tuple, list))
+            and len(profile) == 96
+            and confidence is not None
+            and 85 <= confidence <= 100
+            and coverage is not None
+            and 80 <= coverage <= 100
+            and days is not None
+            and days >= 14
+        ):
+            return expected, "full_calendar_day_cheap_window_too_far_away"
+        full_profile = precheap_profile = 0.0
+        for index in range(96):
+            left = midnight_utc - timedelta(days=1) + timedelta(minutes=15 * index)
+            right = left + timedelta(minutes=15)
+            if right <= now_utc:
+                continue
+            value = _finite(profile[index])
+            if value is None or value < 0:
+                return expected, "full_calendar_day_incomplete_learned_profile"
+            active_start = max(left, now_utc)
+            full_profile += value * (right - active_start).total_seconds() / 3600
+            precheap_profile += (
+                value
+                * max((min(right, deadline_utc) - active_start).total_seconds(), 0)
+                / 3600
+            )
+        if not 0 < precheap_profile <= full_profile:
+            return expected, "full_calendar_day_invalid_learned_profile"
+        bounded = min(
+            expected,
+            max(
+                precheap_profile,
+                expected * precheap_profile / full_profile,
+                observed * deadline_hours,
+            ),
+        )
+        return bounded, "verified_earlier_cheap_deadline_with_learned_profile"
 
     # Maintain the fresh measured house load as a physical short-horizon
     # floor, even when the learned calendar-day forecast is smaller.
@@ -797,6 +849,7 @@ def guard_paid_agile_physical_export(
     connected_idle_continuity: PaidAgileConnectedIdleContinuity | None = None,
     unplugged_continuity: PaidAgileUnpluggedContinuity | None = None,
     power_down_export_authorised: bool = False,
+    learned: Any = None,
 ) -> tuple[ControlState, dict[str, Any]]:
     """Cap deliberate export by *measured* SOC minus future house reserve.
 
@@ -1027,6 +1080,7 @@ def guard_paid_agile_physical_export(
         house_load_kw=snapshot.house_load_kw,
         house_age_seconds=house_age,
         house_stale="house_load_kw" in snapshot.stale_fields,
+        learned=None if power_down_export_authorised else learned,
     )
 
     # Solar cannot be counted on when weather confidence is modest. Even at

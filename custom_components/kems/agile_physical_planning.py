@@ -151,6 +151,7 @@ def conservative_physical_export_budget(
             house_load_kw=getattr(snapshot, "house_load_kw", None),
             house_age_seconds=house_age,
             house_stale="house_load_kw" in getattr(snapshot, "stale_fields", ()),
+            learned=context.get("learned"),
         )
     confidence = _number(getattr(forecast_plan, "confidence_percent", None))
     expected_solar = _number(
