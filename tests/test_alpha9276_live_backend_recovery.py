@@ -717,3 +717,43 @@ def test_household_rollback_uses_only_fresh_matching_native_ct_proof(rig):
             native_poll_evidence={**evidence, "source": "unreviewed"},
         )
     )
+
+
+def test_stale_household_floor_requires_matching_post_write_native_poll(rig):
+    hw, controller, coordinator, snapshot, plan = _household_rollback_rig(rig)
+    floor = hw.values["sensor.min_soc_on_grid"]
+    floor.last_reported -= timedelta(minutes=2)
+    floor.attributes["unit_of_measurement"] = "%"
+    controller._last_write_at = (snapshot.timestamp - timedelta(seconds=30)).isoformat()
+    entities = hw.shadow()["entity_binding"]["entities"]
+    evidence = {
+        "source": "foxess_modbus_1.16.0_KH_133",
+        "oldest_observation_age_seconds": 20.0,
+        "completed_at": (snapshot.timestamp - timedelta(seconds=5)).isoformat(),
+        "independent_min_soc_on_grid": {
+            "entity_id": "sensor.min_soc_on_grid",
+            "value": 10.0,
+        },
+    }
+
+    def qualified(sample):
+        return controller._qualified_household_rollback(
+            entities,
+            coordinator,
+            plan,
+            sample,
+            ordinary_window=True,
+            ev_connected=False,
+        )
+
+    assert not qualified(snapshot)
+    sample = replace(snapshot, native_poll_evidence=evidence)
+    assert qualified(sample)
+    controller._last_write_at = (snapshot.timestamp - timedelta(seconds=10)).isoformat()
+    assert not qualified(sample)
+    controller._last_write_at = (snapshot.timestamp - timedelta(seconds=30)).isoformat()
+    floor.state = "100"
+    assert not qualified(sample)
+    floor.state = "10"
+    evidence["independent_min_soc_on_grid"]["entity_id"] = "number.min_soc_on_grid"
+    assert not qualified(sample)

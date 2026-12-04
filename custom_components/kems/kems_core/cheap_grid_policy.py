@@ -364,6 +364,58 @@ def native_poll_observation(snapshot: Any, field: str) -> tuple[float, float] | 
     return value, age
 
 
+def native_household_floor_verified(
+    snapshot: Any,
+    *,
+    readback_entity_id: str,
+    observed_floor: Any,
+    last_write_at: str | None,
+    now: datetime,
+) -> bool:
+    """Accept an unchanged independent 10% sensor only after a fresh full poll.
+
+    The entire acquisition window must postdate the last KEMS write. This
+    is evidence for retention of an existing household state, never a
+    permission to lower a floor, discharge or ignore a physical safety veto.
+    """
+    evidence = getattr(snapshot, "native_poll_evidence", None)
+    if not isinstance(evidence, dict):
+        return False
+    floor = evidence.get("independent_min_soc_on_grid")
+    if (
+        evidence.get("source") != "foxess_modbus_1.16.0_KH_133"
+        or not isinstance(floor, dict)
+        or floor.get("entity_id") != readback_entity_id
+        or _finite_number(floor.get("value")) != 10.0
+        or _finite_number(observed_floor) != 10.0
+    ):
+        return False
+    age = _finite_number(evidence.get("oldest_observation_age_seconds"))
+    timestamp = getattr(snapshot, "timestamp", None)
+    try:
+        completed = datetime.fromisoformat(evidence.get("completed_at", ""))
+        written = datetime.fromisoformat(last_write_at or "")
+        if (
+            age is None
+            or not 0 <= age <= 60
+            or not isinstance(timestamp, datetime)
+            or any(
+                value.utcoffset() is None
+                for value in (timestamp, completed, written, now)
+            )
+        ):
+            return False
+        elapsed = (now - timestamp).total_seconds()
+        return bool(
+            0 <= elapsed
+            and age + elapsed <= 60
+            and 0 <= (timestamp - completed).total_seconds() <= age + 0.001
+            and (timestamp - written).total_seconds() > age
+        )
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def physical_source_age(snapshot: Any, field: str) -> float | None:
     """Actual source report or a separately bounded native poll observation."""
     ages = getattr(snapshot, "source_age_seconds", None)

@@ -33,6 +33,7 @@ from .foxess_modbus_contract import (
     foxess_modbus_version_is_reviewed,
 )
 from .kems_core.cheap_grid_policy import (
+    native_household_floor_verified,
     native_poll_observation,
     regular_cheap_window_expired,
 )
@@ -1334,12 +1335,26 @@ class FoxESSControlBackend:
         )
         for label, state in (("ev_status", status), ("independent_floor", floor)):
             reported = getattr(state, "last_reported", None)
-            if not (
+            if (
                 isinstance(reported, datetime)
                 and reported.utcoffset() is not None
                 and 0 <= (now - reported).total_seconds() <= 60
             ):
-                return reject(f"{label}_report_stale")
+                continue
+            if (
+                label == "independent_floor"
+                and floor is not None
+                and floor.attributes.get("unit_of_measurement") == "%"
+                and native_household_floor_verified(
+                    snapshot,
+                    readback_entity_id=floor_id,
+                    observed_floor=floor.state,
+                    last_write_at=self._last_write_at,
+                    now=now,
+                )
+            ):
+                continue
+            return reject(f"{label}_report_stale")
         if not (
             mode is not None
             and mode.state == "Self Use"
