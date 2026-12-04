@@ -115,17 +115,17 @@ def test_intelligent_slot_messages_have_real_line_breaks() -> None:
         assert r"\n" not in message
 
 
-def test_test_all_ohme_examples_have_real_line_breaks_and_no_discount_claim() -> None:
-    tree = ast.parse((ROOT / "whatsapp_notifications.py").read_text())
-    strings = [
-        node.value
+def test_test_all_reuses_live_renderers_and_labels_every_example() -> None:
+    source = (ROOT / "whatsapp_notifications.py").read_text()
+    tree = ast.parse(source)
+    method = next(
+        node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    ]
-    on = next(value for value in strings if "Sample charge-start alert only." in value)
-    off = next(value for value in strings if "Sample charge-stop alert only." in value)
-    assert "*\n🕒 Observed: 06:30\n" in on
-    assert "*\n🕒 Observed: 07:00\n" in off
-    assert "Supplier discount is not confirmed." in on + off
-    assert r"\n" not in on
-    assert r"\n" not in off
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "async_send_test_all"
+    )
+    body = ast.get_source_segment(source, method) or ""
+    assert "ohme_charging_message(" in body
+    assert "regular_offpeak_message(" in body
+    assert "event_notifications(" in body
+    assert "update_notification(" in body
+    assert "TEST ONLY" in body

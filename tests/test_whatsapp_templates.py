@@ -31,7 +31,8 @@ def test_confirmed_events_only_and_rich_format():
     )
     assert len(result) == 1
     assert "🟢 Happy Hour" in result[0][1]
-    assert "✅ Joined" in result[0][1]
+    assert "Free electricity during this hour (up to 16 kWh)!" in result[0][1]
+    assert "✅ Joined" not in result[0][1]
     assert (
         messages.event_notifications(
             category="Happy Hour",

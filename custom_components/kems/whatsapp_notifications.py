@@ -29,12 +29,15 @@ from .const import (
 )
 from .happy_hour_auto_join import verified_octopus_joined_bookings
 from .kems_core.whatsapp_message_plans import (
+    _aware,
     completed_period_message,
     event_notifications,
     morning_report_due,
     notify_entity_readiness,
     ohme_charging_message,
     regular_offpeak_message,
+    sampled_window_totals,
+    update_notification,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -65,6 +68,9 @@ class KEMSWhatsAppNotifications:
         self._ohme_charge_off_since: datetime | None = None
         self._regular_offpeak_last_state: str | None = None
         self._slot_setup_at: datetime | None = None
+        self._offpeak_started_at: str | None = None
+        self._ev_started_at: str | None = None
+        self._last_running_version: str | None = None
         self._storage_healthy = True
         self._last_error: str | None = None
         self._last_delivered: str | None = None
@@ -207,6 +213,10 @@ class KEMSWhatsAppNotifications:
             return
         try:
             stored = await self._store.async_load() or {}
+            for field in ("offpeak_started_at", "last_running_version"):
+                value = stored.get(field)
+                if isinstance(value, str):
+                    setattr(self, "_" + field, value)
             regular_state = stored.get("regular_offpeak_last_state")
             if regular_state in {"on", "off"}:
                 self._regular_offpeak_last_state = regular_state
@@ -278,6 +288,8 @@ class KEMSWhatsAppNotifications:
                     "tracked_power_down": self._tracked_power_down,
                     "ohme_charging_last_state": self._ohme_charging_last_state,
                     "regular_offpeak_last_state": self._regular_offpeak_last_state,
+                    "offpeak_started_at": self._offpeak_started_at,
+                    "last_running_version": self._last_running_version,
                 }
             )
         except (OSError, ValueError, TypeError) as err:
@@ -374,47 +386,106 @@ class KEMSWhatsAppNotifications:
             standing_charge_pence_per_day=standing,
             bill_equivalent_periods=self._bill_equivalent_periods(),
         )
+        examples = [(False, recap)]
+        _, weekly = completed_period_message(
+            periods,
+            now,
+            weekly=True,
+            standing_charge_pence_per_day=standing,
+            bill_equivalent_periods=self._bill_equivalent_periods(),
+        )
+        examples.append((False, weekly))
+        start = now.replace(second=0, microsecond=0)
+        end = start + timedelta(hours=1)
+        sample = {
+            "joined": True,
+            "event_id": "manual-test-only",
+            "start": start,
+            "end": end,
+            "reward_rate_pence": 18.0,
+            "planned_export_kwh": 6.27,
+            "physical_export_kwh": 6.27,
+            "physical_import_kwh": 0.0,
+            "export_income_pence": 299.0,
+            "bonus_pence": 65.0,
+            "planned_charge_kwh": 6.5,
+            "eligible_import_kwh": 7.29,
+            "battery_charge_kwh": 6.42,
+            "saving_pence": 262.0,
+        }
+        for category in ("Power Down", "Happy Hour"):
+            for at in (start - timedelta(hours=1), start, end):
+                for _, message in event_notifications(
+                    category=category, joined_events=[sample], now=at, sent_keys={}
+                ):
+                    examples.append((False, message))
+        for state in ("on", "off"):
+            proposal = regular_offpeak_message(
+                state=state,
+                changed_at=start if state == "on" else end,
+                now=start if state == "on" else end,
+                details={
+                    "start": start,
+                    "end": end,
+                    "rate": 6.6,
+                    "battery_soc": 12 if state == "on" else 100,
+                    "energy": 46.25,
+                    "cost": 305.25,
+                },
+            )
+            if proposal:
+                examples.append((False, proposal[1]))
+            proposal = ohme_charging_message(
+                state=state,
+                observed_at=start if state == "on" else end,
+                now=start if state == "on" else end,
+                details={
+                    "soc": 62 if state == "on" else 100,
+                    "target": 100,
+                    "power": 7.4,
+                    "energy": 25.42,
+                    "cost": 167.77,
+                },
+            )
+            if proposal:
+                examples.append((False, proposal[1]))
+        for outcome in ("success", "failed"):
+            version = "0.9.0-example"
+            proposal = update_notification(
+                {
+                    "last_result": {
+                        "target": version,
+                        "completed_at": now.isoformat(),
+                        "result": outcome,
+                        "error": "Demonstration only",
+                    },
+                    "running_kems_version": version,
+                    "installed_files_kems_version": version,
+                    "restart_activation_pending": False,
+                },
+                now,
+                previous_version="0.9.0-previous-example",
+            )
+            if proposal:
+                examples.append((True, proposal[1]))
+        examples.extend(
+            [
+                (
+                    True,
+                    "🚨 *KEMS — Technical warning*\n⚠️ Demonstration fault only.\n"
+                    "Persisting for at least 5 minutes. WhatsApp only reports "
+                    "the fault; it cannot override KEMS commissioning "
+                    "or inverter safety.",
+                ),
+                (
+                    True,
+                    "✅ *KEMS — Warning cleared*\nDemonstration fault has recovered.",
+                ),
+            ]
+        )
         examples = [
-            (
-                False,
-                "📊 *KEMS WhatsApp Test — Yesterday's Totals*\n"
-                + recap
-                + "\n\n🧪 TEST ONLY — no scheduled report recorded.",
-            ),
-            (
-                False,
-                "🧪 *KEMS Power Down — Example Notification*\n"
-                "⚡ Sample confirmed-event start message.\n"
-                "No actual Power Down session has been started or joined.\n"
-                "💷 Supplier reward: not verified (example only).",
-            ),
-            (
-                False,
-                "🧪 *KEMS Happy Hour — Example Notification*\n"
-                "🟢 Sample confirmed-event start message.\n"
-                "No actual Happy Hour session has been started or joined.\n"
-                "🎁 Refund: estimated only when verified meter evidence exists.",
-            ),
-            (
-                False,
-                "🧪 *KEMS Ohme — EV Charging Started*\n"
-                "🕒 Observed: 06:30\n"
-                "Sample charge-start alert only. No real charging event was observed.\n"
-                "Supplier discount is not confirmed.",
-            ),
-            (
-                False,
-                "🧪 *KEMS Ohme — EV Charging Stopped*\n"
-                "🕒 Observed: 07:00\n"
-                "Sample charge-stop alert only. No real charging event was observed.\n"
-                "Supplier discount is not confirmed.",
-            ),
-            (
-                True,
-                "🧪 *KEMS Private Technical Alert — Example*\n"
-                "🚨 Demonstration alert — no real fault is asserted.\n"
-                "✅ Energy control and scheduled alerts are unchanged.",
-            ),
+            (private, "🧪 *TEST ONLY — KEMS example*\n\n" + message)
+            for private, message in examples
         ]
         async with self._lock:
             for index, (private, message) in enumerate(examples, start=1):
@@ -447,13 +518,54 @@ class KEMSWhatsAppNotifications:
             self._regular_offpeak_last_state = value
             await self._persist()
             return
-        proposal = regular_offpeak_message(state=value, changed_at=changed_at, now=now)
+        data = getattr(self.coordinator, "data", None)
+        snapshot = getattr(data, "snapshot", None)
+        details = {"battery_soc": self._fresh_value(snapshot, "battery_soc")}
+        if value == "on":
+            if "current_import_rate" not in getattr(
+                snapshot, "tariff_stale_fields", ()
+            ):
+                details["rate"] = getattr(snapshot, "current_import_rate", None)
+            details["end"] = getattr(snapshot, "offpeak_end", None)
+        elif self._offpeak_started_at:
+            details["start"] = self._offpeak_started_at
+            details.update(
+                self._window_totals(
+                    self._offpeak_started_at, changed_at, "grid_import_kw"
+                )
+            )
+        proposal = regular_offpeak_message(
+            state=value, changed_at=changed_at, now=now, details=details
+        )
         if proposal is None:
             return
         key, message = proposal
         if await self._send(key, message, private=False, now=now):
             self._regular_offpeak_last_state = value
+            self._offpeak_started_at = changed_at.isoformat() if value == "on" else None
             await self._persist()
+
+    @staticmethod
+    def _fresh_value(snapshot: Any, field: str) -> Any:
+        if field in getattr(snapshot, "stale_fields", ()):
+            return None
+        age = (getattr(snapshot, "source_age_seconds", {}) or {}).get(field)
+        if not isinstance(age, (int, float)) or not 0 <= age <= 180:
+            return None
+        return getattr(snapshot, field, None)
+
+    def _window_totals(self, start: Any, end: Any, field: str) -> dict:
+        history = getattr(self.coordinator, "_history", None)
+        records = getattr(history, "records", [])
+        settings = getattr(self.coordinator, "settings", None)
+        config = getattr(settings, "control", None)
+        polarity = getattr(config, "battery_power_positive_is_discharge", None)
+        if field == "battery_power_kw" and not isinstance(polarity, bool):
+            return {"energy": None, "cost": None}
+        # History is chronological; cap to the latest 24h at five-minute cadence.
+        return sampled_window_totals(
+            records[-350:], start, end, field, positive_is_discharge=polarity
+        )
 
     async def _observed_ohme_charge_alerts(self, now: datetime) -> None:
         """Report independently observed Ohme power, never assumed Octopus discounts.
@@ -501,13 +613,139 @@ class KEMSWhatsAppNotifications:
                 return
         else:
             self._ohme_charge_off_since = None
-        proposal = ohme_charging_message(state=state, observed_at=now, now=now)
+        details = {"soc": self._fresh_value(snapshot, "ev_soc"), "power": power}
+        if state == "off" and self._ev_started_at:
+            details.update(
+                self._window_totals(
+                    self._ev_started_at, self._ohme_charge_off_since, "ev_power_kw"
+                )
+            )
+        proposal = ohme_charging_message(
+            state=state, observed_at=now, now=now, details=details
+        )
         if proposal is None:
             return
         key, message = proposal
         if await self._send(key, message, private=False, now=now):
             self._ohme_charging_last_state = state
+            self._ev_started_at = now.isoformat() if state == "on" else None
             self._ohme_charge_off_since = None
+            await self._persist()
+
+    def _event_details(
+        self, category: str, event: dict, data: Any, now: datetime
+    ) -> dict:
+        """Enrich the confirmed event only with exact-window read-only evidence."""
+        event = dict(event)
+        start = _aware(event.get("start"))
+        end = _aware(event.get("end"))
+        if start is None or end is None or end <= start:
+            return event
+        if category == "Power Down":
+            sim = getattr(data, "simulation", None)
+            if (
+                getattr(sim, "saving_session_start", None) == start
+                and getattr(sim, "saving_session_end", None) == end
+            ):
+                event["reward_rate_pence"] = getattr(
+                    sim, "saving_session_bonus_rate_pence", None
+                )
+                event["planned_export_kwh"] = getattr(
+                    sim, "estimated_saving_session_export_kwh", None
+                )
+            result = getattr(data, "last_power_down", None)
+            if (
+                now >= end
+                and getattr(result, "available", False) is True
+                and str(getattr(result, "session_id", None))
+                == str(event.get("event_id"))
+                and getattr(result, "session_start", None) == start
+                and getattr(result, "session_end", None) == end
+                and getattr(result, "physical_export_verified", False) is True
+            ):
+                event["physical_export_kwh"] = result.physical_grid_export_kwh
+                event["physical_import_kwh"] = result.physical_grid_import_kwh
+                event["export_income_pence"] = result.fixed_export_income_pence
+        else:
+            state = getattr(self.coordinator, "agile_smart_export_state", {})
+            if now < start and isinstance(state, dict):
+                rows = [
+                    row
+                    for day in ("today_slots", "tomorrow_slots")
+                    for row in state.get(day, [])
+                    if row.get("flow_happy_hour_booking_id") == event.get("event_id")
+                    and row.get("flow_scope") == "future booked reward half-hour"
+                    and _aware(row.get("valid_from")) is not None
+                    and _aware(row.get("valid_to")) is not None
+                    and start
+                    <= _aware(row["valid_from"])
+                    < _aware(row["valid_to"])
+                    <= end
+                ]
+                rows.sort(key=lambda row: _aware(row["valid_from"]))
+                if (
+                    len(rows) == 2
+                    and _aware(rows[0]["valid_from"]) == start
+                    and _aware(rows[0]["valid_to"]) == _aware(rows[1]["valid_from"])
+                    and _aware(rows[1]["valid_to"]) == end
+                    and all(
+                        isinstance(row.get("flow_battery_charge_kwh"), (int, float))
+                        for row in rows
+                    )
+                ):
+                    event["planned_charge_kwh"] = sum(
+                        row["flow_battery_charge_kwh"] for row in rows
+                    )
+        if now >= end:
+            audit = getattr(getattr(data, "roi", None), "reward_audit", {}) or {}
+            matches = [
+                row
+                for row in audit.get("entries", [])
+                if row.get("type")
+                == ("power_down" if category == "Power Down" else "happy_hour")
+                and _aware(row.get("start")) == start
+                and _aware(row.get("end")) == end
+                and (
+                    category != "Power Down"
+                    or str(row.get("event_id")) == str(event.get("event_id"))
+                )
+            ]
+            if len(matches) == 1:
+                receipt = matches[0]
+                if category == "Power Down":
+                    event["bonus_pence"] = receipt.get("estimated_reward_pence")
+                    event["supplier_settled"] = receipt.get("supplier_settled") is True
+                else:
+                    observed = receipt.get("observed_import_kwh")
+                    if isinstance(observed, (int, float)) and observed >= 0:
+                        event["eligible_import_kwh"] = min(observed, 16.0)
+                    event["saving_pence"] = receipt.get("estimated_reward_pence")
+                    event["partial_receipt"] = str(
+                        receipt.get("evidence_source", "")
+                    ).startswith("provisional_")
+            if category == "Happy Hour":
+                event["battery_charge_kwh"] = self._window_totals(
+                    start, end, "battery_power_kw"
+                )["energy"]
+        return event
+
+    async def _update_alerts(self, now: datetime) -> None:
+        state = self.hass.states.get("sensor.kems_update_orchestrator_runtime")
+        status = getattr(state, "attributes", {}) or {}
+        proposal = update_notification(
+            status, now, previous_version=self._last_running_version
+        )
+        if proposal is not None:
+            key, message = proposal
+            if not await self._send(key, message, private=True, now=now):
+                return
+        running = status.get("running_kems_version")
+        if (
+            isinstance(running, str)
+            and running
+            and running != self._last_running_version
+        ):
+            self._last_running_version = running
             await self._persist()
 
     def _current_warnings(self) -> dict[str, str]:
@@ -662,13 +900,34 @@ class KEMSWhatsAppNotifications:
                         ("Power Down", joined),
                         ("Happy Hour", happy),
                     ):
-                        for key, message in event_notifications(
-                            category=category,
-                            joined_events=events,
-                            now=now,
-                            sent_keys=self._delivered,
-                        ):
-                            await self._send(key, message, private=False, now=now)
+                        for event in events:
+                            proposals = event_notifications(
+                                category=category,
+                                joined_events=[event],
+                                now=now,
+                                sent_keys=self._delivered,
+                            )
+                            if not proposals:
+                                continue
+                            # Do not replay history for already-sent or distant
+                            # bookings. An optional detail must not block alerts.
+                            try:
+                                enriched = self._event_details(
+                                    category, event, data, now
+                                )
+                                proposals = event_notifications(
+                                    category=category,
+                                    joined_events=[enriched],
+                                    now=now,
+                                    sent_keys=self._delivered,
+                                )
+                            except (AttributeError, TypeError, ValueError, KeyError):
+                                LOGGER.debug(
+                                    "KEMS WhatsApp event detail unavailable",
+                                    exc_info=True,
+                                )
+                            for key, message in proposals:
+                                await self._send(key, message, private=False, now=now)
                 if self.options.get(CONF_WHATSAPP_SESSIONS) is True:
                     await self._regular_offpeak_alerts(now)
                     await self._observed_ohme_charge_alerts(now)
@@ -691,6 +950,7 @@ class KEMSWhatsAppNotifications:
                         await self._send(key, message, private=False, now=now)
                 if self.options.get(CONF_WHATSAPP_PRIVATE) is True:
                     await self._private_alerts(now)
+                    await self._update_alerts(now)
             except Exception:
                 self._last_error = "notification_tick_failed"
                 LOGGER.exception(

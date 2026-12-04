@@ -135,7 +135,7 @@ def test_daily_recap_does_not_mask_missing_cost_or_kwh() -> None:
     assert "Partial coverage" not in message
 
 
-def test_weekly_report_keeps_detailed_provenance_and_credits() -> None:
+def test_weekly_report_is_compact_and_preserves_partial_coverage() -> None:
     now = datetime(2026, 11, 16, 8, tzinfo=UTC)
     week = {
         "start_date": "2026-11-09",
@@ -161,7 +161,7 @@ def test_weekly_report_keeps_detailed_provenance_and_credits() -> None:
         standing_charge_pence_per_day=55.5236,
     )
     assert "Partial coverage" in message
-    assert "Recorded finances" in message
-    assert "Event credits" in message
-    assert "Gross energy total (dashboard basis)" in message
-    assert "Happy Hour refund (estimated, unsettled)" in message
+    assert "Recorded finances" not in message
+    assert "Event credits" not in message
+    assert "Grid import: 120.50 kWh" in message
+    assert "Energy total: −£0.11" in message
