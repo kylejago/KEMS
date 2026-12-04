@@ -27,6 +27,177 @@ def _time(value: object) -> datetime | None:
     return value.astimezone(UTC) if value.tzinfo else None
 
 
+def _finite_number(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if isfinite(number) else None
+
+
+def replay_final_forecast_path(
+    basis: dict[str, Any], rows: list[dict[str, Any]], *, now: datetime
+) -> dict[str, Any]:
+    """Replay only the final published allocations, never optimise or write."""
+    result: dict[str, Any] = {
+        "status": "unavailable",
+        "reporting_only": True,
+        "hardware_writes": "forbidden",
+        "dispatch_authority": "unchanged",
+        "arrival_guaranteed": False,
+    }
+
+    def withheld(reason: str) -> dict[str, Any]:
+        return {**result, "reason": reason}
+
+    start = _time(basis.get("generated_at"))
+    deadline = _time(basis.get("deadline"))
+    if now.tzinfo is None or start != now.astimezone(UTC) or (
+        deadline is None or deadline <= now.astimezone(UTC)
+    ):
+        return withheld("missing_or_mismatched_scan")
+    if basis.get("excluded_event_window") is not False:
+        return withheld("reserved_event_discharge_requires_separate_path")
+    keys = (
+        "capacity_kwh",
+        "initial_soc_percent",
+        "house_floor_percent",
+        "export_floor_percent",
+        "charge_efficiency",
+        "discharge_efficiency",
+        "max_charge_kw",
+        "export_limit_kw",
+        "fallback_house_kw",
+    )
+    values = [_finite_number(basis.get(key)) for key in keys]
+    if any(value is None for value in values):
+        return withheld("invalid_model_parameters")
+    capacity, soc, house_floor, export_floor, ce, de, charge, limit, house = values
+    if not (
+        0 < capacity <= 300
+        and 10 <= house_floor <= export_floor <= 100
+        and 15 <= export_floor
+        and house_floor <= soc <= 100
+        and 0 < ce <= 1
+        and 0 < de <= 1
+        and min(charge, limit, house) >= 0
+    ):
+        return withheld("invalid_model_parameters")
+
+    segments = []
+    raw = basis.get("segments")
+    if not isinstance(raw, list) or not raw or len(raw) > 600:
+        return withheld("missing_or_unbounded_segments")
+    for item in raw:
+        if not isinstance(item, dict):
+            return withheld("invalid_segment")
+        left, right = _time(item.get("start")), _time(item.get("end"))
+        solar = _finite_number(item.get("solar_kw"))
+        battery = _finite_number(item.get("battery_kw"))
+        load = _finite_number(item.get("house_kw"))
+        if load is None:
+            load = house
+        if (
+            left is None
+            or right is None
+            or right <= left
+            or solar is None
+            or battery is None
+            or min(solar, battery, load) < 0
+        ):
+            return withheld("invalid_segment")
+        left, right = max(left, start), min(right, deadline)
+        if right > left:
+            segments.append((left, right, solar, battery, load))
+    segments.sort()
+    cursor = start
+    for left, right, *_ in segments:
+        if left != cursor:
+            return withheld("segment_gap_or_overlap")
+        cursor = right
+    if cursor != deadline:
+        return withheld("incomplete_deadline_coverage")
+
+    slots = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return withheld("invalid_final_slot")
+        left, right = _time(row.get("valid_from")), _time(row.get("valid_to"))
+        amount = _finite_number(row.get("planned_battery_export_kwh"))
+        if (
+            left is None
+            or right is None
+            or right <= left
+            or amount is None
+            or amount < 0
+        ):
+            return withheld("invalid_final_slot")
+        left, right = max(left, start), min(right, deadline)
+        if right <= left:
+            return withheld("final_slot_outside_horizon")
+        slots.append((left, right, amount))
+    slots.sort()
+    if any(a[1] > b[0] for a, b in zip(slots, slots[1:], strict=False)):
+        return withheld("overlapping_final_slots")
+
+    # Allocate each fixed slot by the same shared-inverter segment capacity
+    # weighting used by the original chronological scheduler.
+    scheduled = [0.0] * len(segments)
+    for left, right, amount in slots:
+        shares = []
+        for a, b, solar, battery, load in segments:
+            hours = max((min(b, right) - max(a, left)).total_seconds(), 0) / 3600
+            house_kw = min(max(load - solar, 0.0), battery)
+            shares.append(min(max(battery - house_kw, 0.0), limit) * hours)
+        available = sum(shares)
+        if amount > available + 1e-7:
+            return withheld("final_slot_exceeds_model_capacity")
+        if amount > 0:
+            if available <= 0:
+                return withheld("final_slot_exceeds_model_capacity")
+            for i, share in enumerate(shares):
+                scheduled[i] += amount * share / available
+
+    stored = capacity * soc / 100
+    minimum = stored
+    house_ac = stored_solar = solar_spill = 0.0
+    for (left, right, solar, battery, load), exported in zip(
+        segments, scheduled, strict=True
+    ):
+        hours = (right - left).total_seconds() / 3600
+        home = min(max(load - solar, 0.0), battery) * hours
+        house_ac += home
+        stored -= home / de
+        if stored < capacity * house_floor / 100 - 1e-7:
+            return withheld("house_floor_not_met_in_model")
+        if exported > 1e-9 and stored - exported / de < (
+            capacity * export_floor / 100 - 1e-7
+        ):
+            return withheld("export_floor_not_met_in_model")
+        stored -= exported / de
+        minimum = min(minimum, stored)
+        surplus = max(solar - load, 0.0) * hours
+        gain = min(min(surplus, charge * hours) * ce, max(capacity - stored, 0.0))
+        stored += gain
+        stored_solar += gain
+        solar_spill += max(surplus - gain / ce, 0.0)
+    return {
+        **result,
+        "status": "guarded_chronological_forecast_replay",
+        "basis": "fixed_final_ac_allocations_and_same_scan_forecast",
+        "guarded_conditional_ending_soc_percent": round(100 * stored / capacity, 3),
+        "minimum_model_soc_percent": round(100 * minimum / capacity, 3),
+        "forecast_house_battery_ac_kwh": round(house_ac, 3),
+        "guarded_battery_export_ac_kwh": round(sum(scheduled), 3),
+        "forecast_solar_stored_kwh": round(stored_solar, 3),
+        "forecast_solar_spill_kwh": round(solar_spill, 3),
+        "segments_replayed": len(segments),
+        "future_solar_borrowing": False,
+    }
+
+
 def reconcile_guarded_arrival_soc(
     plan: dict[str, Any], *, final_export_ac_kwh: float
 ) -> dict[str, Any]:
@@ -128,6 +299,7 @@ def cap_physical_ac_export(
     state: dict[str, Any], plan: dict[str, Any], *, now: datetime
 ) -> dict[str, Any]:
     """Limit final paid export, after all ledger, path and deadline planners."""
+    replay_basis = plan.pop("_guarded_forecast_replay_input", None)
     proof = plan.get("physical_planning_evidence")
     evidence = plan.get("physical_house_budget_evidence")
     rows = plan.get("selected_slots")
@@ -247,6 +419,15 @@ def cap_physical_ac_export(
         )
     # This must be the last projection: all physical AC export cuts are final.
     projection = reconcile_guarded_arrival_soc(plan, final_export_ac_kwh=total)
+    if isinstance(replay_basis, dict):
+        replay = replay_final_forecast_path(replay_basis, selected, now=now)
+        path = plan.get("forecast_path_scheduler")
+        replay["theoretical_model_ending_soc_percent"] = (
+            path.get("ending_soc_percent") if isinstance(path, dict) else None
+        )
+        # Retain the original no-solar projection for comparison, but publish
+        # only the fixed-path result when chronological evidence is supplied.
+        projection = replay
     plan["forecast_path_budget_reconciliation"] = projection
     plan["forecast_path_reconciled_ending_soc_percent"] = projection.get(
         "guarded_conditional_ending_soc_percent"

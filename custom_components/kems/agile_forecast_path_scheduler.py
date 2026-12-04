@@ -235,6 +235,26 @@ def _apply_forecast_path(
         }
     )
     plan["forecast_path_scheduler"] = evidence
+    if path.available and isinstance(physical_house_proof, dict) and (
+        physical_house_proof.get("available")
+    ):
+        # Private same-scan model input, consumed by the final AC budget layer.
+        # Never reuse an old plan or infer actual event discharge from a reserve.
+        plan["_guarded_forecast_replay_input"] = {
+            "generated_at": now.isoformat(),
+            "deadline": deadline.isoformat(),
+            "capacity_kwh": config.battery_capacity_kwh,
+            "initial_soc_percent": soc,
+            "house_floor_percent": target,
+            "export_floor_percent": export_target,
+            "charge_efficiency": config.charge_efficiency,
+            "discharge_efficiency": config.discharge_efficiency,
+            "max_charge_kw": config.max_charge_kw,
+            "export_limit_kw": config.export_limit_kw,
+            "fallback_house_kw": planning_house_kw,
+            "excluded_event_window": bool(total_ledger._power_down_windows(plan)),
+            "segments": [dict(item) for item in segments],
+        }
     if not path.available or path.forecast_solar_stored_kwh <= _EPSILON:
         return plan
 

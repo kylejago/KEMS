@@ -412,7 +412,28 @@ def historical_charge_adjustment_preview(reconciliation: Mapping[str, Any]) -> d
             }
     import_delta = 0.0
     export_delta = 0.0
+    source_counts: dict[str, dict[str, int]] = {}
     for row in days.values():
+        for field in ("import_cost_pence", "export_income_pence"):
+            if field not in row:
+                continue
+            proposal = row[field]
+            csv = _finite(proposal.get("csv_priced_intervals"))
+            integration = _finite(proposal.get("integration_estimated_intervals"))
+            if csv is None or integration is None or min(csv, integration) < 0:
+                basis = "source_coverage_unknown"
+            elif integration == 0 and csv > 0:
+                basis = "csv_only"
+            elif csv == 0 and integration > 0:
+                basis = "integration_estimate_only"
+            elif csv > 0 and integration > 0:
+                basis = "mixed"
+            else:
+                basis = "source_coverage_unknown"
+            proposal["price_evidence_basis"] = basis
+            proposal["requires_gross_charge_basis_review"] = True
+            counts = source_counts.setdefault(field, {})
+            counts[basis] = counts.get(basis, 0) + 1
         imported = row.get("import_cost_pence", {}).get("proposed_delta_pence", 0.0)
         exported = row.get("export_income_pence", {}).get("proposed_delta_pence", 0.0)
         import_delta += imported
@@ -420,6 +441,7 @@ def historical_charge_adjustment_preview(reconciliation: Mapping[str, Any]) -> d
         row["proposed_actual_value_delta_pence"] = round(exported - imported, 6)
     return {
         "scope": "provisional_dated_gross_charge_adjustment_preview",
+        "price_evidence_day_counts": source_counts,
         "days": dict(sorted(days.items())),
         "import_delta_pence": round(import_delta, 6),
         "export_delta_pence": round(export_delta, 6),
