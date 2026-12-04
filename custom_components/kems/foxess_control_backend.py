@@ -107,9 +107,13 @@ def _fresh_connected_idle_household(
     age = _number(snapshot.ev_power_age_seconds)
     live_reported = getattr(live_power, "last_reported", None)
     live_kw = _number(live_power.state if live_power is not None else None)
-    unit = str(
-        (getattr(live_power, "attributes", {}) or {}).get("unit_of_measurement", "")
-    ).strip().casefold()
+    unit = (
+        str(
+            (getattr(live_power, "attributes", {}) or {}).get("unit_of_measurement", "")
+        )
+        .strip()
+        .casefold()
+    )
     if unit in {"w", "watt", "watts"} and live_kw is not None:
         live_kw /= 1000.0
     if not (
