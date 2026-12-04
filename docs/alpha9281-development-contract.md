@@ -1,0 +1,28 @@
+# Alpha9.281 development and acceptance
+
+Baseline: Alpha9.280, 29532db35bd5fae796f53ec2bf85392c05fa4b01.
+
+## Physical SOC recovery
+
+A 4 December diagnostic sequence showed a reported 74% SOC unchanged since
+13:52, while the complete native KH_133 witness was available. Replaying
+five-minute history debits missing intervals at the full worst-case rate.
+Use the reviewed matching live native SOC acquisition as an independent
+anchor, subtract a full percentage point for integer SOC quantisation,
+and debit its age at the existing worst-case rate. The plan and guard must
+match the exact selected acquisition and provenance. No HA ages are
+rewritten, no simulation SOC is promoted, and historical replay cannot
+promote a saved native witness. Missing/mismatched evidence fails closed.
+
+## Remaining release gates
+
+- Retain existing 7 kW export, 15% export floor, 10% household floor,
+  5 kW concurrent charging cap and qualified effective import profile.
+- Verify live 18.4 kW heavy load, cheap exit and MinSOC rollback separately.
+- Review safe daytime EV-only routing; do not infer isolation or tariff
+  settlement from charge-plan evidence.
+- Reconcile guarded chronological discharge and AC forecast, ROI prediction
+  stability, historical electricity adjustments, provisional gas, and
+  outstanding Happy Hour and Power Down rewards. No fabricated settlement.
+- Run full exact-head validation before merge; no automatic release from
+  this development branch. No installed configuration changed.
