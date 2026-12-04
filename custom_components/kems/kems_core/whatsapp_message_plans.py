@@ -524,7 +524,7 @@ def sampled_window_totals(
     samples.sort(key=lambda item: item[0])
     energy = cost = covered = 0.0
     cost_valid = True
-    for (left, a), (right, b) in zip(samples, samples[1:]):
+    for (left, a), (right, b) in zip(samples[:-1], samples[1:], strict=True):
         seconds = (right - left).total_seconds()
         if not 0 < seconds <= 390:
             continue

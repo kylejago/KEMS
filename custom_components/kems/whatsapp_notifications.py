@@ -473,8 +473,9 @@ class KEMSWhatsAppNotifications:
                 (
                     True,
                     "🚨 *KEMS — Technical warning*\n⚠️ Demonstration fault only.\n"
-                    "Persisting for at least 5 minutes. WhatsApp only reports the fault; "
-                    "it cannot override KEMS commissioning or inverter safety.",
+                    "Persisting for at least 5 minutes. WhatsApp only reports "
+                    "the fault; it cannot override KEMS commissioning "
+                    "or inverter safety.",
                 ),
                 (
                     True,
@@ -899,18 +900,36 @@ class KEMSWhatsAppNotifications:
                         ("Power Down", joined),
                         ("Happy Hour", happy),
                     ):
-                        for key, message in event_notifications(
-                            category=category,
-                            joined_events=[
-                                self._event_details(category, event, data, now)
-                                for event in events
-                                if event.get("start") is not None
-                                and event.get("end") is not None
-                            ],
-                            now=now,
-                            sent_keys=self._delivered,
-                        ):
-                            await self._send(key, message, private=False, now=now)
+                        for event in events:
+                            proposals = event_notifications(
+                                category=category,
+                                joined_events=[event],
+                                now=now,
+                                sent_keys=self._delivered,
+                            )
+                            if not proposals:
+                                continue
+                            # Do not replay history for already-sent or distant
+                            # bookings. An optional detail must not block alerts.
+                            try:
+                                enriched = self._event_details(
+                                    category, event, data, now
+                                )
+                                proposals = event_notifications(
+                                    category=category,
+                                    joined_events=[enriched],
+                                    now=now,
+                                    sent_keys=self._delivered,
+                                )
+                            except (AttributeError, TypeError, ValueError, KeyError):
+                                LOGGER.debug(
+                                    "KEMS WhatsApp event detail unavailable",
+                                    exc_info=True,
+                                )
+                            for key, message in proposals:
+                                await self._send(
+                                    key, message, private=False, now=now
+                                )
                 if self.options.get(CONF_WHATSAPP_SESSIONS) is True:
                     await self._regular_offpeak_alerts(now)
                     await self._observed_ohme_charge_alerts(now)
