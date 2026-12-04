@@ -17,9 +17,9 @@ def test_canary_targets_only_update_version_and_preserves_energy_safety() -> Non
         Path(__file__).resolve().parents[1]
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
-    assert manifest["version"] == "0.9.0-alpha9.282"
+    assert manifest["version"] == "0.9.0-alpha9.283"
     reason = bundle["maintenance"]["reason"]
-    assert reason.startswith("Alpha9.282:")
+    assert reason.startswith("Alpha9.283:")
     assert "separate physical readback" in reason
     assert "Maintain all safety deferrals" in reason
 

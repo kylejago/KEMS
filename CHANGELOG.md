@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.283
+
+- Accept complete reviewed native KH_133 post-command poll evidence for the staged paid-export verification, retaining two distinct physical battery/grid direction samples, the 1 kW incremental stage, export-limit readback and existing failure gates. Do not count a stale or overlapping native acquisition twice.
+- Retain the last proven command-binding qualification as historical audit evidence across restart; it never restores live export authority or waives physical checks.
+- Use a complete, date-bound learned quarter-hour household profile to conservatively apportion the remaining calendar-day demand to the confirmed cheap deadline for longer ordinary Agile planning horizons. Keep the measured-load floor, calibrated forecast, independent house buffer and physical SOC reserve. Incomplete or weak profile evidence falls back to the original reserve. Active Power Down protection remains unchanged.
+- Preserve the user-qualified 18.4 kW import profile, 7 kW DNO cap, 15% paid-export and 10% household floors, 5 kW concurrent EV battery charge cap and overnight all-grid protection. No new EV-only routing authority or supplier settlement. Live performance and hardware acceptance remain outstanding.
+
 ## 0.9.0-alpha9.282
 
 - Replay final guarded paid-export allocations against the same-scan chronological solar and household forecast; withhold conditional SOC when model inputs, floors, coverage or unmodelled event windows do not support it. Reporting only; no change to dispatch authority.

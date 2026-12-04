@@ -1110,6 +1110,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                     "evidence": self._paid_agile_energy_evidence,
                     "control": self.settings.control,
                     "forecast_plan": forecast_plan,
+                    "learned": planning_learned,
                 }
                 if (
                     selected_export_tariff == EXPORT_TARIFF_TYPE_AGILE
@@ -1577,6 +1578,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                         ev_export_safe=ev_export_safe,
                         ev_export_evidence=ev_export_evidence,
                         power_down_export_authorised=power_down_export_authorised,
+                        learned=planning_learned,
                         physical_energy_evidence=self._paid_agile_energy_evidence,
                         connected_idle_continuity=(
                             self._paid_agile_connected_idle_continuity
