@@ -108,7 +108,10 @@ def test_declared_ev_only_policy_does_not_grant_tariff_or_hardware_authority():
     assert result["supplier_policy_declared_ev_only"] is True
     assert result["estimated_ev_only_discount_candidate"] is True
     assert result["desired_extra_slot_allocation"] == (
-        "grid_to_ev_solar_and_battery_to_house"
+        "grid_to_ev_and_house_surplus_solar_to_battery"
+    )
+    assert result["implementation_stage"] == (
+        "simplified_ev_only_policy_pending_reviewed_live_wiring"
     )
     assert result["supplier_discount_confirmed"] is False
     assert result["household_cheap_rate_authorised"] is False
