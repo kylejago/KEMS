@@ -6,13 +6,14 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_history_dashboard.py"
 DEADLINE_RUNTIME = KEMS / "agile_deadline_history_dashboard_runtime.py"
 DIAGNOSTICS_RUNTIME = KEMS / "agile_history_diagnostics_dashboard_runtime.py"
 HISTORICAL_714 = KEMS / "agile_alpha714_dashboard.py"
-HISTORICAL_715 = KEMS / "agile_alpha715_dashboard.py"
+HISTORICAL_715 = LEGACY_RUNTIME / "agile_alpha715_dashboard.py"
 MANIFEST = KEMS / "manifest.json"
 DOC = ROOT / "docs" / "alpha8-history-dashboard-canonicalisation.md"
 

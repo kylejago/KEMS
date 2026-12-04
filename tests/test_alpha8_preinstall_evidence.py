@@ -7,12 +7,13 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 FACADE = KEMS / "agile_preinstall_evidence.py"
 EVIDENCE_RUNTIME = KEMS / "agile_preinstall_evidence_runtime.py"
 DASHBOARD_RUNTIME = KEMS / "agile_preinstall_dashboard_runtime.py"
-HISTORICAL_EVIDENCE = KEMS / "agile_alpha720_preinstall.py"
-HISTORICAL_DASHBOARD = KEMS / "agile_alpha720_dashboard.py"
+HISTORICAL_EVIDENCE = LEGACY_RUNTIME / "agile_alpha720_preinstall.py"
+HISTORICAL_DASHBOARD = LEGACY_RUNTIME / "agile_alpha720_dashboard.py"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 HISTORICAL_RUNTIME = KEMS / "agile_smart_export_runtime.py"
 MANIFEST = KEMS / "manifest.json"

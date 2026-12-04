@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
-PREINSTALL = ROOT / "custom_components" / "kems" / "agile_alpha720_preinstall.py"
-DASHBOARD = ROOT / "custom_components" / "kems" / "agile_alpha720_dashboard.py"
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
+PREINSTALL = LEGACY_RUNTIME / "agile_alpha720_preinstall.py"
+DASHBOARD = LEGACY_RUNTIME / "agile_alpha720_dashboard.py"
 RUNTIME = ROOT / "custom_components" / "kems" / "agile_smart_export_runtime.py"
 DIAGNOSTICS = ROOT / "custom_components" / "kems" / "diagnostics.py"
 

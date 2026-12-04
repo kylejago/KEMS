@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 INTEGRATION = ROOT / "custom_components" / "kems"
 
 
@@ -73,7 +74,7 @@ def test_runtime_installs_rolling_replan_before_live_reporting() -> None:
 
 def test_alpha716_dashboard_card_remains_valid_yaml() -> None:
     """The rolling-plan card must stay inside the Agile dashboard view."""
-    dashboard_path = INTEGRATION / "agile_alpha716_dashboard.py"
+    dashboard_path = LEGACY_RUNTIME / "agile_alpha716_dashboard.py"
     card = _string_constant(dashboard_path, "_ROLLING_CARD")
     assert "Rolling Agile battery export plan" in card
     assert "sensor.kems_agile_rolling_export_plan" in card
