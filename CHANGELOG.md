@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.282
+
+- Replay final guarded paid-export allocations against the same-scan chronological solar and household forecast; withhold conditional SOC when model inputs, floors, coverage or unmodelled event windows do not support it. Reporting only; no change to dispatch authority.
+- Recover missing native gas conversion observations through the bounded Recorder history search, preserving the original calorific setting and existing quarantine. Report all provisional gas reference coverage and historical electricity charge provenance without authorising supplier settlement or ledger adjustments.
+- Classify completed reward events separately from future bookings and distinguish incomplete receipts, provisional estimates and confirmed awards, including zero-point awards.
+- Retain the approved 18.4 kW import profile, 7 kW DNO cap, 15% export/10% household floors, 5 kW concurrent battery charge cap and existing overnight protections. Live heavy-load, rollback, EV-only routing, Power Down path/settlement and incomplete historical evidence remain separate acceptance items.
+
 ## 0.9.0-alpha9.281
 
 - Use the exact reviewed live KH_133 native SOC acquisition as a conservative physical-energy anchor for paid Agile planning and its independent guard. Retain raw HA ages, a full percentage-point quantisation reserve, worst-case unobserved discharge, and exact same-scan provenance. Never promote a saved native witness during historical replay.
