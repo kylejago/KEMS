@@ -757,3 +757,75 @@ def test_stale_household_floor_requires_matching_post_write_native_poll(rig):
     floor.state = "10"
     evidence["independent_min_soc_on_grid"]["entity_id"] = "number.min_soc_on_grid"
     assert not qualified(sample)
+
+
+@pytest.mark.parametrize("fresh_floor", [True, False])
+def test_regular_overnight_overload_stop_only_preserves_verified_floor(
+    rig, fresh_floor
+):
+    hw, controller, _, snapshot, plan = rig
+    now = datetime.now(UTC)
+    for key in ("select.work_mode", "sensor.work_mode"):
+        hw.values[key].state = "Force Charge"
+    for key in ("number.min_soc_on_grid", "sensor.min_soc_on_grid"):
+        hw.values[key].state = "100"
+    floor = hw.values["sensor.min_soc_on_grid"]
+    floor.attributes["unit_of_measurement"] = "%"
+    floor.last_reported = now - timedelta(seconds=5 if fresh_floor else 120)
+    controller._last_applied_action = "force_charge"
+    controller._last_verified_min_soc_on_grid = 100.0
+    sample = replace(
+        snapshot,
+        timestamp=now,
+        off_peak=True,
+        offpeak_end=now + timedelta(hours=1),
+        ev_connected=True,
+        ev_charging=True,
+        ev_power_kw=6.812,
+        battery_soc=18.0,
+        battery_power_kw=-4.814,
+        grid_import_kw=14.856,
+        grid_export_kw=0.0,
+        house_load_kw=9.983,
+        physical_grid_transfer={
+            "status": "on_grid",
+            "blocks_grid_dispatch": False,
+            "physical_evidence": {
+                "source": "foxess_modbus_1.16.0_KH_133_inverter_state",
+                "state_code": 3,
+                "oldest_observation_age_seconds": 10.0,
+                "completed_at": (now - timedelta(seconds=5)).isoformat(),
+            },
+        },
+    )
+    blocked = replace(
+        plan,
+        operating_reason="agile_rolling_cheap_charge",
+        desired_work_mode="No change",
+        desired_charge_power_kw=0.0,
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=0.0,
+        desired_grid_export_allowed=False,
+        desired_min_soc_percent=100.0,
+        plan_safe=False,
+        site_import_limit_exceeded=True,
+        blocked_reason="Regular cheap-period physical site-import safety veto",
+    )
+    result = asyncio.run(
+        _update(
+            rig,
+            snapshot=sample,
+            control=blocked,
+            cheap_period_confirmed=True,
+            ev_connected=True,
+        )
+    )
+    assert not result["commands_permitted"]
+    assert result["overload_charge_stop_attempted"] is fresh_floor
+    assert result["overload_charge_stop_verified"] is fresh_floor
+    if fresh_floor:
+        assert result["owned_by_kems"]
+        assert hw.calls == [("select", "select_option", "select.work_mode", "Self Use")]
+        assert floor.state == "100"
+    else:
+        assert not result["owned_by_kems"]

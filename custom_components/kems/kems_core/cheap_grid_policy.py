@@ -401,15 +401,16 @@ def native_poll_observation(snapshot: Any, field: str) -> tuple[float, float] | 
     return value, age
 
 
-def native_household_floor_verified(
+def native_min_soc_readback_verified(
     snapshot: Any,
     *,
     readback_entity_id: str,
     observed_floor: Any,
     last_write_at: str | None,
     now: datetime,
+    expected_floor: float = 10.0,
 ) -> bool:
-    """Accept an unchanged independent 10% sensor only after a fresh full poll.
+    """Accept an unchanged independent floor only after a fresh full poll.
 
     The entire acquisition window must postdate the last KEMS write. This
     is evidence for retention of an existing household state, never a
@@ -423,8 +424,9 @@ def native_household_floor_verified(
         evidence.get("source") != "foxess_modbus_1.16.0_KH_133"
         or not isinstance(floor, dict)
         or floor.get("entity_id") != readback_entity_id
-        or _finite_number(floor.get("value")) != 10.0
-        or _finite_number(observed_floor) != 10.0
+        or expected_floor not in (10.0, 100.0)
+        or _finite_number(floor.get("value")) != expected_floor
+        or _finite_number(observed_floor) != expected_floor
     ):
         return False
     age = _finite_number(evidence.get("oldest_observation_age_seconds"))
@@ -451,6 +453,53 @@ def native_household_floor_verified(
         )
     except (TypeError, ValueError, OverflowError):
         return False
+
+
+def measured_charge_shedding_candidate(
+    snapshot: Any,
+    *,
+    site_limit_kw: float | None,
+    positive_is_discharge: bool,
+    now: datetime,
+) -> bool:
+    """Prove a fresh overload while battery charging could reduce import.
+
+    This is a stop-only candidate, not evidence that the site is safe or
+    that future charging is permitted. Keep a conservative demand margin.
+    """
+    grid = _finite_number(getattr(snapshot, "grid_import_kw", None))
+    export = _finite_number(getattr(snapshot, "grid_export_kw", None))
+    limit = _finite_number(site_limit_kw)
+    captured = getattr(snapshot, "timestamp", None)
+    if not isinstance(captured, datetime) or captured.utcoffset() is None:
+        return False
+    if now.utcoffset() is None:
+        return False
+    elapsed = (now - captured).total_seconds()
+    age = physical_source_age(snapshot, "grid_import_kw")
+    battery = observed_battery_power(snapshot, max_age_seconds=30.0)
+    if (
+        limit is None
+        or limit <= 0
+        or grid is None
+        or grid <= limit + 0.001
+        or export is None
+        or not 0 <= export <= 0.05
+        or not 0 <= elapsed <= 30
+        or age is None
+        or not 0 <= age <= 30 - elapsed
+        or battery is None
+        or battery[1] + elapsed > 30
+        or abs(age - battery[1]) > 5
+        or {"grid_import_kw", "grid_export_kw", "battery_power_kw"}
+        & set(getattr(snapshot, "stale_fields", ()) or ())
+    ):
+        return False
+    signed = battery[0] if positive_is_discharge else -battery[0]
+    return bool(
+        signed < -0.25
+        and 0 <= grid + signed <= limit - EV_CHEAP_GRID_IMPORT_RESERVE_KW
+    )
 
 
 def physical_source_age(snapshot: Any, field: str) -> float | None:
