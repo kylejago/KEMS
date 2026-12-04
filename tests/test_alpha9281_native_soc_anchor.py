@@ -32,9 +32,7 @@ def test_native_poll_recovers_old_unchanged_soc_after_reload():
     assert proof.worst_case_gap_kwh < 0.1
     assert physical_energy_evidence_matches_snapshot(proof, snap, CONFIG, now=when)
     snap.native_poll_evidence = {}
-    assert not physical_energy_evidence_matches_snapshot(
-        proof, snap, CONFIG, now=when
-    )
+    assert not physical_energy_evidence_matches_snapshot(proof, snap, CONFIG, now=when)
 
 
 def test_invalid_native_poll_does_not_resurrect_old_soc():

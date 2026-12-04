@@ -26,3 +26,14 @@ promote a saved native witness. Missing/mismatched evidence fails closed.
   outstanding Happy Hour and Power Down rewards. No fabricated settlement.
 - Run full exact-head validation before merge; no automatic release from
   this development branch. No installed configuration changed.
+
+## Additional backlog work
+
+- ROI projections in active Agile mode use a rolling 14-day, energy-weighted
+  gross recorded export yield when at least three prior exporting days and
+  one kWh are available. Exclude current day and pre-commissioning dates.
+  Explicitly distinguish projection input from today's model rate and from
+  supplier settlement. Never change recorded actual ROI or dispatch.
+- Diagnostic-only decomposition of final total-discharge shortfall and
+  physical AC budget cuts. A curtailed budget is not wasted or safely
+  available energy. No new control authority or ledger edits.
