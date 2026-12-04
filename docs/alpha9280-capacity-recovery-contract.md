@@ -58,3 +58,12 @@ a typical observed reading. The 7 kW DNO export limit remains separate.
 Software changes must pass exact-head CI and post-merge publication.
 Live commissioning evidence is separate. Do not mark any outstanding
 physical or supplier gate complete based on a software change.
+
+## Development progress — 4 December
+
+- Explicit capacity profile diagnostics and regression coverage committed.
+- Native PV witness now requires all four KH_133 PV string register pairs in a complete telemetry poll, and matching bound aggregate. The ordinary CT/battery witness remains independent of optional PV availability.
+- Household rollback accepts optional independent MinSOC register proof only if the complete acquisition interval follows the last KEMS write and the bound sensor still agrees. Isolated register updates invalidate the proof.
+- Legacy EV-active charging can only be reduced using fresh aligned CT and battery power. Actual overload still vetoes charging. A controlled overload exit without relinquishing ownership is not yet qualified.
+- Earlier head passed Python 3.14 full tests and HA import smoke; Black failure corrected. The later exact head has no recorded validation runs as of review. All new code requires CI before merge.
+- Live capacity commissioning, PV/MinSOC qualification, physical EV-only routing, supplier settlement and planner optimisation remain outstanding. No configuration or hardware changes.
