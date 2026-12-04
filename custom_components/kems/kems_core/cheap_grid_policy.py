@@ -287,7 +287,7 @@ def shared_cheap_charge_kw(
             positive_is_discharge=positive_is_discharge,
         )
         return candidate if candidate is not None else 0.0
-    return limited_cheap_charge_kw(
+    legacy_charge = limited_cheap_charge_kw(
         requested_kw,
         max_charge_kw,
         site_limit_kw,
@@ -295,6 +295,43 @@ def shared_cheap_charge_kw(
         observed_grid_kw=observed_grid_kw,
         ev_active=ev_active,
         reserve_kw=reserve_kw,
+    )
+    # A legacy EV-active session can also use coherent CT and measured
+    # battery power to tighten its existing ceiling, never increase it.
+    # DC charge subtracted from AC grid import conservatively leaves
+    # conversion losses in non-charge demand. Keep the actual overload
+    # veto and do not use this correction to grant any new write authority.
+    if legacy_charge <= 0.0 or not ev_active:
+        return legacy_charge
+    grid = _finite_number(getattr(snapshot, "grid_import_kw", None))
+    grid_age = physical_source_age(snapshot, "grid_import_kw")
+    battery = observed_battery_power(snapshot, max_age_seconds=30.0)
+    if (
+        grid is None
+        or grid < 0.0
+        or abs(grid - observed_grid_kw) > 0.001
+        or grid_age is None
+        or not 0 <= grid_age <= 30.0
+        or "grid_import_kw" in (getattr(snapshot, "stale_fields", ()) or ())
+        or battery is None
+        or abs(grid_age - battery[1]) > 5.0
+    ):
+        return legacy_charge
+    signed_power = battery[0] if positive_is_discharge else -battery[0]
+    if signed_power > 0.0:
+        return legacy_charge
+    conservative_demand = max(non_charge_demand_kw, grid + signed_power)
+    return min(
+        legacy_charge,
+        limited_cheap_charge_kw(
+            requested_kw,
+            max_charge_kw,
+            site_limit_kw,
+            conservative_demand,
+            observed_grid_kw=observed_grid_kw,
+            ev_active=ev_active,
+            reserve_kw=reserve_kw,
+        ),
     )
 
 
