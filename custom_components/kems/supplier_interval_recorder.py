@@ -361,9 +361,8 @@ class SupplierIntervalRecorder:
                         continue
                     if kind == "consumption:gas":
                         attrs = state.attributes
-                        if (
-                            attrs.get("unit_of_measurement") != "kWh"
-                            or not isinstance(attrs.get("charges"), list)
+                        if attrs.get("unit_of_measurement") != "kWh" or not isinstance(
+                            attrs.get("charges"), list
                         ):
                             continue
                         source = (
@@ -423,8 +422,10 @@ class SupplierIntervalRecorder:
     def _ingest_historical_gas(self, observations, now):
         """Keep recorded gas evidence quarantined and preserve original settings."""
         changed = False
+        by_source = {}
+        by_setting = {}
         for item in observations:
-            if item.get("source") not in (
+            if not isinstance(item, dict) or item.get("source") not in (
                 "octopus_integration",
                 "octopus_estimated_gas",
             ):
@@ -433,12 +434,17 @@ class SupplierIntervalRecorder:
             if not isinstance(row, dict) or row.get("kind") != "gas":
                 continue
             source = item["source"]
-            changed |= self._ledger.ingest([row], source=source, now=now)
+            by_source.setdefault(source, []).append(row)
+            value = item.get("calorific_value")
+            audit = gas_calorific_value_diagnostic({"calorific_value": value})
+            if audit["setting_plausible_for_uk_metric_gas"] is True:
+                key = (source, audit["provider_calorific_value"])
+                by_setting.setdefault(key, []).append(row)
+        for source, rows in by_source.items():
+            changed |= self._ledger.ingest(rows, source=source, now=now)
+        for (source, value), rows in by_setting.items():
             changed |= self._ledger.ingest_gas_conversion(
-                [row],
-                source=source,
-                calorific_value=item.get("calorific_value"),
-                now=now,
+                rows, source=source, calorific_value=value, now=now
             )
         return changed
 
