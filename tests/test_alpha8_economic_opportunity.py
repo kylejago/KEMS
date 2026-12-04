@@ -16,7 +16,7 @@ FACADE = KEMS / "agile_economic_opportunity.py"
 RUNTIME = KEMS / "agile_economic_opportunity_runtime.py"
 DASHBOARD_RUNTIME = KEMS / "dashboard_economic_opportunity_runtime.py"
 HISTORICAL_RUNTIME = LEGACY_RUNTIME / "agile_alpha740_opportunity_guard.py"
-HISTORICAL_DASHBOARD = KEMS / "dashboard_alpha740_agile_primary.py"
+HISTORICAL_DASHBOARD = LEGACY_RUNTIME / "dashboard_alpha740_agile_primary.py"
 
 
 def _compat_specs() -> list[tuple[str, str]]:

@@ -77,7 +77,7 @@ def test_alpha736_panel_selector_matches_two_display_faces() -> None:
 
 def test_alpha736_dashboard_repairs_missing_compare_values_and_adds_finance() -> None:
     """Compare must use real period data and expose winner/ROI history."""
-    source = (KEMS / "dashboard_alpha736_finance.py").read_text(encoding="utf-8")
+    source = (LEGACY_RUNTIME / "dashboard_alpha736_finance.py").read_text(encoding="utf-8")
     ast.parse(source)
     assert "sensor.kems_today_energy_summary" in source
     assert "import_cost_pence" in source

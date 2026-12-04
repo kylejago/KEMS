@@ -25,3 +25,6 @@ owners. Keep historical behavioural and source-parity assertions.
 - `agile_alpha742_live_graph_telemetry.py` → canonical `agile_live_graph_runtime.py`
 - `agile_alpha743_event_priority.py` → canonical `agile_event_priority_runtime.py`
 - `agile_dashboard_yaml_guard.py` → canonical `agile_live_scenario_yaml_guard_runtime.py`
+- `dashboard_alpha736_finance.py` → canonical `dashboard_product_finance_runtime.py`
+- `dashboard_alpha740_agile_primary.py` → canonical `dashboard_economic_opportunity_runtime.py`
+- `dashboard_alpha741_partial_publication.py` → canonical `dashboard_price_publication_runtime.py`
