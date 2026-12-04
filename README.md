@@ -5,9 +5,9 @@ grid electricity, smart tariffs and EV charging. It combines physical energy
 monitoring, forecast-aware optimisation, commissioned FoxESS control and
 long-term financial reporting.
 
-**Release candidate:** `0.9.0-alpha9.279` (2 December 2026). The latest
-reviewed installed baseline is Alpha9.268; the new control transitions, native
-outage protection and replay changes require installed-system qualification. A candidate, release tag or successful CI run does not establish
+**Release candidate:** `0.9.0-alpha9.280` (4 December 2026). The latest
+reviewed installed baseline is Alpha9.279; the new overload recovery, native
+MinSOC/PV evidence and charge bounds require installed-system qualification. A candidate, release tag or successful CI run does not establish
 installation or hardware validation. Check current Home Assistant diagnostics.
 
 [Start here / installation and operating guide](START_HERE.md) ·
@@ -23,8 +23,10 @@ installation or hardware validation. Check current Home Assistant diagnostics.
 - **Confirmed regular overnight cheap import:** 23:30–05:30 on the reference
   tariff; whole-home grid supply with battery discharge held, independently
   of EV connection. EV activity constrains battery charging (5 kW cap when
-  charging on the reference site); retain the configured 14.5 kW site-import
-  ceiling and all physical safety vetoes. Alpha9.269 shares the verified cheap-period hold and rechecks the exact
+  charging on the legacy profile, tightened by coherent measured demand).
+  The configured 14.5 kW site-import ceiling is unchanged; a higher declared
+  ceiling requires separate electrical approval and explicit configuration.
+  All physical safety vetoes remain active. Alpha9.269 shares the verified cheap-period hold and rechecks the exact
   regular cheap-window end. The new handover timing requires live qualification.
 - **Ohme EV protection:** measured charger activity supports battery hold.
   Ohme charging alone does not confirm a discounted whole-home tariff.

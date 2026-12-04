@@ -33,6 +33,8 @@ from .foxess_modbus_contract import (
     foxess_modbus_version_is_reviewed,
 )
 from .kems_core.cheap_grid_policy import (
+    measured_charge_shedding_candidate,
+    native_min_soc_readback_verified,
     native_poll_observation,
     regular_cheap_window_expired,
 )
@@ -1334,12 +1336,26 @@ class FoxESSControlBackend:
         )
         for label, state in (("ev_status", status), ("independent_floor", floor)):
             reported = getattr(state, "last_reported", None)
-            if not (
+            if (
                 isinstance(reported, datetime)
                 and reported.utcoffset() is not None
                 and 0 <= (now - reported).total_seconds() <= 60
             ):
-                return reject(f"{label}_report_stale")
+                continue
+            if (
+                label == "independent_floor"
+                and floor is not None
+                and floor.attributes.get("unit_of_measurement") == "%"
+                and native_min_soc_readback_verified(
+                    snapshot,
+                    readback_entity_id=floor_id,
+                    observed_floor=floor.state,
+                    last_write_at=self._last_write_at,
+                    now=now,
+                )
+            ):
+                continue
+            return reject(f"{label}_report_stale")
         if not (
             mode is not None
             and mode.state == "Self Use"
@@ -2515,6 +2531,110 @@ class FoxESSControlBackend:
             <= coordinator.settings.control.max_discharge_kw
         )
         active_policy_handoff_verified = False
+        overload_charge_stop_attempted = False
+        overload_charge_stop_mode_acknowledged = False
+        # An actual overload veto remains active. The only exceptional
+        # operation is stopping an already-owned Force Charge while keeping
+        # the independently proven overnight 100% floor unchanged.
+        overload_stop_at = datetime.now(UTC)
+        overload_floor = (
+            self._hass.states.get(independent_floor_entity)
+            if independent_floor_entity
+            else None
+        )
+        overload_floor_reported = getattr(overload_floor, "last_reported", None)
+        overload_floor_fresh = bool(
+            overload_floor is not None
+            and _number(overload_floor.state) == 100.0
+            and overload_floor.attributes.get("unit_of_measurement") == "%"
+            and (
+                (
+                    isinstance(overload_floor_reported, datetime)
+                    and overload_floor_reported.utcoffset() is not None
+                    and 0
+                    <= (overload_stop_at - overload_floor_reported).total_seconds()
+                    <= 60
+                )
+                or native_min_soc_readback_verified(
+                    snapshot,
+                    readback_entity_id=independent_floor_entity,
+                    observed_floor=overload_floor.state,
+                    last_write_at=self._last_write_at,
+                    now=overload_stop_at,
+                    expected_floor=100.0,
+                )
+            )
+        )
+        overload_mode_entity = self._entity_id(entities, "work_mode")
+        overload_mode_state = (
+            self._hass.states.get(overload_mode_entity)
+            if overload_mode_entity
+            else None
+        )
+        overload_stop_candidate = bool(
+            not decision.commands_permitted
+            and decision.reason == "Current KEMS control plan is not fresh and safe"
+            and self._owned
+            and self._last_applied_action == "force_charge"
+            and self._last_verified_min_soc_on_grid == 100.0
+            and observed_min_soc == 100.0
+            and overload_floor_fresh
+            and overload_mode_state is not None
+            and overload_mode_state.state == "Force Charge"
+            and (entities.get("work_mode") or {}).get("normalised_observation")
+            == "Force Charge"
+            and binding_ready
+            and version_matches
+            and technical_ready
+            and control.data_fresh
+            and control.preflight_total > 0
+            and control.preflight_passed == control.preflight_total
+            and control.operating_mode == "control"
+            and coordinator.settings.control.control_enabled
+            and coordinator.settings.control.commissioned
+            and not coordinator.settings.control.emergency_stop
+            and not control.island_mode_active
+            and control.grid_available
+            and not control.eps_critical
+            and not control.alpha969_routing_shadow_only
+            and not physical_grid_dispatch_blocked(snapshot)
+            and native_grid_recovery_verified(snapshot, now=overload_stop_at)
+            and control.site_import_limit_exceeded
+            and control.operating_reason
+            in {
+                "awaiting_export_tariff_charge",
+                "confirmed_cheap_charge",
+                "agile_rolling_cheap_charge",
+            }
+            and control.desired_work_mode == "No change"
+            and control.blocked_reason
+            == "Regular cheap-period physical site-import safety veto"
+            and control.desired_charge_power_kw == 0.0
+            and not control.desired_grid_export_allowed
+            and control.desired_battery_export_power_kw == 0.0
+            and cheap_period_confirmed
+            and snapshot.cheap_period_confirmed
+            and snapshot.off_peak is True
+            and isinstance(snapshot.offpeak_end, datetime)
+            and snapshot.offpeak_end.utcoffset() is not None
+            and snapshot.offpeak_end > overload_stop_at + timedelta(seconds=30)
+            and not snapshot.tariff_stale_fields
+            and not snapshot.saving_session_active
+            and not happy_hour_charge_authorised
+            and not happy_hour_house_grid_hold_authorised
+            and not power_down_export_authorised
+            and not commissioning_export_test
+            and not force_restore
+            and not self._commissioning_restore_pending
+            and measured_charge_shedding_candidate(
+                snapshot,
+                site_limit_kw=coordinator.settings.control.site_import_limit_kw,
+                positive_is_discharge=(
+                    coordinator.settings.control.battery_power_positive_is_discharge
+                ),
+                now=overload_stop_at,
+            )
+        )
 
         if paid_activation_baseline_blocked:
             self._last_write_result = (
@@ -2655,6 +2775,43 @@ class FoxESSControlBackend:
                 action="release",
                 reason=reason,
                 min_soc_on_grid_percent=decision.min_soc_on_grid_percent,
+            )
+        elif overload_stop_candidate:
+            overload_charge_stop_attempted = True
+            # Use the reviewed mode writer, never an import-limit or floor
+            # write. Do not grant normal dispatch authority or resume Ohme.
+            stopped = bool(
+                not regular_window_expired()
+                and await self._async_select(overload_mode_entity, "Self Use", writes)
+                and await self._async_wait_state(overload_mode_entity, "Self Use")
+            )
+            floor_after = self._hass.states.get(independent_floor_entity)
+            overload_charge_stop_mode_acknowledged = bool(
+                stopped
+                and floor_after is not None
+                and _number(floor_after.state) == 100.0
+            )
+            if overload_charge_stop_mode_acknowledged:
+                self._last_applied_action = "self_use"
+                applied = True
+                reason = (
+                    "Site import overload: Self Use acknowledged, retained "
+                    "100% overnight floor; fresh physical scan required"
+                )
+                self._last_write_result = reason
+                await self._async_save()
+            else:
+                # Unverified stop must retain the original safe release path.
+                applied = await self._async_restore(entities, writes)
+                reason = "Site import overload: stop-only transition not verified"
+            decision = FoxESSControlDecision(
+                backend_available=decision.backend_available,
+                commands_permitted=False,
+                action=(
+                    "none" if overload_charge_stop_mode_acknowledged else "release"
+                ),
+                reason=reason,
+                min_soc_on_grid_percent=100.0,
             )
         elif not decision.commands_permitted:
             if self._owned:
@@ -3476,6 +3633,7 @@ class FoxESSControlBackend:
                 or paid_idle_protection_retained
                 or frozen_paid_idle_floor is not None
                 or frozen_operational_rollback
+                or overload_charge_stop_attempted
                 or not control.grid_available
                 or control.island_mode_active
                 or bool(coordinator.settings.control.emergency_stop)
@@ -3534,6 +3692,11 @@ class FoxESSControlBackend:
                 else None
             ),
             "regular_overnight_hold_frozen": frozen_regular_overnight,
+            "overload_charge_stop_attempted": overload_charge_stop_attempted,
+            "overload_charge_stop_mode_acknowledged": (
+                overload_charge_stop_mode_acknowledged
+            ),
+            "overload_charge_stop_physical_delivery_verified": False,
             "scope": "alpha9.83_bounded_control_with_export_commissioning",
             "reviewed_foxess_modbus_version": FOXESS_MODBUS_REVIEWED_VERSION,
             "reviewed_foxess_modbus_versions": list(FOXESS_MODBUS_REVIEWED_VERSIONS),

@@ -113,6 +113,11 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
         31022: -7000,
         31024: 86,
         31027: 4,
+        41011: 10,
+        (39280, 39279): 0,
+        (39282, 39281): 0,
+        (39284, 39283): 0,
+        (39286, 39285): 0,
         37002: 1,
         (39169, 39168): -9000,
     }
@@ -129,6 +134,9 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
             "grid_export_kw": 0.0,
         }.items()
     }
+    states[entities.solar_power_kw] = SimpleNamespace(
+        state="0", attributes={"unit_of_measurement": "kW"}
+    )
     controller_type = type(
         "ModbusController",
         (),
@@ -160,7 +168,24 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
         data={"foxess_modbus": {"entry": {"controllers": [native]}}},
         states=SimpleNamespace(get=states.get),
     )
-    registry = SimpleNamespace(async_get=entries.get)
+    entries["sensor.min_soc_on_grid"] = SimpleNamespace(
+        device_id="device",
+        config_entry_id="entry",
+        platform="foxess_modbus",
+        unique_id="foxess_modbus_kh7_min_soc_on_grid",
+    )
+    states["sensor.min_soc_on_grid"] = SimpleNamespace(
+        state="10", attributes={"unit_of_measurement": "%"}
+    )
+    registry = SimpleNamespace(
+        async_get=entries.get,
+        async_get_entity_id=lambda domain, platform, unique_id: (
+            "sensor.min_soc_on_grid"
+            if (domain, platform, unique_id)
+            == ("sensor", "foxess_modbus", "foxess_modbus_kh7_min_soc_on_grid")
+            else None
+        ),
+    )
     witness = module.FoxESSNativePollWitness(hass, entities, "1.16.0")
     assert not witness.observe(base, registry)
     assert witness in native.listeners
@@ -168,10 +193,29 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
     witness.update_callback(set(module._REQUIRED_REGISTERS))
     next_poll = base + timedelta(seconds=10)
     clock.now = lambda tz: next_poll
-    witness.update_callback(set(module._REQUIRED_REGISTERS))
+    witness.update_callback(
+        set(module._REQUIRED_REGISTERS | module._PV_REGISTERS) | {41011}
+    )
     proof = witness.observe(next_poll, registry)
     assert proof["oldest_observation_age_seconds"] == 10.0
     assert proof["values"]["battery_power_kw"] == -7.0
+    assert proof["independent_min_soc_on_grid"] == {
+        "entity_id": "sensor.min_soc_on_grid",
+        "value": 10.0,
+    }
+    states["sensor.min_soc_on_grid"].state = "100"
+    assert "independent_min_soc_on_grid" not in witness.observe(next_poll, registry)
+    states["sensor.min_soc_on_grid"].state = "10"
+    entries["sensor.min_soc_on_grid"].device_id = "other"
+    assert "independent_min_soc_on_grid" not in witness.observe(next_poll, registry)
+    entries["sensor.min_soc_on_grid"].device_id = "device"
+    assert proof["values"]["solar_power_kw"] == 0.0
+    states[entities.solar_power_kw].state = "0.1"
+    assert "solar_power_kw" not in witness.observe(next_poll, registry)["values"]
+    states[entities.solar_power_kw].state = "0"
+    witness.update_callback({41011})
+    assert "independent_min_soc_on_grid" not in witness.observe(next_poll, registry)
+    assert witness.observe(next_poll, registry)["values"]["battery_power_kw"] == -7.0
     # Independent grid proof does not need an available battery BMS.
     raw[37002] = 2
     transitions = []
@@ -225,3 +269,41 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
     unsupported = module.FoxESSNativePollWitness(hass, entities, "1.17.0")
     assert not unsupported.observe(expired, registry)
     assert not new.listeners
+
+
+def test_optional_native_pv_requires_all_four_string_registers(monkeypatch):
+    module = _witness_module()
+    base = datetime(2026, 12, 4, tzinfo=UTC)
+    clock = SimpleNamespace(now=lambda tz: base)
+    monkeypatch.setattr(module, "datetime", clock)
+    raw = {
+        31016: 2000,
+        31022: -7000,
+        31024: 86,
+        37002: 1,
+        (39169, 39168): -9000,
+        (39280, 39279): 1234,
+        (39282, 39281): 567,
+        (39284, 39283): -10,
+        (39286, 39285): 0,
+    }
+    witness = module.FoxESSNativePollWitness(None, None, "1.16.0")
+    witness._controller = SimpleNamespace(
+        read=lambda address, signed: raw[
+            tuple(address) if isinstance(address, list) else address
+        ]
+    )
+    full = set(module._REQUIRED_REGISTERS | module._PV_REGISTERS)
+    witness.update_callback(full)
+    clock.now = lambda tz: base + timedelta(seconds=10)
+    witness.update_callback(full)
+    assert abs(witness._values["solar_power_kw"] - 1.8) < 0.000001
+    clock.now = lambda tz: base + timedelta(seconds=20)
+    witness.update_callback(full - {39285})
+    assert "solar_power_kw" not in witness._values
+    assert witness._values["grid_import_kw"] == 9.0
+    clock.now = lambda tz: base + timedelta(seconds=30)
+    raw[(39286, 39285)] = None
+    witness.update_callback(full)
+    assert "solar_power_kw" not in witness._values
+    assert witness._values["battery_power_kw"] == -7.0

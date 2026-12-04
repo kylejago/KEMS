@@ -14,12 +14,19 @@ from .commissioning import (
     build_commissioning_snapshot,
     commissioning_operator_state,
 )
+from .const import (
+    CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT,
+    CONF_APPROVED_EV_MAX_CHARGE,
+    CONF_SITE_IMPORT_LIMIT,
+    DEFAULT_OPTIONS,
+)
 from .coordinator import KEMSCoordinator
 from .foxess_command_shadow import build_foxess_command_shadow_snapshot
 from .foxess_modbus_contract import foxess_modbus_contract_snapshot
 from .happy_hour_accounting_diagnostics import build_happy_hour_accounting_audit
 from .happy_hour_auto_join import happy_hour_auto_join_state
 from .kems_core.agile_plan_budget_reconciliation import reconcile_agile_budget
+from .kems_core.cheap_grid_policy import site_capacity_profile_diagnostic
 from .kems_core.diagnostic_evidence import (
     actual_export_evidence,
     agile_current_export_execution_observation,
@@ -260,6 +267,20 @@ async def async_get_config_entry_diagnostics(
             "minor_version": entry.minor_version,
         },
         "configured_entities": configured,
+        "site_capacity_profile": site_capacity_profile_diagnostic(
+            entry.options.get(
+                CONF_SITE_IMPORT_LIMIT, DEFAULT_OPTIONS[CONF_SITE_IMPORT_LIMIT]
+            ),
+            entry.options.get(
+                CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT,
+                DEFAULT_OPTIONS[CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT],
+            ),
+            entry.options.get(
+                CONF_APPROVED_EV_MAX_CHARGE,
+                DEFAULT_OPTIONS[CONF_APPROVED_EV_MAX_CHARGE],
+            ),
+            active_limit_kw=coordinator.settings.control.site_import_limit_kw,
+        ),
         "ohme_charge_plan_observer": coordinator._ohme_charge_plan.status,
         "ohme_extra_slot_policy": extra_slot_policy,
         "octopus_source_consolidation": {

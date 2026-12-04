@@ -8,6 +8,7 @@ from kems_core.cheap_grid_policy import (
     limited_cheap_charge_kw,
     qualified_dynamic_ev_charge_kw,
     shared_cheap_charge_kw,
+    site_capacity_profile_diagnostic,
 )
 from kems_core.ev_grid_guard import regular_overnight_grid_supply
 from kems_core.models import ControlConfig, ControlState, Snapshot
@@ -275,3 +276,77 @@ def test_regular_overnight_charge_with_inverted_battery_sign():
     state = regular_overnight_grid_supply(snapshot, _regular_plan(), config)
     assert state.desired_charge_power_kw == 7.0
     assert state.desired_min_soc_percent == 100.0
+
+
+@pytest.mark.parametrize(
+    "requested,approved,ev_max,active,status",
+    [
+        (14.5, 0.0, 0.0, 14.5, "legacy_or_lower_limit_selected"),
+        (18.4, 0.0, 0.0, 14.5, "higher_capacity_approval_incomplete"),
+        (18.4, 18.4, 0.0, 14.5, "higher_capacity_approval_incomplete"),
+        (18.4, 18.4, 7.7, 18.4, "higher_capacity_profile_selected"),
+        (18.4, 18.4, 7.7, 14.5, "effective_limit_mismatch"),
+        (0.0, 0.0, 0.0, None, "not_configured"),
+    ],
+)
+def test_capacity_profile_reports_configuration_without_claiming_electrical_proof(
+    requested, approved, ev_max, active, status
+):
+    result = site_capacity_profile_diagnostic(
+        requested, approved, ev_max, active_limit_kw=active
+    )
+    assert result["status"] == status
+    assert result["effective_site_import_limit_kw"] == active
+    assert result["independent_electrical_capacity_verified_by_kems"] is False
+    assert result["hardware_write_authorised"] is False
+
+
+@pytest.mark.parametrize(
+    "changes,expected",
+    [
+        ({}, 4.45),
+        ({"battery_power_kw": -6.0}, 5.0),
+        ({"battery_power_kw": 4.8}, 5.0),
+        ({"source_age_seconds": {}}, 5.0),
+        ({"stale_fields": ("grid_import_kw",)}, 5.0),
+        ({"grid_import_kw": 13.0}, 5.0),
+        (
+            {
+                "source_age_seconds": {
+                    "grid_import_kw": 5.0,
+                    "battery_power_kw": 20.0,
+                }
+            },
+            5.0,
+        ),
+    ],
+)
+def test_legacy_ev_charge_uses_coherent_ct_only_to_tighten_ceiling(changes, expected):
+    sample = _snapshot(**{"battery_power_kw": -4.8, **changes})
+    assert shared_cheap_charge_kw(
+        sample,
+        requested_kw=7.0,
+        max_charge_kw=7.0,
+        site_limit_kw=14.5,
+        non_charge_demand_kw=8.7,
+        observed_grid_kw=14.1,
+        ev_active=True,
+        reserve_kw=0.75,
+    ) == pytest.approx(expected)
+
+
+def test_legacy_ev_ct_tightening_never_waives_overload_veto():
+    sample = _snapshot(grid_import_kw=14.856, battery_power_kw=-4.814)
+    assert (
+        shared_cheap_charge_kw(
+            sample,
+            requested_kw=7.0,
+            max_charge_kw=7.0,
+            site_limit_kw=14.5,
+            non_charge_demand_kw=9.983,
+            observed_grid_kw=14.856,
+            ev_active=True,
+            reserve_kw=0.75,
+        )
+        == 0.0
+    )

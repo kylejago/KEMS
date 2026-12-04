@@ -21,6 +21,10 @@ _SOURCE = "foxess_modbus_1.16.0_KH_133"
 _REQUIRED_REGISTERS = frozenset({31016, 31022, 31024, 37002, 39168, 39169})
 # Independent read-only cohort; battery/BMS availability is not required.
 _GRID_REGISTERS = frozenset({31016, 31027, 39168, 39169})
+# v1.16.0 KH_133 pv_power_now sums four signed 32-bit PV string
+# sensors, individually scaled, rounded and clamped at zero.
+_PV_WORDS = ((39280, 39279), (39282, 39281), (39284, 39283), (39286, 39285))
+_PV_REGISTERS = frozenset(word for pair in _PV_WORDS for word in pair)
 _NATIVE_KEYS = {
     "house_load_kw": "load_power",
     "battery_power_kw": "invbatpower",
@@ -47,6 +51,7 @@ class FoxESSNativePollWitness:
         self._oldest_at: datetime | None = None
         self._completed_at: datetime | None = None
         self._values: dict[str, float] = {}
+        self._floor_value: float | None = None
         self._grid_previous_at: datetime | None = None
         self._grid_oldest_at: datetime | None = None
         self._grid_completed_at: datetime | None = None
@@ -76,6 +81,7 @@ class FoxESSNativePollWitness:
         self._oldest_at = None
         self._completed_at = None
         self._values = {}
+        self._floor_value = None
 
     def close(self) -> None:
         controller, self._controller = self._controller, None
@@ -244,6 +250,11 @@ class FoxESSNativePollWitness:
             ):
                 self._clear()
             if self._controller is None or not changed_addresses >= _REQUIRED_REGISTERS:
+                # A standalone register update can be a write, not a poll.
+                # Invalidate earlier floor proof immediately, even for a
+                # command originating outside KEMS.
+                if 41011 in changed_addresses:
+                    self._floor_value = None
                 return
             read = self._controller.read
             soc = read(31024, signed=False)
@@ -270,6 +281,7 @@ class FoxESSNativePollWitness:
             self._oldest_at = None
             self._completed_at = None
             self._values = {}
+            self._floor_value = None
             # Read acquisition is sequential, not atomic. A previous full
             # callback bounds the oldest possible read of this next poll.
             if previous is None or not 0 < (now - previous).total_seconds() <= 30:
@@ -283,6 +295,27 @@ class FoxESSNativePollWitness:
                 "grid_import_kw": max(-grid, 0) / 1000.0,
                 "grid_export_kw": max(grid, 0) / 1000.0,
             }
+            # Register 41011 is the reviewed KH_133 on-grid MinSOC
+            # register. Only the complete telemetry poll, never an isolated
+            # number-write callback, can establish this optional evidence.
+            if 41011 in changed_addresses:
+                with suppress(Exception):
+                    floor = read(41011, signed=False)
+                    if floor is not None and 0 <= floor <= 100:
+                        self._floor_value = float(floor)
+            # Optional read-only proof; missing PV words must not invalidate
+            # the existing battery/CT witness or request any new reads.
+            if changed_addresses >= _PV_REGISTERS:
+                try:
+                    strings = [read(list(pair), signed=True) for pair in _PV_WORDS]
+                    if all(
+                        value is not None and abs(value) <= 100000 for value in strings
+                    ):
+                        self._values["solar_power_kw"] = sum(
+                            max(round(value / 1000.0, 2), 0.0) for value in strings
+                        )
+                except Exception:
+                    pass
         except Exception:
             self._clear()
 
@@ -314,8 +347,25 @@ class FoxESSNativePollWitness:
             # Native entity availability and matching values are also needed.
             # Do not promote a disconnected BMS, a changed mapping, or a
             # filtered/lagging HA value which disagrees with the physical poll.
+            values = dict(self._values)
             for key, value in self._values.items():
                 state = self._hass.states.get(getattr(self._entities, key))
+                if key == "solar_power_kw":
+                    # Optional PV evidence must match the bound aggregate.
+                    # A missing or mismatched aggregate does not discard the
+                    # independent CT/battery evidence.
+                    try:
+                        unit = state.attributes.get("unit_of_measurement")
+                        actual = float(state.state)
+                        if unit == "W":
+                            actual /= 1000.0
+                        elif unit != "kW":
+                            raise ValueError("Unexpected PV unit")
+                        if not isfinite(actual) or abs(actual - value) > 0.05:
+                            raise ValueError("PV aggregate disagrees")
+                    except (AttributeError, TypeError, ValueError):
+                        values.pop(key)
+                    continue
                 if state is None:
                     return {}
                 unit = state.attributes.get("unit_of_measurement")
@@ -332,11 +382,39 @@ class FoxESSNativePollWitness:
                         return {}
                 if not isfinite(actual):
                     return {}
-            return {
+            result = {
                 "source": _SOURCE,
                 "oldest_observation_age_seconds": round(age, 3),
                 "completed_at": self._completed_at.isoformat(),
-                "values": dict(self._values),
+                "values": values,
             }
+            if self._floor_value is not None:
+                # Resolve the independent sensor, not the number entity.
+                # Optional evidence cannot invalidate the core witness.
+                with suppress(Exception):
+                    prefix = self._controller.inverter_details["unique_id_prefix"]
+                    unique_id = (
+                        "foxess_modbus_"
+                        + (prefix + "_" if prefix else "")
+                        + "min_soc_on_grid"
+                    )
+                    entity_id = registry.async_get_entity_id(
+                        "sensor", "foxess_modbus", unique_id
+                    )
+                    item = registry.async_get(entity_id)
+                    state = self._hass.states.get(entity_id)
+                    if (
+                        isinstance(entity_id, str)
+                        and entity_id.startswith("sensor.")
+                        and self.matches_device(item)
+                        and item.unique_id == unique_id
+                        and state.attributes.get("unit_of_measurement") == "%"
+                        and float(state.state) == self._floor_value
+                    ):
+                        result["independent_min_soc_on_grid"] = {
+                            "entity_id": entity_id,
+                            "value": self._floor_value,
+                        }
+            return result
         except Exception:
             return {}

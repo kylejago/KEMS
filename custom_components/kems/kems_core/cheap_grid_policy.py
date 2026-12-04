@@ -41,6 +41,49 @@ def effective_site_import_limit_kw(
     return LEGACY_SITE_IMPORT_CEILING_KW
 
 
+def site_capacity_profile_diagnostic(
+    configured_kw: Any,
+    approved_site_limit_kw: Any,
+    approved_ev_max_kw: Any,
+    *,
+    active_limit_kw: Any,
+) -> dict[str, Any]:
+    """Distinguish requested, declared-approved and effective power limits.
+
+    A configuration declaration is not independent electrical commissioning.
+    This reporting helper never changes settings or enables a charge request.
+    """
+    requested = _finite_number(configured_kw)
+    approved = _finite_number(approved_site_limit_kw)
+    ev_max = _finite_number(approved_ev_max_kw)
+    active = _finite_number(active_limit_kw)
+    expected = (
+        effective_site_import_limit_kw(requested, approved or 0.0, ev_max or 0.0)
+        if requested is not None
+        else None
+    )
+    if requested is None or requested <= 0.0:
+        status = "not_configured"
+    elif active != expected:
+        status = "effective_limit_mismatch"
+    elif requested <= LEGACY_SITE_IMPORT_CEILING_KW:
+        status = "legacy_or_lower_limit_selected"
+    elif expected != requested:
+        status = "higher_capacity_approval_incomplete"
+    else:
+        status = "higher_capacity_profile_selected"
+    return {
+        "requested_site_import_limit_kw": requested,
+        "declared_approved_site_import_limit_kw": approved,
+        "declared_approved_ev_max_charge_kw": ev_max,
+        "effective_site_import_limit_kw": active,
+        "expected_effective_site_import_limit_kw": expected,
+        "status": status,
+        "independent_electrical_capacity_verified_by_kems": False,
+        "hardware_write_authorised": False,
+    }
+
+
 def regular_cheap_window_expired(snapshot: Any, *, now: datetime) -> bool:
     """Reject an elapsed resolved regular window, not an Intelligent extra.
 
@@ -244,7 +287,7 @@ def shared_cheap_charge_kw(
             positive_is_discharge=positive_is_discharge,
         )
         return candidate if candidate is not None else 0.0
-    return limited_cheap_charge_kw(
+    legacy_charge = limited_cheap_charge_kw(
         requested_kw,
         max_charge_kw,
         site_limit_kw,
@@ -252,6 +295,43 @@ def shared_cheap_charge_kw(
         observed_grid_kw=observed_grid_kw,
         ev_active=ev_active,
         reserve_kw=reserve_kw,
+    )
+    # A legacy EV-active session can also use coherent CT and measured
+    # battery power to tighten its existing ceiling, never increase it.
+    # DC charge subtracted from AC grid import conservatively leaves
+    # conversion losses in non-charge demand. Keep the actual overload
+    # veto and do not use this correction to grant any new write authority.
+    if legacy_charge <= 0.0 or not ev_active:
+        return legacy_charge
+    grid = _finite_number(getattr(snapshot, "grid_import_kw", None))
+    grid_age = physical_source_age(snapshot, "grid_import_kw")
+    battery = observed_battery_power(snapshot, max_age_seconds=30.0)
+    if (
+        grid is None
+        or grid < 0.0
+        or abs(grid - observed_grid_kw) > 0.001
+        or grid_age is None
+        or not 0 <= grid_age <= 30.0
+        or "grid_import_kw" in (getattr(snapshot, "stale_fields", ()) or ())
+        or battery is None
+        or abs(grid_age - battery[1]) > 5.0
+    ):
+        return legacy_charge
+    signed_power = battery[0] if positive_is_discharge else -battery[0]
+    if signed_power > 0.0:
+        return legacy_charge
+    conservative_demand = max(non_charge_demand_kw, grid + signed_power)
+    return min(
+        legacy_charge,
+        limited_cheap_charge_kw(
+            requested_kw,
+            max_charge_kw,
+            site_limit_kw,
+            conservative_demand,
+            observed_grid_kw=observed_grid_kw,
+            ev_active=ev_active,
+            reserve_kw=reserve_kw,
+        ),
     )
 
 
@@ -319,6 +399,106 @@ def native_poll_observation(snapshot: Any, field: str) -> tuple[float, float] | 
     ):
         return None
     return value, age
+
+
+def native_min_soc_readback_verified(
+    snapshot: Any,
+    *,
+    readback_entity_id: str,
+    observed_floor: Any,
+    last_write_at: str | None,
+    now: datetime,
+    expected_floor: float = 10.0,
+) -> bool:
+    """Accept an unchanged independent floor only after a fresh full poll.
+
+    The entire acquisition window must postdate the last KEMS write. This
+    is evidence for retention of an existing household or cheap-period
+    hold, never permission to lower a floor, discharge or ignore a veto.
+    """
+    evidence = getattr(snapshot, "native_poll_evidence", None)
+    if not isinstance(evidence, dict):
+        return False
+    floor = evidence.get("independent_min_soc_on_grid")
+    if (
+        evidence.get("source") != "foxess_modbus_1.16.0_KH_133"
+        or not isinstance(floor, dict)
+        or floor.get("entity_id") != readback_entity_id
+        or expected_floor not in (10.0, 100.0)
+        or _finite_number(floor.get("value")) != expected_floor
+        or _finite_number(observed_floor) != expected_floor
+    ):
+        return False
+    age = _finite_number(evidence.get("oldest_observation_age_seconds"))
+    timestamp = getattr(snapshot, "timestamp", None)
+    try:
+        completed = datetime.fromisoformat(evidence.get("completed_at", ""))
+        written = datetime.fromisoformat(last_write_at or "")
+        if (
+            age is None
+            or not 0 <= age <= 60
+            or not isinstance(timestamp, datetime)
+            or any(
+                value.utcoffset() is None
+                for value in (timestamp, completed, written, now)
+            )
+        ):
+            return False
+        elapsed = (now - timestamp).total_seconds()
+        return bool(
+            elapsed >= 0
+            and age + elapsed <= 60
+            and 0 <= (timestamp - completed).total_seconds() <= age + 0.001
+            and (timestamp - written).total_seconds() > age
+        )
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def measured_charge_shedding_candidate(
+    snapshot: Any,
+    *,
+    site_limit_kw: float | None,
+    positive_is_discharge: bool,
+    now: datetime,
+) -> bool:
+    """Prove a fresh overload while battery charging could reduce import.
+
+    This is a stop-only candidate, not evidence that the site is safe or
+    that future charging is permitted. Keep a conservative demand margin.
+    """
+    grid = _finite_number(getattr(snapshot, "grid_import_kw", None))
+    export = _finite_number(getattr(snapshot, "grid_export_kw", None))
+    limit = _finite_number(site_limit_kw)
+    captured = getattr(snapshot, "timestamp", None)
+    if not isinstance(captured, datetime) or captured.utcoffset() is None:
+        return False
+    if now.utcoffset() is None:
+        return False
+    elapsed = (now - captured).total_seconds()
+    age = physical_source_age(snapshot, "grid_import_kw")
+    battery = observed_battery_power(snapshot, max_age_seconds=30.0)
+    if (
+        limit is None
+        or limit <= 0
+        or grid is None
+        or grid <= limit + 0.001
+        or export is None
+        or not 0 <= export <= 0.05
+        or not 0 <= elapsed <= 30
+        or age is None
+        or not 0 <= age <= 30 - elapsed
+        or battery is None
+        or battery[1] + elapsed > 30
+        or abs(age - battery[1]) > 5
+        or {"grid_import_kw", "grid_export_kw", "battery_power_kw"}
+        & set(getattr(snapshot, "stale_fields", ()) or ())
+    ):
+        return False
+    signed = battery[0] if positive_is_discharge else -battery[0]
+    return bool(
+        signed < -0.25 and 0 <= grid + signed <= limit - EV_CHEAP_GRID_IMPORT_RESERVE_KW
+    )
 
 
 def physical_source_age(snapshot: Any, field: str) -> float | None:

@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.280
+
+- Expose requested, declared-approved and effective site capacity separately. Preserve existing settings, independent electrical qualification, 14.5 kW legacy ceiling and 7 kW DNO export limit.
+- Tighten legacy EV-active charging against coherent measured CT and battery power without increasing the 5 kW cap. Add a narrowly qualified stop-only recovery for an already-owned regular overnight Force Charge during a measured site overload: preserve the independently proven 100% floor, keep the overload veto, do not resume charging or claim physical delivery from mode acknowledgement. Existing fallback remains when recovery proof is absent.
+- Extend the reviewed KH_133 native poll witness with optional complete four-string PV and independent MinSOC evidence. Require matching bound sensor readback and fresh post-write poll for retaining the 10% household state, invalidating floor evidence on isolated register updates. Align both read-only EV routing audit layers with matching native proof; no new EV-only hardware dispatch.
+- Software release scope only: live import-capacity commissioning, recovery delivery and MinSOC/PV qualification, physical EV-only routing, supplier settlement and historical performance remain outstanding.
+
 ## 0.9.0-alpha9.279
 
 - Preserve historical household rollback evidence separately from current authority; explain requalification failures, accept matching reviewed native CT evidence and bounded incidental Self Use export. Retain protective external fallback and hardware safety gates.

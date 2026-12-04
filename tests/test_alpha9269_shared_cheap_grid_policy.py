@@ -10,6 +10,7 @@ from kems_core.cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
     bounded_reward_charge_kw,
     limited_cheap_charge_kw,
+    measured_charge_shedding_candidate,
     observed_battery_power,
     regular_cheap_window_expired,
 )
@@ -235,4 +236,51 @@ def test_expiry_guard_surrounds_force_charge_services_and_resume():
     assert "and not regular_cheap_window_expired(snapshot" in backend
     assert 'if foxess_control.get("regular_cheap_window_expired") is True:' in (
         coordinator
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides,limit,positive,expected",
+    [
+        ({}, 14.5, True, True),
+        ({}, 18.4, True, False),
+        ({"battery_power_kw": 4.814}, 14.5, False, True),
+        ({"battery_power_kw": 4.814}, 14.5, True, False),
+        ({"battery_power_kw": -0.1}, 14.5, True, False),
+        ({"battery_power_kw": -0.5}, 14.5, True, False),
+        ({"grid_export_kw": 0.1}, 14.5, True, False),
+        ({"grid_import_kw": 14.0}, 14.5, True, False),
+        ({"stale_fields": ("grid_import_kw",)}, 14.5, True, False),
+        ({"source_age_seconds": {}}, 14.5, True, False),
+        (
+            {"source_age_seconds": {"grid_import_kw": 5, "battery_power_kw": 20}},
+            14.5,
+            True,
+            False,
+        ),
+    ],
+)
+def test_measured_overload_stop_only_candidate(overrides, limit, positive, expected):
+    now = datetime(2026, 12, 3, 23, 52, tzinfo=UTC)
+    sample = Snapshot(
+        **{
+            "timestamp": now,
+            "grid_import_kw": 14.856,
+            "grid_export_kw": 0.0,
+            "battery_power_kw": -4.814,
+            "source_age_seconds": {"grid_import_kw": 5, "battery_power_kw": 5},
+            **overrides,
+        }
+    )
+    assert (
+        measured_charge_shedding_candidate(
+            sample, site_limit_kw=limit, positive_is_discharge=positive, now=now
+        )
+        is expected
+    )
+    assert not measured_charge_shedding_candidate(
+        sample,
+        site_limit_kw=limit,
+        positive_is_discharge=positive,
+        now=now + timedelta(seconds=31),
     )
