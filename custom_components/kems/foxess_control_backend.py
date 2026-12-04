@@ -132,7 +132,7 @@ def _fresh_connected_idle_household(
         and live_reported.utcoffset() is not None
         and age is not None
         and isfinite(age)
-        and 0.0 <= age
+        and age >= 0.0
         and "ev_power_kw" not in snapshot.stale_fields
         and isinstance(reported, datetime)
         and reported.utcoffset() is not None
