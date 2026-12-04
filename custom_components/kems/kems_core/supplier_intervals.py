@@ -355,6 +355,22 @@ class SupplierIntervalLedger:
         rates = defaultdict(set)
         standing = defaultdict(set)
         recent = dict(sorted(selected.items())[-14:])
+        provisional_reference_counts: dict[str, int] = defaultdict(int)
+        for day, row in selected.items():
+            if not row["provisional"]:
+                continue
+            reference = self.gas_daily_reference.get(day)
+            if day in self.gas_daily_reference_conflicts:
+                status = "conflicting_reference"
+            elif reference is None:
+                status = "reference_unavailable"
+            elif agrees(row["kwh"], reference) and (
+                (row["kwh"] == 0) == (reference == 0)
+            ):
+                status = "daily_reference_agrees"
+            else:
+                status = "daily_reference_differs"
+            provisional_reference_counts[status] += 1
         for record in records:
             stamp = getattr(record, "timestamp", None)
             if stamp is None or stamp.tzinfo is None:
@@ -411,6 +427,8 @@ class SupplierIntervalLedger:
             "absolute_overlap_tolerance_kwh": 0.005,
             "complete_csv_days": len(csv_days),
             "provisional_days": sum(row["provisional"] for row in selected.values()),
+            "all_provisional_day_reference_counts": dict(provisional_reference_counts),
+            "complete_evidence_day_dates": sorted(selected),
             "recent_days": list(recent.values()),
             "recent_withheld_days": [
                 {"date": day, "reasons": sorted(reasons)}

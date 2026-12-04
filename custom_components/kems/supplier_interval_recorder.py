@@ -132,6 +132,9 @@ class SupplierIntervalRecorder:
                 kind: len(days) for kind, days in missing_meter.items()
             },
             "missing_priced_day_counts": dict(missing_price),
+            "missing_gas_evidence_day_count": len(
+                coverage.get("missing_gas_evidence_days", [])
+            ),
             "unmatched_or_conflicted_intervals": conflicts,
             "complete_meter_day_counts": dict(coverage.get("complete_energy_days", {})),
             "automatic_charge_source_status": dict(
@@ -356,6 +359,37 @@ class SupplierIntervalRecorder:
                             key = json.dumps(evidence, sort_keys=True)
                             result[key] = {"baseline_evidence": evidence}
                         continue
+                    if kind == "consumption:gas":
+                        attrs = state.attributes
+                        if attrs.get("unit_of_measurement") != "kWh" or not isinstance(
+                            attrs.get("charges"), list
+                        ):
+                            continue
+                        source = (
+                            "octopus_integration"
+                            if attrs.get("is_estimated") is False
+                            else "octopus_estimated_gas"
+                        )
+                        # Retain the calorific setting that accompanied the
+                        # original observation, never today's replacement.
+                        for item in attrs["charges"]:
+                            if not isinstance(item, dict):
+                                continue
+                            evidence = {
+                                "kind": "gas",
+                                "start": item.get("start"),
+                                "end": item.get("end"),
+                                "kwh": item.get("consumption_kwh"),
+                                "consumption_m3": item.get("consumption_m3"),
+                            }
+                            envelope = {
+                                "gas_history_evidence": evidence,
+                                "source": source,
+                                "calorific_value": attrs.get("calorific_value"),
+                            }
+                            key = json.dumps(envelope, sort_keys=True, default=str)
+                            result[key] = envelope
+                        continue
                     if kind.startswith("consumption:"):
                         direction = kind.removeprefix("consumption:")
                         attrs = state.attributes
@@ -384,6 +418,54 @@ class SupplierIntervalRecorder:
             return list(result.values())
 
         return await get_instance(self._hass).async_add_executor_job(read)
+
+    def _ingest_historical_gas(self, observations, now):
+        """Keep recorded gas evidence quarantined and preserve original settings."""
+        changed = False
+        by_source = {}
+        by_setting = {}
+        for item in observations:
+            if not isinstance(item, dict) or item.get("source") not in (
+                "octopus_integration",
+                "octopus_estimated_gas",
+            ):
+                continue
+            row = item.get("gas_history_evidence")
+            if not isinstance(row, dict) or row.get("kind") != "gas":
+                continue
+            source = item["source"]
+            by_source.setdefault(source, []).append(row)
+            value = item.get("calorific_value")
+            audit = gas_calorific_value_diagnostic({"calorific_value": value})
+            if audit["setting_plausible_for_uk_metric_gas"] is True:
+                key = (source, audit["provider_calorific_value"])
+                by_setting.setdefault(key, []).append(row)
+        for source, rows in by_source.items():
+            changed |= self._ledger.ingest(rows, source=source, now=now)
+        for (source, value), rows in by_setting.items():
+            changed |= self._ledger.ingest_gas_conversion(
+                rows, source=source, calorific_value=value, now=now
+            )
+        return changed
+
+    def _missing_gas_evidence_days(self, now, commissioning_date):
+        """Bound recovery to dates with prior retained gas evidence."""
+        audit = self._ledger.provisional_gas_reconciliation((), now=now)
+        retained = set(audit["complete_evidence_day_dates"])
+        if not retained:
+            return []
+        today = now.astimezone(_LONDON).date()
+        first = max(
+            today - timedelta(days=_HISTORY_BATCH_DAYS * _HISTORY_MAX_BATCHES),
+            commissioning_date + timedelta(days=1),
+            date.fromisoformat(min(retained)),
+        )
+        last = today - timedelta(days=3)
+        return [
+            (first + timedelta(days=offset)).isoformat()
+            for offset in range(max(0, (last - first).days + 1))
+            if (first + timedelta(days=offset)).isoformat() not in retained
+        ]
 
     async def _consume_recorded_charges(
         self, now, entities, *, commissioning_date=None
@@ -415,6 +497,7 @@ class SupplierIntervalRecorder:
                     for row in rows
                     if "baseline_evidence" not in row
                     and "consumption_evidence" not in row
+                    and "gas_history_evidence" not in row
                 ]
                 consumption = [
                     row["consumption_evidence"]
@@ -436,6 +519,12 @@ class SupplierIntervalRecorder:
                         consumption, source="octopus_integration", now=now
                     )
                 )
+                gas_observations = [
+                    row for row in rows if "gas_history_evidence" in row
+                ]
+                changed |= await self._hass.async_add_executor_job(
+                    self._ingest_historical_gas, gas_observations, now
+                )
                 for evidence in baselines:
                     if evidence["session_id"] in self._completed_ids:
                         changed |= self._retain_baseline(evidence)
@@ -452,12 +541,14 @@ class SupplierIntervalRecorder:
                             self._history_candidate_rows
                             or self._history_baseline_rows
                             or self._history_consumption_rows
+                            or gas_observations
                         )
                         else "no_retained_attributes"
                     ),
                     "candidate_rows": self._history_candidate_rows,
                     "last_batch_candidate_rows": len(charges),
                     "last_batch_consumption_rows": len(consumption),
+                    "last_batch_gas_observations": len(gas_observations),
                     "consumption_candidate_rows": self._history_consumption_rows,
                     "baseline_candidate_observations": self._history_baseline_rows,
                     "empty_batches": self._history_empty_batches,
@@ -581,7 +672,15 @@ class SupplierIntervalRecorder:
                     for kind, item in coverage["kinds"].items()
                 },
             }
-            if covered and not any(gaps.values()):
+            gas_gaps = (
+                await self._hass.async_add_executor_job(
+                    self._missing_gas_evidence_days, now, commissioning_date
+                )
+                if "consumption:gas" in entities.values()
+                else []
+            )
+            self._history_coverage["missing_gas_evidence_days"] = gas_gaps
+            if covered and not any(gaps.values()) and not gas_gaps:
                 self._history_retry_at = None
                 self._history_status = {
                     **self._history_status,
@@ -841,8 +940,8 @@ class SupplierIntervalRecorder:
                 availability[kind] = "ambiguous_or_unmapped"
                 if len(candidates) != 1:
                     continue
+                history_entities[candidates[0]] = f"consumption:{kind}"
                 if kind != "gas":
-                    history_entities[candidates[0]] = f"consumption:{kind}"
                     meter = registry.async_get(mapping[kind] or "")
                     expected = (
                         meter.unique_id.casefold().removesuffix("_current_rate")

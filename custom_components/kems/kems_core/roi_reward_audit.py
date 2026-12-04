@@ -296,11 +296,52 @@ def build_reward_audit(
             "no historical coverage or payment is assumed without evidence."
         ),
     }
+    # Classify completed commissioning-period events before the display
+    # truncation. Bookings in progress or in the future are not overdue.
+    recovery_counts: dict[str, dict[str, int]] = {}
+    recovery_rows = []
+    for row in commissioned_rows:
+        end = _timestamp(row.get("end"))
+        if end is None or end > now:
+            continue
+        kind = row["type"]
+        counts = recovery_counts.setdefault(kind, {})
+        if row["supplier_settled"]:
+            status = "supplier_award_confirmed"
+        elif row["estimated_reward_pence"] is None:
+            status = "missing_valued_receipt_or_baseline"
+        elif str(row.get("evidence_source") or "").startswith("provisional_"):
+            status = "partial_estimate_requires_more_meter_evidence"
+        else:
+            status = "estimated_awaiting_supplier_confirmation"
+        counts[status] = counts.get(status, 0) + 1
+        if status != "supplier_award_confirmed":
+            recovery_rows.append(
+                {
+                    "type": kind,
+                    "reward_key": row["reward_key"],
+                    "event_id": row.get("event_id"),
+                    "start": row.get("start"),
+                    "end": row.get("end"),
+                    "status": status,
+                    "coverage_percent": row.get("coverage_percent"),
+                }
+            )
     return {
         "schema_version": 2,
+        "completed_event_recovery": {
+            "scope": "known_completed_commissioned_events_only",
+            "counts": recovery_counts,
+            "unresolved_count": len(recovery_rows),
+            "unresolved_events": recovery_rows[:max_entries],
+            "events_omitted": max(len(recovery_rows) - max_entries, 0),
+            "supplier_settlement_inferred": False,
+        },
         "historical_coverage": historical_coverage,
         "reporting_only": True,
-        "supplier_settlement_available": awarded > 0.0,
+        "supplier_settlement_available": any(
+            row["supplier_settled"] and row["included_in_roi"] for row in power_rows
+        ),
         "supplier_awarded_power_down_pence": round(awarded, 6),
         "supplier_settled_pence": round(awarded, 6),
         "included_estimate_pence": round(counted_happy + counted_power - awarded, 6),
