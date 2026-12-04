@@ -250,6 +250,11 @@ class FoxESSNativePollWitness:
             ):
                 self._clear()
             if self._controller is None or not changed_addresses >= _REQUIRED_REGISTERS:
+                # A standalone register update can be a write, not a poll.
+                # Invalidate earlier floor proof immediately, even for a
+                # command originating outside KEMS.
+                if 41011 in changed_addresses:
+                    self._floor_value = None
                 return
             read = self._controller.read
             soc = read(31024, signed=False)

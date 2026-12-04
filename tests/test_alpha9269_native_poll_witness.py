@@ -114,6 +114,10 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
         31024: 86,
         31027: 4,
         41011: 10,
+        (39280, 39279): 0,
+        (39282, 39281): 0,
+        (39284, 39283): 0,
+        (39286, 39285): 0,
         37002: 1,
         (39169, 39168): -9000,
     }
@@ -130,6 +134,9 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
             "grid_export_kw": 0.0,
         }.items()
     }
+    states[entities.solar_power_kw] = SimpleNamespace(
+        state="0", attributes={"unit_of_measurement": "kW"}
+    )
     controller_type = type(
         "ModbusController",
         (),
@@ -186,7 +193,9 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
     witness.update_callback(set(module._REQUIRED_REGISTERS))
     next_poll = base + timedelta(seconds=10)
     clock.now = lambda tz: next_poll
-    witness.update_callback(set(module._REQUIRED_REGISTERS) | {41011})
+    witness.update_callback(
+        set(module._REQUIRED_REGISTERS | module._PV_REGISTERS) | {41011}
+    )
     proof = witness.observe(next_poll, registry)
     assert proof["oldest_observation_age_seconds"] == 10.0
     assert proof["values"]["battery_power_kw"] == -7.0
@@ -200,6 +209,13 @@ def test_poll_witness_binds_exact_device_and_invalidates_after_reload(monkeypatc
     entries["sensor.min_soc_on_grid"].device_id = "other"
     assert "independent_min_soc_on_grid" not in witness.observe(next_poll, registry)
     entries["sensor.min_soc_on_grid"].device_id = "device"
+    assert proof["values"]["solar_power_kw"] == 0.0
+    states[entities.solar_power_kw].state = "0.1"
+    assert "solar_power_kw" not in witness.observe(next_poll, registry)["values"]
+    states[entities.solar_power_kw].state = "0"
+    witness.update_callback({41011})
+    assert "independent_min_soc_on_grid" not in witness.observe(next_poll, registry)
+    assert witness.observe(next_poll, registry)["values"]["battery_power_kw"] == -7.0
     # Independent grid proof does not need an available battery BMS.
     raw[37002] = 2
     transitions = []
