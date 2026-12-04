@@ -386,47 +386,105 @@ class KEMSWhatsAppNotifications:
             standing_charge_pence_per_day=standing,
             bill_equivalent_periods=self._bill_equivalent_periods(),
         )
+        examples = [(False, recap)]
+        _, weekly = completed_period_message(
+            periods,
+            now,
+            weekly=True,
+            standing_charge_pence_per_day=standing,
+            bill_equivalent_periods=self._bill_equivalent_periods(),
+        )
+        examples.append((False, weekly))
+        start = now.replace(second=0, microsecond=0)
+        end = start + timedelta(hours=1)
+        sample = {
+            "joined": True,
+            "event_id": "manual-test-only",
+            "start": start,
+            "end": end,
+            "reward_rate_pence": 18.0,
+            "planned_export_kwh": 6.27,
+            "physical_export_kwh": 6.27,
+            "physical_import_kwh": 0.0,
+            "export_income_pence": 299.0,
+            "bonus_pence": 65.0,
+            "planned_charge_kwh": 6.5,
+            "eligible_import_kwh": 7.29,
+            "battery_charge_kwh": 6.42,
+            "saving_pence": 262.0,
+        }
+        for category in ("Power Down", "Happy Hour"):
+            for at in (start - timedelta(hours=1), start, end):
+                for _, message in event_notifications(
+                    category=category, joined_events=[sample], now=at, sent_keys={}
+                ):
+                    examples.append((False, message))
+        for state in ("on", "off"):
+            proposal = regular_offpeak_message(
+                state=state,
+                changed_at=start if state == "on" else end,
+                now=start if state == "on" else end,
+                details={
+                    "start": start,
+                    "end": end,
+                    "rate": 6.6,
+                    "battery_soc": 12 if state == "on" else 100,
+                    "energy": 46.25,
+                    "cost": 305.25,
+                },
+            )
+            if proposal:
+                examples.append((False, proposal[1]))
+            proposal = ohme_charging_message(
+                state=state,
+                observed_at=start if state == "on" else end,
+                now=start if state == "on" else end,
+                details={
+                    "soc": 62 if state == "on" else 100,
+                    "target": 100,
+                    "power": 7.4,
+                    "energy": 25.42,
+                    "cost": 167.77,
+                },
+            )
+            if proposal:
+                examples.append((False, proposal[1]))
+        for outcome in ("success", "failed"):
+            version = "0.9.0-example"
+            proposal = update_notification(
+                {
+                    "last_result": {
+                        "target": version,
+                        "completed_at": now.isoformat(),
+                        "result": outcome,
+                        "error": "Demonstration only",
+                    },
+                    "running_kems_version": version,
+                    "installed_files_kems_version": version,
+                    "restart_activation_pending": False,
+                },
+                now,
+                previous_version="0.9.0-previous-example",
+            )
+            if proposal:
+                examples.append((True, proposal[1]))
+        examples.extend(
+            [
+                (
+                    True,
+                    "🚨 *KEMS — Technical warning*\n⚠️ Demonstration fault only.\n"
+                    "Persisting for at least 5 minutes. WhatsApp only reports the fault; "
+                    "it cannot override KEMS commissioning or inverter safety.",
+                ),
+                (
+                    True,
+                    "✅ *KEMS — Warning cleared*\nDemonstration fault has recovered.",
+                ),
+            ]
+        )
         examples = [
-            (
-                False,
-                "📊 *KEMS WhatsApp Test — Yesterday's Totals*\n"
-                + recap
-                + "\n\n🧪 TEST ONLY — no scheduled report recorded.",
-            ),
-            (
-                False,
-                "🧪 *KEMS Power Down — Example Notification*\n"
-                "⚡ Sample confirmed-event start message.\n"
-                "No actual Power Down session has been started or joined.\n"
-                "💷 Supplier reward: not verified (example only).",
-            ),
-            (
-                False,
-                "🧪 *KEMS Happy Hour — Example Notification*\n"
-                "🟢 Sample confirmed-event start message.\n"
-                "No actual Happy Hour session has been started or joined.\n"
-                "🎁 Refund: estimated only when verified meter evidence exists.",
-            ),
-            (
-                False,
-                "🧪 *KEMS Ohme — EV Charging Started*\n"
-                "🕒 Observed: 06:30\n"
-                "Sample charge-start alert only. No real charging event was observed.\n"
-                "Supplier discount is not confirmed.",
-            ),
-            (
-                False,
-                "🧪 *KEMS Ohme — EV Charging Stopped*\n"
-                "🕒 Observed: 07:00\n"
-                "Sample charge-stop alert only. No real charging event was observed.\n"
-                "Supplier discount is not confirmed.",
-            ),
-            (
-                True,
-                "🧪 *KEMS Private Technical Alert — Example*\n"
-                "🚨 Demonstration alert — no real fault is asserted.\n"
-                "✅ Energy control and scheduled alerts are unchanged.",
-            ),
+            (private, "🧪 *TEST ONLY — KEMS example*\n\n" + message)
+            for private, message in examples
         ]
         async with self._lock:
             for index, (private, message) in enumerate(examples, start=1):
