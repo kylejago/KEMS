@@ -927,9 +927,7 @@ class KEMSWhatsAppNotifications:
                                     exc_info=True,
                                 )
                             for key, message in proposals:
-                                await self._send(
-                                    key, message, private=False, now=now
-                                )
+                                await self._send(key, message, private=False, now=now)
                 if self.options.get(CONF_WHATSAPP_SESSIONS) is True:
                     await self._regular_offpeak_alerts(now)
                     await self._observed_ohme_charge_alerts(now)
