@@ -832,7 +832,9 @@ def test_regular_overnight_overload_stop_only_preserves_verified_floor(
         assert not result["owned_by_kems"]
 
 
-@pytest.mark.parametrize("status", ["plugged_in", "plugged in", "finished", "completed"])
+@pytest.mark.parametrize(
+    "status", ["plugged_in", "plugged in", "finished", "completed"]
+)
 def test_fresh_connected_idle_uses_ten_percent_without_new_pause(rig, status):
     hw, controller, coordinator, snapshot, plan = rig
     coordinator.entry.options["ohme_idle_house_bridge_enabled"] = True
@@ -861,8 +863,7 @@ def test_fresh_connected_idle_uses_ten_percent_without_new_pause(rig, status):
     )
     assert hw.values["sensor.min_soc_on_grid"].state == "10.0"
     assert (
-        controller._ohme_idle_bridge.async_prepare.call_args.kwargs["eligible"]
-        is False
+        controller._ohme_idle_bridge.async_prepare.call_args.kwargs["eligible"] is False
     )
     assert controller._previous_min_soc_on_grid == 15.0
     assert all(call[3] not in {"Force Charge", "Force Discharge"} for call in hw.calls)
