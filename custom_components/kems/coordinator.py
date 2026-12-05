@@ -2033,6 +2033,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                     records,
                     now=now,
                     commissioning_date=self.settings.roi.commissioning_date,
+                    ev_cost_buckets=self._ev_charge_trace.financial_cost_buckets,
                 )
                 roi = apply_historical_roi_projection(roi, historical_roi)
             except Exception:

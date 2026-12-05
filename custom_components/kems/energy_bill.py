@@ -9,7 +9,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .kems_core import KEMSData, ScenarioSummary, Snapshot
-from .kems_core.roi_history_reconciliation import project_bill_rows
 from .product_types import (
     EXPORT_TARIFF_TYPE_AGILE,
     EXPORT_TARIFF_TYPE_FIXED,
@@ -273,7 +272,8 @@ def _power_down_by_day(receipts, now):
 
 
 def _ev_discount_by_day(
-    actual, records, buckets, now, *, paid_export, happy_hour_receipts=()
+    actual, records, buckets, now, *, paid_export, happy_hour_receipts=(),
+    matched_baseline_discounts=None,
 ):
     """Match sampled EV discounts to the gross native day-rate replay.
 
@@ -325,6 +325,9 @@ def _ev_discount_by_day(
     daily_gross = {}
     invalid_days = set()
     slots = {}
+    baseline_gross = {}
+    baseline_invalid = set()
+    baseline_ev_slots = {}
     ordered = sorted(records, key=lambda item: item.timestamp)
     for left, right in zip(ordered, ordered[1:], strict=False):
         a, b = _aware(left.timestamp), _aware(right.timestamp)
@@ -355,6 +358,11 @@ def _ev_discount_by_day(
             invalid_days.add(day)
             continue
         daily_gross[day] = daily_gross.get(day, 0.0) + grid * hours * rate
+        load = _nonnegative(getattr(left, "house_load_kw", None))
+        if load is None or "house_load_kw" in getattr(left, "stale_fields", ()):
+            baseline_invalid.add(day)
+        else:
+            baseline_gross[day] = baseline_gross.get(day, 0.0) + load * hours * rate
         if (
             getattr(left, "off_peak", None) is not False
             or getattr(left, "cheap_period_confirmed", False)
@@ -370,6 +378,24 @@ def _ev_discount_by_day(
             continue
         overlap = min(hours, (slot + timedelta(minutes=30) - a).total_seconds() / 3600)
         slots[slot] = slots.get(slot, 0.0) + grid * max(overlap, 0.0)
+        bus = getattr(left, "shared_bus_ev_audit", {}) or {}
+        ev = _nonnegative(getattr(left, "ev_power_kw", None))
+        ev_age = _nonnegative(getattr(left, "ev_power_age_seconds", None))
+        site = _nonnegative(bus.get("site_load_kw"))
+        witnessed_ev = _nonnegative(bus.get("ev_power_kw"))
+        if (
+            bus.get("status") in ("net_allocation_consistent", "deviation")
+            and getattr(left, "ev_charging", None) is True
+            and ev is not None
+            and ev_age is not None and ev_age <= 90
+            and witnessed_ev is not None
+            and site is not None and load is not None
+            and abs(site - load) <= 0.05
+            and abs(witnessed_ev - ev) <= 0.05
+            and load >= ev
+            and "ev_power_kw" not in getattr(left, "stale_fields", ())
+        ):
+            baseline_ev_slots[slot] = baseline_ev_slots.get(slot, 0.0) + ev * max(overlap, 0.0)
 
     # On mixed reward days, require the complete credited value to be
     # explained by non-overlapping retained completed Happy Hour receipts.
@@ -411,6 +437,18 @@ def _ev_discount_by_day(
             continue
         applied[day] = applied.get(day, 0.0) + discount
         pending[day] -= discount
+        avoided = row.get("actual_avoided_import_value_pence")
+        if (
+            matched_baseline_discounts is not None
+            and isinstance(avoided, (int, float)) and isfinite(avoided)
+            and day not in baseline_invalid
+            and day in baseline_gross
+            and abs(baseline_gross[day] - (native + avoided)) <= 0.05
+            and baseline_ev_slots.get(start, 0.0) + 0.001 >= energy
+        ):
+            matched_baseline_discounts[day] = (
+                matched_baseline_discounts.get(day, 0.0) + discount
+            )
     return applied, {day: max(value, 0.0) for day, value in pending.items()}
 
 
@@ -654,6 +692,7 @@ def build_energy_cost_comparison(
     retained = _strategy_days(agile_daily, agile_state, retained_key, now.date())
 
     rewards = _power_down_by_day(power_down_receipts or {}, now)
+    baseline_ev_discounts = {}
     ev_applied, ev_pending = _ev_discount_by_day(
         actual,
         history_records,
@@ -661,10 +700,14 @@ def build_energy_cost_comparison(
         now,
         paid_export=export_tariff_type == EXPORT_TARIFF_TYPE_AGILE,
         happy_hour_receipts=happy_hour_receipts,
+        matched_baseline_discounts=baseline_ev_discounts,
     )
     review = getattr(getattr(data, "roi", None), "historical_financial_reconciliation", {})
     native_actual = actual
-    actual = project_bill_rows(native_actual, review)
+    if review.get("reviewed_pairs"):
+        from .kems_core.roi_history_reconciliation import project_bill_rows
+
+        actual = project_bill_rows(native_actual, review)
     periods: dict[str, Any] = {}
     for key, (_, label) in PERIODS.items():
         start, end = _bounds(key, now.date(), actual_days)
@@ -685,6 +728,12 @@ def build_energy_cost_comparison(
             ev_discount_pending_pence=sum(ev_pending.get(day, 0.0) for day in dates),
         )
         if rows:
+            live["ev_matched_no_system_discount_pence"] = round(
+                sum(baseline_ev_discounts.get(day, 0.0) for day in dates), 2
+            )
+            live["ev_unmatched_baseline_discount_pence"] = round(
+                max(live["ev_estimated_discount_pence"] - live["ev_matched_no_system_discount_pence"], 0.0), 2
+            )
             live["historical_import_correction_pence"] = round(
                 sum(actual[day]["import_cost_pence"] - native_actual[day]["import_cost_pence"]
                     for day in dates if "import_cost_pence" in actual[day] and "import_cost_pence" in native_actual[day]),
@@ -800,6 +849,10 @@ def build_energy_cost_comparison(
             "total_energy_cost_pence"
         ),
         "today_saving_pence": today.get("saving_pence"),
+        "historical_roi_adjustment_pence": review.get("actual_value_delta_pence", 0.0),
+        "historical_roi_reviewed_days": len(review.get("applied", {})),
+        "historical_roi_withheld_days": len(review.get("withheld", {})),
+        "historical_roi_supplier_settled": False,
         "generated_at": now.isoformat(),
         "reporting_only": True,
         "hardware_writes": "blocked",

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -20,7 +19,8 @@ def _slot(at):
 
 
 def review_historical_roi_charges(
-    charges, energy, daily_records, history, *, now, commissioning_date
+    charges, energy, daily_records, history, *, now, commissioning_date,
+    ev_cost_buckets=None,
 ):
     """Prove gross tariff basis using complete supplier days and native rates.
 
@@ -38,6 +38,11 @@ def review_historical_roi_charges(
     )
     preview = historical_charge_adjustment_preview(reconciliation)
     proposals = preview["days"]
+    ev_days = {
+        stamp.astimezone(_LONDON).date().isoformat()
+        for key in (ev_cost_buckets or {})
+        if (stamp := _utc(key)) is not None
+    }
     rates = defaultdict(set)
     native_import = defaultdict(float)
     invalid_import = set()
@@ -103,6 +108,11 @@ def review_historical_roi_charges(
                 or abs(value - avoided - exported) > 0.025
             ):
                 reason = "native_commissioned_value_or_coverage_unverified"
+            elif field == "import_cost_pence" and (
+                label in ev_days
+                or (_finite(native.get("happy_hour_estimated_credit_pence")) or 0) > 0
+            ):
+                reason = "reward_or_ev_overlap_requires_interval_attribution"
             elif field == "import_cost_pence" and (
                 label in invalid_import
                 or label not in native_import
@@ -209,6 +219,8 @@ def apply_historical_roi_projection(roi, audit):
     if not roi.system_installed:
         return roi
     delta = audit.get("actual_value_delta_pence", 0.0) / 100
+    if not delta:
+        return replace(roi, historical_financial_reconciliation=audit)
     value = float(roi.actual_value_created_total_gbp or 0.0) + delta
     recovered = value - roi.operating_costs_gbp
     invested = roi.net_investment_gbp

@@ -78,19 +78,23 @@ views:
           {% set hh = states('sensor.kems_roi_happy_hour_credit') | float(none) %}
           {% set pd = states('sensor.kems_roi_power_down_bonus') | float(none) %}
           {% set total = states('sensor.kems_actual_system_value_total') | float(none) %}
+          {% set correction = state_attr('sensor.kems_energy_cost_comparison', 'historical_roi_adjustment_pence') | float(0) / 100 %}
           | Actual value components | Amount |
           |:--|--:|
           | Underlying system value (avoided import and observed Agile export) | {{ '£%.2f' | format(gross) if gross is not none else '—' }} |
+          | Reviewed historical gross charge correction | {{ '%+.2f GBP' | format(correction) }} |
           | + Est. Happy Hour account credits | {{ '+£%.2f' | format(hh) if hh is not none else '—' }} |
           | + Est. Power Down additional bonus | {{ '+£%.2f' | format(pd) if pd is not none else '—' }} |
           | **Actual value recovered (reward-inclusive)** | **{{ '£%.2f' | format(total) if total is not none else '—' }}** |
           {% if gross is not none and hh is not none and pd is not none and total is not none %}
-          {% set residual = total - gross - hh - pd %}
+          {% set residual = total - gross - hh - pd - correction %}
           **Reconciliation:** {{ 'Matches within rounding' if residual | abs <= 0.02 else ('Review unexplained £%.2f' | format(residual | abs)) }}.
           {% else %}
           **Reconciliation:** Source evidence not complete; no missing amounts assumed.
           {% endif %}
 
+          _Historical gross corrections use matched retained supplier meter and native tariff evidence; reviewed days: {{ state_attr('sensor.kems_energy_cost_comparison', 'historical_roi_reviewed_days') or 0 }}, awaiting evidence: {{ state_attr('sensor.kems_energy_cost_comparison', 'historical_roi_withheld_days') or 0 }}. Ordinary EV tariff discounts are not additional system-created value. Original ledger and permanent payback evidence are preserved._
+          
           _Credits are estimates, potentially provisional, and are **not supplier-settled**. Normal Agile export is already in underlying value and is never re-added as Power Down income. Actual payback deducts operating costs. Predicted annual saving and predicted payback are **simulation-based**, not forecasts of future reward settlement._
 
       - type: entities

@@ -153,11 +153,14 @@ class SupplierIntervalRecorder:
             "live_financial_adjustment_authorised": False,
         }
 
-    def reviewed_historical_roi(self, daily_records, history, *, now, commissioning_date):
+    def reviewed_historical_roi(self, daily_records, history, *, now, commissioning_date, ev_cost_buckets=None):
         """Cache the pure financial review; no extra API or hardware requests."""
+        if self._status.get("status") == "load_failed" or self._history_task_obsolete:
+            return {"scope": "historical_financial_source_unavailable"}
         key = (
             commissioning_date,
             now.date(),
+            tuple(sorted(ev_cost_buckets or {})),
             len(self._ledger.rows),
             len(self._ledger.conflicts),
             len(self._charges.rows),
@@ -166,7 +169,7 @@ class SupplierIntervalRecorder:
                 (day, tuple(row.get(field) for field in (
                     "import_cost_pence", "export_income_pence",
                     "actual_avoided_import_value_pence", "actual_system_value_pence",
-                    "__data_complete",
+                    "__data_complete", "happy_hour_estimated_credit_pence",
                 )))
                 for day, row in sorted(daily_records.items())
             ),
@@ -181,6 +184,7 @@ class SupplierIntervalRecorder:
             history,
             now=now,
             commissioning_date=commissioning_date,
+            ev_cost_buckets=ev_cost_buckets,
         )
         self._reviewed_roi_cache = (key, now + _REFRESH, audit)
         return audit
