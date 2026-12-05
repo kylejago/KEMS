@@ -254,11 +254,10 @@ def _power_down_by_day(receipts, now):
                 continue
             key = (start, end)
             prior = windows.get(key)
-            if prior is not None:
-                # Supplier award replaces the modelled estimate. Conflicting
-                # awards for the same event window are not additive.
-                if prior[1] or not awarded:
-                    continue
+            # Supplier award replaces the modelled estimate. Conflicting
+            # awards for the same event window are not additive.
+            if prior is not None and (prior[1] or not awarded):
+                continue
             windows[key] = (day, awarded, pence)
         else:
             # Older meter-supported receipts are already keyed by event ID.
