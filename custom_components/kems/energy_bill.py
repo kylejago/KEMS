@@ -9,6 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .kems_core import KEMSData, ScenarioSummary, Snapshot
+from .kems_core.roi_history_reconciliation import project_bill_rows
 from .product_types import (
     EXPORT_TARIFF_TYPE_AGILE,
     EXPORT_TARIFF_TYPE_FIXED,
@@ -661,6 +662,9 @@ def build_energy_cost_comparison(
         paid_export=export_tariff_type == EXPORT_TARIFF_TYPE_AGILE,
         happy_hour_receipts=happy_hour_receipts,
     )
+    review = getattr(getattr(data, "roi", None), "historical_financial_reconciliation", {})
+    native_actual = actual
+    actual = project_bill_rows(native_actual, review)
     periods: dict[str, Any] = {}
     for key, (_, label) in PERIODS.items():
         start, end = _bounds(key, now.date(), actual_days)
@@ -680,6 +684,17 @@ def build_energy_cost_comparison(
             ev_discount_pence=sum(ev_applied.get(day, 0.0) for day in dates),
             ev_discount_pending_pence=sum(ev_pending.get(day, 0.0) for day in dates),
         )
+        if rows:
+            live["historical_import_correction_pence"] = round(
+                sum(actual[day]["import_cost_pence"] - native_actual[day]["import_cost_pence"]
+                    for day in dates if "import_cost_pence" in actual[day] and "import_cost_pence" in native_actual[day]),
+                2,
+            )
+            live["historical_export_correction_pence"] = round(
+                sum(actual[day]["export_income_pence"] - native_actual[day]["export_income_pence"]
+                    for day in dates if "export_income_pence" in actual[day] and "export_income_pence" in native_actual[day]),
+                2,
+            )
         gas = {name: value for name, value in live.items() if name.startswith("gas_")}
         settled_reward = _settled_power_down_reward(data, start, end, now)
 
