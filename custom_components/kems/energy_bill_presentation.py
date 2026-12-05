@@ -265,6 +265,7 @@ def _payload(coordinator: Any) -> dict[str, Any] | None:
         ev_cost_buckets=getattr(
             getattr(coordinator, "_ev_charge_trace", None), "financial_cost_buckets", {}
         ),
+        happy_hour_receipts=getattr(lifetime, "happy_hour_verified_receipts", ()),
     )
 
 

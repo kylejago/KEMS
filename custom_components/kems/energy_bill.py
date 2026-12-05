@@ -272,7 +272,7 @@ def _power_down_by_day(receipts, now):
     return days
 
 
-def _ev_discount_by_day(actual, records, buckets, now, *, paid_export):
+def _ev_discount_by_day(actual, records, buckets, now, *, paid_export, happy_hour_receipts=()):
     """Match sampled EV discounts to the gross native day-rate replay.
 
     The existing trace proves only bounded candidate intervals, not supplier
@@ -367,20 +367,42 @@ def _ev_discount_by_day(actual, records, buckets, now, *, paid_export):
         overlap = min(hours, (slot + timedelta(minutes=30) - a).total_seconds() / 3600)
         slots[slot] = slots.get(slot, 0.0) + grid * max(overlap, 0.0)
 
+    # On mixed reward days, require the complete credited value to be
+    # explained by non-overlapping retained completed Happy Hour receipts.
+    reward_windows = {}
+    for receipt in happy_hour_receipts:
+        if not isinstance(receipt, Mapping) or receipt.get("completed") is not True:
+            continue
+        a, b = _aware(receipt.get("start")), _aware(receipt.get("end"))
+        amount = _nonnegative(receipt.get("credit_pence"))
+        if a is None or b is None or not a < b <= now or amount is None:
+            continue
+        day = a.astimezone(_LONDON).date()
+        if b.astimezone(_LONDON).date() != day:
+            continue
+        reward_windows.setdefault(day, {})[(a, b)] = amount
+
     applied = {}
     for start, (day, energy, gross, cheap) in candidates.items():
         row = actual[day]
         native = _nonnegative(row.get("import_cost_pence"))
-        # Existing reward trace excludes reward windows. For old buckets,
-        # a day with a Happy Hour refund remains ambiguous; do not subtract
-        # both discounts without independently matched booked-hour evidence.
+        windows = reward_windows.get(day, {})
+        hh_credit = max(_f(row.get("happy_hour_estimated_credit_pence")), 0.0)
+        hh_matched = (
+            hh_credit <= 0
+            or abs(sum(windows.values()) - hh_credit) <= 0.05
+        )
+        overlaps_reward = any(
+            a < start + timedelta(minutes=30) and start < b for a, b in windows
+        )
         if (
             day in invalid_days
             or native is None
             or day not in daily_gross
             or abs(native - daily_gross[day]) > 0.05
             or slots.get(start, 0.0) + 0.001 < energy
-            or _f(row.get("happy_hour_estimated_credit_pence")) > 0
+            or not hh_matched
+            or overlaps_reward
         ):
             continue
         discount = gross - cheap
@@ -610,6 +632,7 @@ def build_energy_cost_comparison(
     now: datetime,
     power_down_receipts: Mapping[str, Any] | None = None,
     ev_cost_buckets: Mapping[str, Any] | None = None,
+    happy_hour_receipts=(),
 ) -> dict[str, Any]:
     """Return the one financial payload used by Home Assistant and KEMS Web."""
     actual = _daily(daily_records, tracking_date, tracking_values)
@@ -634,6 +657,7 @@ def build_energy_cost_comparison(
         ev_cost_buckets or {},
         now,
         paid_export=export_tariff_type == EXPORT_TARIFF_TYPE_AGILE,
+        happy_hour_receipts=happy_hour_receipts,
     )
     periods: dict[str, Any] = {}
     for key, (_, label) in PERIODS.items():

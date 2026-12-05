@@ -27,16 +27,20 @@ views:
         | Actual bill-equivalent costs | Today |
         |:---|---:|
         | Electricity import (gross, before rewards) | {{ ('£%.2f' | format(imported | float / 100)) if imported is not none else '—' }} |
+        | Est. extra EV slot discount (included) | {{ ('−£%.2f' | format((live.get('ev_estimated_discount_pence') | float) / 100)) if live.get('ev_estimated_discount_pence') is not none else '—' }} |
+        | EV discount awaiting gross-rate evidence (not deducted) | {{ ('£%.2f' | format((live.get('ev_discount_pending_pence') | float) / 100)) if live.get('ev_discount_pending_pence') is not none else '—' }} |
         | Verified Happy Hour eligible import | {{ ('%.3f kWh' | format(eligible)) if eligible is not none else '—' }} |
         | Estimated Happy Hour refund (pending) | {{ ('−£%.2f' | format(credit / 100)) if credit is not none else '—' }} |
         | **Effective electricity import** | **{{ ('£%.2f' | format(effective_import / 100)) if effective_import is not none else '—' }}** |
         | Electricity standing charge | {{ ('£%.2f' | format(standing | float / 100)) if standing is not none else '—' }} |
         | Estimated Agile export credit | {{ ('−£%.2f' | format(exported | float / 100)) if exported is not none else '—' }} |
-        | Net electricity cost (after est. refund) | {{ ('£%.2f' | format(net_electricity / 100)) if net_electricity is not none else '—' }} |
+        | Power Down bonus (awarded points value) | {{ ('−£%.2f' | format((live.get('power_down_awarded_pence') | float) / 100)) if live.get('power_down_awarded_pence') is not none else '—' }} |
+        | Power Down bonus (estimated, pending) | {{ ('−£%.2f' | format((live.get('power_down_estimated_pence') | float) / 100)) if live.get('power_down_estimated_pence') is not none else '—' }} |
+        | Net electricity cost (after adjustments) | {{ ('£%.2f' | format(net_electricity / 100)) if net_electricity is not none else '—' }} |
         | Gas including charges | {{ ('£%.2f' | format(gas | float / 100)) if gas is not none else '—' }} |
-        | **TOTAL ENERGY COST (after est. refund)** | **{{ ('£%.2f' | format(effective_total / 100)) if effective_total is not none else '—' }}** |
+        | **TOTAL NET ENERGY COST (estimated)** | **{{ ('£%.2f' | format(effective_total / 100)) if effective_total is not none else '—' }}** |
 
-        _Gross import and standing charges remain recorded normally. Weekend Happy Hours refund up to 16 kWh per booked hour via a later Octopus account credit. This is an estimate from verified import and the rate captured with each reward hour, not confirmed Octopus settlement. Missing historical proof is excluded rather than assumed free._
+        _Includes supported Happy Hour refunds, extra EV-only discounts and additional Power Down bonus value once per event. Awarded Octopoints are not cash redemption. Regular overnight cheap rates are already in gross import. Unverified EV intervals remain at the recorded rate; £0 of applied discount does not prove no EV saving. EV estimates use retained trace and matching gross-charge evidence only (up to 90 days); all totals remain provisional until supplier settlement._
     - type: markdown
       title: Tariffs & battery now
       content: |
@@ -370,12 +374,15 @@ views:
               |---|---:|
               | Electricity import (gross) | {{ ('£%.2f' | format((live.get('electricity_import_cost_pence') | float) / 100)) if live.get('electricity_import_cost_pence') is not none else '—' }} |
               | Est. Happy Hour refund (pending) | {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }} |
+              | Est. extra EV slot discount | {{ ('−£%.2f' | format((live.get('ev_estimated_discount_pence') | float) / 100)) if live.get('ev_estimated_discount_pence') is not none else '—' }} |
               | **Effective import** | **{{ ('£%.2f' | format((live.get('electricity_effective_import_cost_pence') | float) / 100)) if live.get('electricity_effective_import_cost_pence') is not none else '—' }}** |
               | Standing charge | {{ ('£%.2f' | format((live.get('electricity_standing_charge_pence') | float) / 100)) if live.get('electricity_standing_charge_pence') is not none else '—' }} |
               | Estimated export credit | {{ ('−£%.2f' | format((live.get('electricity_export_income_pence') | float) / 100)) if live.get('electricity_export_income_pence') is not none else '—' }} |
-              | **Electricity after est. refund** | **{{ ('£%.2f' | format((live.get('electricity_effective_total_cost_pence') | float) / 100)) if live.get('electricity_effective_total_cost_pence') is not none else '—' }}** |
+              | Power Down bonus (awarded points value) | {{ ('−£%.2f' | format((live.get('power_down_awarded_pence') | float) / 100)) if live.get('power_down_awarded_pence') is not none else '—' }} |
+              | Power Down bonus (estimated) | {{ ('−£%.2f' | format((live.get('power_down_estimated_pence') | float) / 100)) if live.get('power_down_estimated_pence') is not none else '—' }} |
+              | **Electricity after adjustments** | **{{ ('£%.2f' | format((live.get('electricity_effective_total_cost_pence') | float) / 100)) if live.get('electricity_effective_total_cost_pence') is not none else '—' }}** |
               | Gas | {{ ('£%.2f' | format((live.get('gas_total_cost_pence') | float) / 100)) if live.get('gas_total_cost_pence') is not none else '—' }} |
-              | **TOTAL AFTER EST. REFUND** | **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** |
+              | **TOTAL NET ENERGY COST (estimated)** | **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** |
 
       - type: entities
         title: Energy today
@@ -736,7 +743,7 @@ views:
       - type: markdown
         content: |
           # Compare
-          Two views of the same property: **Without KEMS** estimates the counterfactual cost if the solar/battery/KEMS system had never been installed; **Live** shows measured costs after the estimated, unsettled Happy Hour refund. Gross import and export remain separate. ROI is a separate accrued accounting ledger.
+          Two views of the same property: **Without KEMS** estimates the counterfactual cost if the solar/battery/KEMS system had never been installed; **Live** shows measured costs after supported estimated EV and Happy Hour adjustments and Power Down bonuses. Gross import and export remain separate. ROI is a separate accrued accounting ledger.
 
       - type: grid
         columns: 2
@@ -782,7 +789,10 @@ views:
 
               Est. Happy Hour refund (pending): {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }}  
 
-              _Measured property data after estimated, unsettled Octopus refund. Gross billing remains separately recorded._
+              Est. extra EV slot discount: {{ ('−£%.2f' | format((live.get('ev_estimated_discount_pence') | float) / 100)) if live.get('ev_estimated_discount_pence') is not none else '—' }}  
+              Power Down bonus (awarded and estimated): {{ ('−£%.2f' | format((live.get('power_down_reward_pence') | float) / 100)) if live.get('power_down_reward_pence') is not none else '—' }}  
+
+              _Measured property data after estimated, unsettled Octopus adjustments and additional Power Down bonus value. Gross billing remains separately recorded._
 
       - type: markdown
         title: Today — side by side
@@ -802,7 +812,9 @@ views:
           |---|---:|---:|
           | Total energy cost | {{ ('£%.2f' | format(base_total / 100)) if base_total is not none else '—' }} | {{ ('£%.2f' | format(live_total / 100)) if live_total is not none else '—' }} |
           | Est. Happy Hour refund (pending) | — | {{ ('−£%.2f' | format(credit / 100)) if credit is not none else '—' }} |
-          | Electricity (Live after est. refund) | {{ ('£%.2f' | format(base_e / 100)) if base_e is not none else '—' }} | {{ ('£%.2f' | format(live_e / 100)) if live_e is not none else '—' }} |
+          | Est. extra EV slot discount | — | {{ ('−£%.2f' | format((live.get('ev_estimated_discount_pence') | float) / 100)) if live.get('ev_estimated_discount_pence') is not none else '—' }} |
+          | Power Down bonus (awarded and estimated) | — | {{ ('−£%.2f' | format((live.get('power_down_reward_pence') | float) / 100)) if live.get('power_down_reward_pence') is not none else '—' }} |
+          | Electricity (Live after adjustments) | {{ ('£%.2f' | format(base_e / 100)) if base_e is not none else '—' }} | {{ ('£%.2f' | format(live_e / 100)) if live_e is not none else '—' }} |
           | Gas | {{ ('£%.2f' | format(gas / 100)) if gas is not none else '—' }} | {{ ('£%.2f' | format(gas / 100)) if gas is not none else '—' }} |
           | Grid import | {{ state_attr('sensor.kems_compare_no_system_cost_today', 'grid_import_kwh') if state_attr('sensor.kems_compare_no_system_cost_today', 'grid_import_kwh') is not none else '—' }} | {{ live.get('grid_import_kwh', '—') }} |
           | Grid export | {{ state_attr('sensor.kems_compare_no_system_cost_today', 'grid_export_kwh') if state_attr('sensor.kems_compare_no_system_cost_today', 'grid_export_kwh') is not none else '—' }} | {{ live.get('grid_export_kwh', '—') }} |
@@ -818,7 +830,7 @@ views:
           {% endif %}
           {% endif %}
 
-          _Live uses the estimated, unsettled Happy Hour refund; gross electricity import remains recorded normally. Without KEMS uses the same measured-history baseline as ROI when source evidence matches (or an explicitly labelled scenario replay fallback). Gas and standing charges are shown on both sides; ROI may also include distinct supplier event rewards._
+          _Live uses supported estimated EV discounts, Happy Hour refunds and distinct Power Down bonuses; gross electricity import remains recorded normally. Without KEMS uses the same measured-history baseline as ROI when source evidence matches (or an explicitly labelled scenario replay fallback). Gas and standing charges are shown on both sides. An EV tariff discount is not automatically additional KEMS-created ROI; the counterfactual tariff basis must also match._
 
       - type: history-graph
         title: Electricity net cost — Live vs Without KEMS (before standing and HH)
