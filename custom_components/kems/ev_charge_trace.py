@@ -15,7 +15,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_NAMESPACE
-from .kems_core.cheap_grid_policy import qualified_dynamic_ev_charge_kw
+from .kems_core.cheap_grid_policy import (
+    physical_source_age,
+    qualified_dynamic_ev_charge_kw,
+)
 from .kems_core.models import ControlConfig, Snapshot
 from .kems_core.shared_bus_balance import candidate_extra_slot_house_routing
 
@@ -340,7 +343,7 @@ def extra_slot_cost_sample(
         "battery_power_kw",
         "solar_power_kw",
     ):
-        age = snapshot.source_age_seconds.get(field)
+        age = physical_source_age(snapshot, field)
         if (
             field in snapshot.stale_fields
             or not _finite_number(age)
@@ -561,6 +564,11 @@ class EVChargeTraceRecorder:
         self._unsaved = 0
         self._cost_buckets: dict[str, Any] = {}
         self._cost_previous: dict[str, Any] | None = None
+
+    @property
+    def financial_cost_buckets(self) -> dict[str, Any]:
+        """Expose all retained qualified estimates, never a supplier settlement."""
+        return {key: dict(row) for key, row in self._cost_buckets.items()}
 
     @property
     def state(self) -> dict[str, Any]:

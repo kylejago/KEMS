@@ -386,6 +386,11 @@ class ROIRewardRecorder:
             )
 
     @property
+    def power_down_receipts(self) -> dict[str, dict]:
+        """Expose retained incremental reward receipts, not export income."""
+        return {key: dict(row) for key, row in self._power_downs.items()}
+
+    @property
     def historical_joined_bookings(self) -> list[dict]:
         """Expose copied supplier identity, not actual or estimated credits."""
         return [dict(item) for item in self._joined_happy_hours.values()]

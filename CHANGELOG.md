@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.288
+
+- Canonical Live net energy cost deducts separate retained Power Down awarded points value and meter-supported estimated bonuses, with supplier award replacing the estimate, not normal export revenue. Gross meter ledger remains unchanged.
+- Include bounded EV-only estimated rate adjustments only when matched native gross day-rate replay and half-hour import evidence support them; report pending amounts separately, reject overlapping Happy Hour credits and preserve overnight rates. Native-poll freshness improves EV evidence.
+- Home, Live and canonical historical periods show the adjusted total; daily and weekly WhatsApp continue using the same canonical total. Gross strategy comparisons and existing ROI baseline remain distinct: an EV tariff discount is not automatically KEMS-created return.
+- Estimates are not supplier settlement; retained EV evidence is bounded to 90 days. Missing or incompatible data remains unverified. No new tariff, inverter or EV authority; all existing electrical limits and safe-first updater policies unchanged.
+
 ## 0.9.0-alpha9.287
 
 - Solar-routing financial shadow accepts the reviewed matching native-poll observation for unchanged physical SOC and power, preserving raw timestamps and stale-field vetoes.

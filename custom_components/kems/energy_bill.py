@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from math import isfinite
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from .kems_core import KEMSData, ScenarioSummary, Snapshot
 from .product_types import (
@@ -197,6 +199,220 @@ def _settled_power_down_reward(
     return round(max(_f(result.bonus_pence), 0.0), 2)
 
 
+_LONDON = ZoneInfo("Europe/London")
+
+
+def _nonnegative(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        n = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return n if isfinite(n) and n >= 0 else None
+
+
+def _aware(value: Any) -> datetime | None:
+    try:
+        dt = (
+            value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+        )
+        return dt.astimezone(UTC) if dt.utcoffset() is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _power_down_by_day(receipts, now):
+    """Use one retained receipt per event; never count normal export again."""
+    days = {}
+    windows = {}
+    for receipt in receipts.values():
+        if not isinstance(receipt, Mapping):
+            continue
+        pence = _nonnegative(receipt.get("pence"))
+        try:
+            day = date.fromisoformat(receipt.get("day", ""))
+        except (TypeError, ValueError):
+            continue
+        if pence is None or day > now.astimezone(_LONDON).date():
+            continue
+        awarded = (
+            receipt.get("supplier_settled") is True
+            and receipt.get("basis") == "supplier_awarded_octopoints"
+        )
+        estimate = receipt.get("supplier_settled") is False and receipt.get(
+            "basis"
+        ) in (
+            "meter_supported_modelled_power_down_bonus",
+            "meter_supported_supplier_interval_power_down_bonus",
+        )
+        if not awarded and not estimate:
+            continue
+        start, end = _aware(receipt.get("start")), _aware(receipt.get("end"))
+        if start is not None and end is not None:
+            if not start < end <= now or end.astimezone(_LONDON).date() != day:
+                continue
+            key = (start, end)
+            prior = windows.get(key)
+            # Supplier award replaces the modelled estimate. Conflicting
+            # awards for the same event window are not additive.
+            if prior is not None and (prior[1] or not awarded):
+                continue
+            windows[key] = (day, awarded, pence)
+        else:
+            # Older meter-supported receipts are already keyed by event ID.
+            # The recorder rejects ambiguous same-day provider aliases.
+            if awarded:
+                continue
+            totals = days.setdefault(day, [0.0, 0.0])
+            totals[1] += pence
+    for day, awarded, pence in windows.values():
+        days.setdefault(day, [0.0, 0.0])[0 if awarded else 1] += pence
+    return days
+
+
+def _ev_discount_by_day(
+    actual, records, buckets, now, *, paid_export, happy_hour_receipts=()
+):
+    """Match sampled EV discounts to the gross native day-rate replay.
+
+    The existing trace proves only bounded candidate intervals, not supplier
+    settlement. Require matching whole-day gross replay and same-price
+    half-hour grid capacity; do not deduct an unsupported trace estimate
+    from a supplier-adjusted bill or extrapolate missing intervals.
+    """
+    candidates = {}
+    pending = {}
+    for key, row in buckets.items():
+        if not isinstance(row, Mapping):
+            continue
+        start = _aware(key)
+        end = _aware(row.get("last_end"))
+        energy = _nonnegative(row.get("estimated_candidate_ev_kwh"))
+        gross = _nonnegative(row.get("day_rate_comparison_pence"))
+        cheap = _nonnegative(row.get("estimated_ev_charge_pence"))
+        seconds = _nonnegative(row.get("covered_seconds"))
+        if (
+            start is None
+            or end is None
+            or start.timestamp() % 1800
+            or not start < end < start + timedelta(minutes=30)
+            or end > now
+            or energy is None
+            or energy <= 0
+            or gross is None
+            or cheap is None
+            or not 0 <= cheap < gross
+            or seconds is None
+            or not 0 < seconds <= (end - start).total_seconds()
+        ):
+            continue
+        day = start.astimezone(_LONDON).date()
+        if day not in actual:
+            continue
+        if start in candidates:
+            continue
+        candidates[start] = (day, energy, gross, cheap)
+        pending[day] = pending.get(day, 0.0) + gross - cheap
+    if not candidates or not paid_export:
+        return {}, pending
+
+    # Reconstruct the gross CT-based replay using the same left-observation
+    # interval limit as the native simulation. Missing/fallback telemetry
+    # cannot prove the gross basis. Cross-day boundary uncertainty stays pending.
+    wanted_days = set(pending)
+    daily_gross = {}
+    invalid_days = set()
+    slots = {}
+    ordered = sorted(records, key=lambda item: item.timestamp)
+    for left, right in zip(ordered, ordered[1:], strict=False):
+        a, b = _aware(left.timestamp), _aware(right.timestamp)
+        if a is None or b is None or b <= a:
+            continue
+        day = a.astimezone(_LONDON).date()
+        if day not in wanted_days:
+            continue
+        if b.astimezone(_LONDON).date() != day:
+            continue
+        hours = min((b - a).total_seconds() / 3600, 0.5)
+        rate = _nonnegative(getattr(left, "current_import_rate", None))
+        grid = _nonnegative(getattr(left, "grid_import_kw", None))
+        if (
+            rate is None
+            or grid is None
+            or "current_import_rate" in getattr(left, "tariff_stale_fields", ())
+            or "grid_import_kw" in getattr(left, "stale_fields", ())
+            or (
+                getattr(left, "house_load_kw", None) is None
+                and getattr(left, "grid_import_kw", None) is None
+            )
+            or (
+                getattr(right, "house_load_kw", None) is None
+                and getattr(right, "grid_import_kw", None) is None
+            )
+        ):
+            invalid_days.add(day)
+            continue
+        daily_gross[day] = daily_gross.get(day, 0.0) + grid * hours * rate
+        if (
+            getattr(left, "off_peak", None) is not False
+            or getattr(left, "cheap_period_confirmed", False)
+            or getattr(left, "saving_session_active", False)
+        ):
+            continue
+        # Only count the part of a priced interval in its own half-hour.
+        slot = datetime.fromtimestamp(int(a.timestamp() // 1800) * 1800, UTC)
+        if slot not in candidates:
+            continue
+        expected_rate = candidates[slot][2] / candidates[slot][1]
+        if abs(expected_rate - rate) > 0.01:
+            continue
+        overlap = min(hours, (slot + timedelta(minutes=30) - a).total_seconds() / 3600)
+        slots[slot] = slots.get(slot, 0.0) + grid * max(overlap, 0.0)
+
+    # On mixed reward days, require the complete credited value to be
+    # explained by non-overlapping retained completed Happy Hour receipts.
+    reward_windows = {}
+    for receipt in happy_hour_receipts:
+        if not isinstance(receipt, Mapping) or receipt.get("completed") is not True:
+            continue
+        a, b = _aware(receipt.get("start")), _aware(receipt.get("end"))
+        amount = _nonnegative(receipt.get("credit_pence"))
+        if a is None or b is None or not a < b <= now or amount is None:
+            continue
+        day = a.astimezone(_LONDON).date()
+        if b.astimezone(_LONDON).date() != day:
+            continue
+        reward_windows.setdefault(day, {})[(a, b)] = amount
+
+    applied = {}
+    for start, (day, energy, gross, cheap) in candidates.items():
+        row = actual[day]
+        native = _nonnegative(row.get("import_cost_pence"))
+        windows = reward_windows.get(day, {})
+        hh_credit = max(_f(row.get("happy_hour_estimated_credit_pence")), 0.0)
+        hh_matched = hh_credit <= 0 or abs(sum(windows.values()) - hh_credit) <= 0.05
+        overlaps_reward = any(
+            a < start + timedelta(minutes=30) and start < b for a, b in windows
+        )
+        if (
+            day in invalid_days
+            or native is None
+            or day not in daily_gross
+            or abs(native - daily_gross[day]) > 0.05
+            or slots.get(start, 0.0) + 0.001 < energy
+            or not hh_matched
+            or overlaps_reward
+        ):
+            continue
+        discount = gross - cheap
+        if applied.get(day, 0.0) + discount + hh_credit > native + 0.001:
+            continue
+        applied[day] = applied.get(day, 0.0) + discount
+        pending[day] -= discount
+    return applied, {day: max(value, 0.0) for day, value in pending.items()}
+
+
 def _live(
     rows: list[Mapping[str, Any]],
     days: set[date],
@@ -204,6 +420,11 @@ def _live(
     gas_standing: Mapping[date, float],
     data: KEMSData,
     gas_available: bool,
+    *,
+    power_down_awarded_pence: float = 0.0,
+    power_down_estimated_pence: float = 0.0,
+    ev_discount_pence: float = 0.0,
+    ev_discount_pending_pence: float = 0.0,
 ) -> dict[str, Any]:
     if not rows:
         return {"ready": False, "total_energy_cost_pence": None}
@@ -232,9 +453,17 @@ def _live(
         2,
     )
     credited_energy = round(max(_sum(rows, "happy_hour_credited_import_kwh"), 0.0), 3)
-    effective_import = round(imported - credit, 2)
-    effective_electricity = round(electricity_total - credit, 2)
-    effective_total = round(total - credit, 2) if total is not None else None
+    ev_discount = round(
+        min(max(ev_discount_pence, 0.0), max(imported - credit, 0.0)), 2
+    )
+    awarded = round(max(power_down_awarded_pence, 0.0), 2)
+    estimated_bonus = round(max(power_down_estimated_pence, 0.0), 2)
+    reward = round(awarded + estimated_bonus, 2)
+    effective_import = round(imported - credit - ev_discount, 2)
+    effective_electricity = round(effective_import + standing - exported - reward, 2)
+    effective_total = (
+        round(effective_electricity + gas_total, 2) if total is not None else None
+    )
     return {
         "ready": total is not None,
         "electricity_import_cost_pence": imported,
@@ -247,8 +476,17 @@ def _live(
         "total_energy_effective_cost_pence": effective_total,
         "electricity_standing_charge_pence": standing,
         "electricity_export_income_pence": exported,
-        "power_down_reward_pence": 0.0,
-        "supplier_energy_credit_pence": 0.0,
+        "power_down_reward_pence": reward,
+        "power_down_awarded_pence": awarded,
+        "power_down_estimated_pence": estimated_bonus,
+        "power_down_awards_are_octopoints_not_cash_settlement": True,
+        "supplier_energy_credit_pence": awarded,
+        "ev_estimated_discount_pence": ev_discount,
+        "ev_discount_pending_pence": round(max(ev_discount_pending_pence, 0.0), 2),
+        "ev_discount_supplier_confirmed": False,
+        "ev_discount_complete_session_coverage": False,
+        "net_cost_basis": "gross ledger less supported estimated credits and awards",
+        "net_cost_supplier_settled": False,
         "electricity_total_cost_pence": electricity_total,
         **gas,
         "total_energy_cost_pence": total,
@@ -394,6 +632,9 @@ def build_energy_cost_comparison(
     history_records: list[Snapshot],
     export_tariff_type: str,
     now: datetime,
+    power_down_receipts: Mapping[str, Any] | None = None,
+    ev_cost_buckets: Mapping[str, Any] | None = None,
+    happy_hour_receipts=(),
 ) -> dict[str, Any]:
     """Return the one financial payload used by Home Assistant and KEMS Web."""
     actual = _daily(daily_records, tracking_date, tracking_values)
@@ -411,12 +652,34 @@ def build_energy_cost_comparison(
     )
     retained = _strategy_days(agile_daily, agile_state, retained_key, now.date())
 
+    rewards = _power_down_by_day(power_down_receipts or {}, now)
+    ev_applied, ev_pending = _ev_discount_by_day(
+        actual,
+        history_records,
+        ev_cost_buckets or {},
+        now,
+        paid_export=export_tariff_type == EXPORT_TARIFF_TYPE_AGILE,
+        happy_hour_receipts=happy_hour_receipts,
+    )
     periods: dict[str, Any] = {}
     for key, (_, label) in PERIODS.items():
         start, end = _bounds(key, now.date(), actual_days)
         dates = {day for day in actual_days if start <= day <= end}
         rows = [actual[day] for day in sorted(dates)]
-        live = _live(rows, dates, elec_standing, gas_standing, data, gas_available)
+        live = _live(
+            rows,
+            dates,
+            elec_standing,
+            gas_standing,
+            data,
+            gas_available,
+            power_down_awarded_pence=sum(rewards.get(day, (0, 0))[0] for day in dates),
+            power_down_estimated_pence=sum(
+                rewards.get(day, (0, 0))[1] for day in dates
+            ),
+            ev_discount_pence=sum(ev_applied.get(day, 0.0) for day in dates),
+            ev_discount_pending_pence=sum(ev_pending.get(day, 0.0) for day in dates),
+        )
         gas = {name: value for name, value in live.items() if name.startswith("gas_")}
         settled_reward = _settled_power_down_reward(data, start, end, now)
 
@@ -498,9 +761,9 @@ def build_energy_cost_comparison(
         "basis": "bill_equivalent",
         "formula": (
             "gross electricity import + electricity standing charge - electricity "
-            "export income - settled Power Down rewards + gas usage + gas "
-            "standing charge; estimated Happy Hour refund shown separately as "
-            "effective cost, not settled"
+            "export income + gas usage + gas standing charge; effective cost "
+            "deducts supported Happy Hour and EV-only estimates and additional "
+            "Power Down awards/estimates, not supplier settlement"
         ),
         "battery_wear_included": False,
         "gas_included": True,

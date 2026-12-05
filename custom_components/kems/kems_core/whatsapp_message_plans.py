@@ -213,7 +213,8 @@ def _bill_effective_total(
 
     A stale or incomplete dashboard snapshot must never override the recorded
     period ledger. The canonical bill includes electricity, gas, standing
-    charges, export credits and eligible estimated Happy Hour refunds.
+    charges, export credits and supported Happy Hour/EV estimates and Power
+    Down bonus value.
     """
     period = matching_completed_period(bill_equivalent_periods, start, end)
     if period is None:
