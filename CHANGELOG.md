@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.289
+
+- Automatically review closed, post-commissioning historical electricity charges against complete non-conflicting supplier meter days and independently retained native tariff rates. Require complete, internally consistent native ROI rows and a matching gross import replay; withhold mixed reward/EV import days without interval attribution.
+- Reversible dated corrections feed actual recovered value, ROI percentage, remaining investment and canonical bill/WhatsApp periods. Native ledger, prior settlement, reward estimates and simulation-based predicted payback remain unchanged. No estimate establishes permanent payback.
+- Compare applies the same supported EV-only estimate to both actual and no-system bills when native load membership and gross counterfactual agree; no incremental investment value is inferred. Missing or unmatched evidence stays provisional.
+- The ROI view discloses historical corrections and pending days. Cached autonomous review uses existing retained evidence, not additional API calls or recurring CSV uploads. No physical control changes; safe-first updater remains unchanged.
+
 ## 0.9.0-alpha9.288
 
 - Canonical Live net energy cost deducts separate retained Power Down awarded points value and meter-supported estimated bonuses, with supplier award replacing the estimate, not normal export revenue. Gross meter ledger remains unchanged.
