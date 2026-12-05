@@ -52,7 +52,16 @@ def _inputs(*, current_rate: float = 12.0, future_rate: float = 30.0):
         cheap_period_confirmed=False,
         saving_session_active=False,
         stale_fields=(),
-        source_age_seconds={"battery_soc": 9.1},
+        ev_connected=False,
+        ev_charging=False,
+        source_age_seconds={
+            "battery_soc": 9.1,
+            "solar_power_kw": 9.1,
+            "house_load_kw": 9.1,
+            "battery_power_kw": 9.1,
+            "grid_import_kw": 9.1,
+            "grid_export_kw": 9.1,
+        },
     )
     forecast = SimpleNamespace(ready=True, confidence_percent=72.0)
     future = SimpleNamespace(
@@ -322,3 +331,97 @@ def test_shadow_cannot_manipulate_live_control_state_on_inconsistent_sources() -
     assert result["status"] == "insufficient_evidence"
     assert args["agile_state"]["rolling_export_plan"] == original_plan
     assert result["hardware_writes"] == "forbidden"
+
+
+def _dec5_morning():
+    args = _inputs(current_rate=19.61, future_rate=33.08)
+    snap = args["snapshot"]
+    snap.timestamp = NOW
+    snap.solar_power_kw = 2.926
+    snap.house_load_kw = 2.057
+    snap.battery_power_kw = -0.840
+    snap.grid_import_kw = 0.0
+    snap.grid_export_kw = 0.038
+    snap.battery_soc = 80.0
+    snap.ev_connected = True
+    snap.ev_charging = False
+    snap.ev_power_kw = 0.0
+    snap.ev_power_age_seconds = 21.6
+    snap.source_age_seconds.update(battery_soc=1048.9)
+    snap.native_poll_evidence = {
+        "source": "foxess_modbus_1.16.0_KH_133",
+        "completed_at": (NOW - timedelta(seconds=22.9)).isoformat(),
+        "oldest_observation_age_seconds": 47.882,
+        "values": {"battery_soc": 80.0},
+    }
+    return args
+
+
+def test_dec5_connected_idle_surplus_and_matching_native_soc():
+    args = _dec5_morning()
+    result = evaluate_solar_routing_shadow(**args)
+    assert result["estimated_solar_captured_in_battery_kw"] == 0.84
+    assert result["physical_solar_flow"]["ev_idle_basis"] == "connected_idle_fresh_power"
+    assert result["physical_soc_age_seconds"] == 1048.9
+    assert result["effective_physical_soc_age_seconds"] == 47.882
+    assert result["physical_soc_evidence_basis"] == "matching_native_poll"
+    assert result["status"] == "keep_self_use"
+    assert result["hardware_writes"] == "forbidden"
+
+
+@pytest.mark.parametrize("change", ["old", "mismatch", "wrong_source", "future"])
+def test_dec5_invalid_native_soc_does_not_remove_freshness_gate(change):
+    args = _dec5_morning()
+    proof = args["snapshot"].native_poll_evidence
+    if change == "old":
+        proof["oldest_observation_age_seconds"] = 61
+    elif change == "mismatch":
+        proof["values"]["battery_soc"] = 81
+    elif change == "wrong_source":
+        proof["source"] = "same_device_heartbeat"
+    else:
+        proof["completed_at"] = (NOW + timedelta(seconds=1)).isoformat()
+    result = evaluate_solar_routing_shadow(**args)
+    assert result["status"] == "insufficient_evidence"
+    assert "too old" in result["reason"]
+
+
+@pytest.mark.parametrize(
+    "charging,power,age",
+    [(True, 7.295, 10), (False, 0.0, 61), (False, 0.3, 10)],
+)
+def test_dec5_active_or_unverified_ev_cannot_be_a_solar_candidate(charging, power, age):
+    args = _dec5_morning()
+    snap = args["snapshot"]
+    snap.ev_charging = charging
+    snap.ev_power_kw = power
+    snap.ev_power_age_seconds = age
+    result = evaluate_solar_routing_shadow(**args)
+    assert result["status"] in ("higher_priority", "insufficient_evidence")
+    assert result["estimated_solar_captured_in_battery_kw"] is None
+    assert result["hardware_writes"] == "forbidden"
+
+
+def test_dec5_afternoon_scheduled_export_has_priority_over_solar():
+    args = _dec5_morning()
+    snap = args["snapshot"]
+    snap.solar_power_kw = 0.0
+    snap.house_load_kw = 1.170
+    snap.battery_power_kw = 7.199
+    snap.grid_export_kw = 5.798
+    snap.battery_soc = 71.0
+    args["agile_state"]["rolling_export_plan"]["current_battery_export_target_kw"] = 5.512
+    result = evaluate_solar_routing_shadow(**args)
+    assert result["status"] == "higher_priority"
+    assert result["reason"] == "Scheduled Force Discharge already active"
+    assert result["hardware_writes"] == "forbidden"
+
+
+def test_current_slot_is_not_spare_future_export_capacity():
+    args = _inputs(current_rate=35.0, future_rate=10.0)
+    args["agile_state"]["rolling_export_plan"]["selected_slots"] = [
+        _slot(NOW, 40.0)
+    ]
+    result = evaluate_solar_routing_shadow(**args)
+    assert result["status"] == "insufficient_evidence"
+    assert "spare future export capacity" in result["reason"]

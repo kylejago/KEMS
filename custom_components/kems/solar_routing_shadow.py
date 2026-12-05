@@ -7,6 +7,11 @@ from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
 
+if __package__:
+    from .kems_core.cheap_grid_policy import native_poll_observation
+else:
+    from kems_core.cheap_grid_policy import native_poll_observation
+
 _MARGIN_PENCE = 0.5
 _CONFIDENCE_MIN = 65.0
 _SOC_MAX_AGE_SECONDS = 180.0
@@ -23,12 +28,45 @@ def _num(value: Any) -> float | None:
     return number if isfinite(number) else None
 
 
+def _physical_age(snapshot: Any, field: str) -> tuple[float | None, str]:
+    """Do not promote a same-device heartbeat into a new measurement."""
+    if field in (getattr(snapshot, "stale_fields", ()) or ()):
+        return None, "stale"
+    ages = getattr(snapshot, "source_age_seconds", None)
+    raw = _num(ages.get(field)) if isinstance(ages, Mapping) else None
+    native = native_poll_observation(snapshot, field)
+    if native is not None and (raw is None or raw < 0 or native[1] < raw):
+        return native[1], "matching_native_poll"
+    return raw, "raw_report"
+
+
+def _ev_idle_basis(snapshot: Any) -> str:
+    connected = getattr(snapshot, "ev_connected", None)
+    charging = getattr(snapshot, "ev_charging", None)
+    power = _num(getattr(snapshot, "ev_power_kw", None))
+    age = _num(getattr(snapshot, "ev_power_age_seconds", None))
+    if charging is True or (power is not None and abs(power) > 0.05):
+        return "active_or_nonzero_ev"
+    if connected is False and charging is not True:
+        return "reported_disconnected"
+    if (
+        connected is True
+        and charging is False
+        and power is not None
+        and 0 <= power <= 0.05
+        and age is not None
+        and 0 <= age <= 60
+    ):
+        return "connected_idle_fresh_power"
+    return "ev_idle_unverified"
+
+
 def _physical_solar_flow(snapshot: Any) -> dict[str, Any]:
     """Report physical solar/battery/grid evidence separately from the twin.
 
     There is no independent solar-to-grid submeter. Infer a bounded possible
-    PV-to-battery contribution only if all physical sensors are fresh, no EV
-    is connected, grid import is negligible, and the same-sample power
+    PV-to-battery contribution only if all physical sensors are fresh, the EV
+    is disconnected or observed idle, grid import is negligible, and the power
     balance agrees. Never feed these reporting estimates into dispatch.
     """
     solar = _num(getattr(snapshot, "solar_power_kw", None))
@@ -45,6 +83,9 @@ def _physical_solar_flow(snapshot: Any) -> dict[str, Any]:
         "measured_total_grid_export_kw": grid_export,
         "measured_total_grid_import_kw": grid_import,
         "estimated_pv_to_battery_kw": None,
+        "pv_to_battery_lower_bound_kw": None,
+        "ev_idle_basis": _ev_idle_basis(snapshot),
+        "power_evidence_basis": {},
         "metered_pv_to_grid_kw": None,
         "measurement_basis": "FoxESS physical flows; PV-only export not metered",
         "reporting_only": True,
@@ -55,9 +96,6 @@ def _physical_solar_flow(snapshot: Any) -> dict[str, Any]:
         for value in (solar, house, grid_import, grid_export, charging)
     ):
         return evidence
-    ages = getattr(snapshot, "source_age_seconds", None)
-    if not isinstance(ages, dict):
-        return evidence
     for key in (
         "solar_power_kw",
         "house_load_kw",
@@ -65,10 +103,14 @@ def _physical_solar_flow(snapshot: Any) -> dict[str, Any]:
         "grid_import_kw",
         "grid_export_kw",
     ):
-        age = _num(ages.get(key))
+        age, basis = _physical_age(snapshot, key)
+        evidence["power_evidence_basis"][key] = basis
         if age is None or age < 0 or age > 180:
             return evidence
-    if getattr(snapshot, "ev_connected", True):
+    if evidence["ev_idle_basis"] not in (
+        "reported_disconnected",
+        "connected_idle_fresh_power",
+    ):
         return evidence
     # For a fresh near-zero grid import, the PV surplus is the conservative
     # maximum possible source of observed battery charging. Require the entire
@@ -83,6 +125,12 @@ def _physical_solar_flow(snapshot: Any) -> dict[str, Any]:
         evidence["status"] = "bounded_physical_inference"
         evidence["estimated_pv_to_battery_kw"] = round(
             min(charging, max(solar - house, 0.0)), 3
+        )
+        # Grid import may supply part of the charge; this is a conservative
+        # attribution estimate under the balanced-sample assumption, not a
+        # circuit meter or independent EV isolation proof.
+        evidence["pv_to_battery_lower_bound_kw"] = round(
+            max(evidence["estimated_pv_to_battery_kw"] - grid_import, 0.0), 3
         )
     return evidence
 
@@ -127,7 +175,7 @@ def _future_marginal_rate(
         if (
             start is None
             or end is None
-            or end <= now
+            or start <= now
             or end <= start
             or rate is None
             or rate <= 0
@@ -259,6 +307,10 @@ def evaluate_solar_routing_shadow(
         return verdict("insufficient_evidence", "Current battery target unavailable")
     if target > _EPSILON:
         return verdict("higher_priority", "Scheduled Force Discharge already active")
+    if physical_flow["ev_idle_basis"] == "active_or_nonzero_ev":
+        return verdict("higher_priority", "Active EV battery protection")
+    if physical_flow["ev_idle_basis"] == "ev_idle_unverified":
+        return verdict("insufficient_evidence", "EV idle state not verified")
     if set(getattr(snapshot, "stale_fields", ()) or ()) & {
         "solar_power_kw",
         "house_load_kw",
@@ -338,6 +390,10 @@ def evaluate_solar_routing_shadow(
     soc = _num(getattr(snapshot, "battery_soc", None))
     ages = getattr(snapshot, "source_age_seconds", None)
     raw_soc_age = _num(ages.get("battery_soc")) if isinstance(ages, Mapping) else None
+    soc_age, soc_basis = _physical_age(snapshot, "battery_soc")
+    base["physical_soc_age_seconds"] = raw_soc_age
+    base["effective_physical_soc_age_seconds"] = soc_age
+    base["physical_soc_evidence_basis"] = soc_basis
     max_charge = _num(getattr(config, "max_charge_kw", None))
     export_limit = _num(getattr(config, "export_limit_kw", None))
     inverter_limit = _num(getattr(config, "inverter_limit_kw", None))
@@ -371,12 +427,18 @@ def evaluate_solar_routing_shadow(
     # watts and the separate physical-energy lower bound move. A lower SOC
     # bound is NOT proof of free charging headroom. Never infer a physically
     # full battery, or recommend a new mode, from an old raw SOC register.
-    if raw_soc_age is None or raw_soc_age < 0 or raw_soc_age > _SOC_MAX_AGE_SECONDS:
+    if soc_age is None or soc_age < 0 or soc_age > _SOC_MAX_AGE_SECONDS:
         return verdict(
             "insufficient_evidence",
             "Physical battery SOC report is too old to establish storage headroom",
             physical_soc_age_seconds=raw_soc_age,
             physical_soc_lower_bound_percent=_num(plan.get("planning_soc_percent")),
+        )
+    if physical_flow["status"] != "bounded_physical_inference":
+        return verdict(
+            "insufficient_evidence",
+            "Solar charging attribution lacks fresh balanced physical evidence",
+            **observed_basis,
         )
     remaining_h = max((_time(slot.get("valid_to")) - now).total_seconds() / 3600.0, 0.0)
     export_headroom_kw = max(export_limit - grid_export, 0.0)
@@ -385,7 +447,11 @@ def evaluate_solar_routing_shadow(
     # within both independently metered export and shared KH7 AC headroom.
     # No dedicated PV export register exists; this is still shadow evidence.
     redirect_kw = min(
-        divertible_kw, max_charge, export_headroom_kw, inverter_headroom_kw
+        divertible_kw,
+        physical_flow["pv_to_battery_lower_bound_kw"],
+        max_charge,
+        export_headroom_kw,
+        inverter_headroom_kw,
     )
     headroom_basis = {
         **observed_basis,
