@@ -32,6 +32,9 @@ jobs:
       - name: Repository control writer inventory
         run: python scripts/audit_control_writers.py
 
+      - name: Exact duplicate module and reference inventory
+        run: python scripts/audit_duplicate_runtime_modules.py
+
       - name: Black
         run: python -m black --check --diff .
 

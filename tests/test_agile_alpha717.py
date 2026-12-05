@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 INTEGRATION = ROOT / "custom_components" / "kems"
 
 
@@ -86,7 +87,7 @@ def test_alpha717_runtime_install_order_is_after_rolling_and_live() -> None:
 
 def test_alpha717_dashboard_patch_keeps_valid_yaml_fragments() -> None:
     """The extra rolling entities must remain valid Lovelace YAML."""
-    path = INTEGRATION / "agile_alpha717_dashboard.py"
+    path = LEGACY_RUNTIME / "agile_alpha717_dashboard.py"
     replacement = _string_constant(path, "_ROLLING_REPLACEMENT")
     sample = (
         "type: entities\n"

@@ -95,7 +95,7 @@ def ohme_extra_slot_evidence(
         "supplier_discount_confirmed": False,
         "household_cheap_rate_authorised": False,
         "desired_extra_slot_allocation": (
-            "grid_to_ev_solar_and_battery_to_house"
+            "grid_to_ev_and_house_surplus_solar_to_battery"
             if treatment == OHME_EXTRA_SLOT_EV_ONLY
             else "protect_battery_without_tariff_assumption"
         ),
@@ -104,14 +104,17 @@ def ohme_extra_slot_evidence(
         "extra_daytime_grid_force_charge_authorised": False,
         "ev_battery_hold_remains_independent": True,
         "implementation_stage": (
-            "ev_only_policy_declared_pending_reviewed_live_wiring"
+            "simplified_ev_only_policy_pending_reviewed_live_wiring"
             if treatment == OHME_EXTRA_SLOT_EV_ONLY
             else "read_only_until_octopus_reply_and_reviewed_live_wiring"
         ),
         "note": (
             "Smart Charge plus measured charging may suggest a managed session, "
             "not prove a supplier-billed whole-home rate. App preference and "
-            "tariff declarations cannot enable Force Charge."
+            "tariff declarations cannot enable Force Charge. The requested "
+            "extra-slot policy is grid supply to EV and house, no battery "
+            "discharge or grid battery charging, with surplus PV charging "
+            "subject to physical verification."
         ),
     }
 

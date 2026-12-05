@@ -6,11 +6,12 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_cheap_window_handover.py"
 RUNTIME = KEMS / "agile_cheap_window_handover_runtime.py"
-HISTORICAL = KEMS / "agile_alpha735_cheap_handover.py"
+HISTORICAL = LEGACY_RUNTIME / "agile_alpha735_cheap_handover.py"
 
 
 def _compat_specs() -> list[tuple[str, str]]:

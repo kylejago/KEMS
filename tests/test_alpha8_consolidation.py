@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 
 
@@ -40,7 +41,7 @@ def test_current_release_family_is_coordinated() -> None:
     panel_manager = (KEMS / "panel.py").read_text(encoding="utf-8")
     panel_yaml = (KEMS / "kems16x16.yaml").read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.9.0-alpha9.284"
+    assert manifest["version"] == "0.9.0-alpha9.285"
     assert bundle["components"]["panel"]["version"] == "0.9.0-alpha9-panel.4"
     pi_versions = {
         str(bundle["components"][key]["version"])
@@ -138,7 +139,7 @@ def test_event_priority_retires_alpha743_from_execution() -> None:
     retired = "agile_alpha743_event_priority"
     assert not any(module_name == retired for module_name, _ in specs)
 
-    historical = KEMS / f"{retired}.py"
+    historical = LEGACY_RUNTIME / f"{retired}.py"
     canonical_runtime = KEMS / "agile_event_priority_runtime.py"
     canonical_facade = KEMS / "agile_event_priority.py"
     assert historical.is_file()

@@ -1,7 +1,8 @@
 """Alpha7 behaviour compatibility boundary for the Alpha8 consolidation baseline.
 
 Alpha8 preserves proven Alpha7.52 behaviour through functional canonical owners.
-Historical version-named modules remain packaged regression evidence, while the
+Historical version-named modules remain regression evidence; copies used only
+by tests are retained in the legacy fixture directory, while the
 live PRE_BASE_PATCHES and POST_BASE_PATCHES registries contain no version-named
 Alpha7 runtime modules. New Alpha8 behaviour must be implemented in canonical
 modules rather than by adding another version-named patch module.

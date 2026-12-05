@@ -3,7 +3,8 @@ import runpy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DASHBOARD = ROOT / "custom_components" / "kems" / "dashboard_alpha740_agile_primary.py"
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
+DASHBOARD = LEGACY_RUNTIME / "dashboard_alpha740_agile_primary.py"
 
 
 def test_alpha740_bundle_capabilities_continue_in_alpha8() -> None:

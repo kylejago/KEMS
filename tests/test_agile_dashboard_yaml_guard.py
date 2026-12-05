@@ -8,7 +8,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).parents[1]
-GUARD = ROOT / "custom_components" / "kems" / "agile_dashboard_yaml_guard.py"
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
+GUARD = LEGACY_RUNTIME / "agile_dashboard_yaml_guard.py"
 
 
 def _guard_module():

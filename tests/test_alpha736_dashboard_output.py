@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 
 
@@ -45,7 +46,7 @@ def test_alpha736_internal_dashboard_finance_transform_remains_valid() -> None:
         "kems_alpha736_consolidation_test", KEMS / "dashboard_consolidation.py"
     )
     finance = _load(
-        "kems_alpha736_finance_test", KEMS / "dashboard_alpha736_finance.py"
+        "kems_alpha736_finance_test", LEGACY_RUNTIME / "dashboard_alpha736_finance.py"
     )
 
     consolidated = consolidation.consolidate_dashboard(_source_dashboard())

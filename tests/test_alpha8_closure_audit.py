@@ -160,7 +160,8 @@ def test_every_versioned_bridge_points_to_byte_identical_historical_runtime() ->
 def test_frozen_runtimes_with_versioned_imports_remain_historical_blobs() -> None:
     historical_blobs = {
         path.read_bytes()
-        for path in KEMS.glob("agile_alpha7*.py")
+        for directory in (KEMS, ROOT / "tests" / "fixtures" / "legacy_runtime")
+        for path in directory.glob("agile_alpha7*.py")
         if _is_historical(path)
     }
     audited = []
@@ -171,7 +172,7 @@ def test_frozen_runtimes_with_versioned_imports_remain_historical_blobs() -> Non
         audited.append(path.name)
         assert path.read_bytes() in historical_blobs, (
             f"{path.name} imports historical names but is not byte-identical to any "
-            "packaged Alpha7 evidence module"
+            "retained Alpha7 evidence module"
         )
     assert audited
 

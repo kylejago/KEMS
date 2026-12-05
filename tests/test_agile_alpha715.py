@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 INTEGRATION = ROOT / "custom_components" / "kems"
 
 
@@ -29,7 +30,7 @@ def _string_constant(path: Path, name: str) -> str:
 
 def test_energy_source_parser_supports_current_and_legacy_grid_shapes() -> None:
     """Energy fallback must accept both generations of HA grid preferences."""
-    source = (INTEGRATION / "agile_alpha715_backfill.py").read_text(encoding="utf-8")
+    source = (LEGACY_RUNTIME / "agile_alpha715_backfill.py").read_text(encoding="utf-8")
     assert 'source.get("flow_from")' in source
     assert 'source.get("flow_to")' in source
     assert '"stat_energy_from"' in source
@@ -39,7 +40,7 @@ def test_energy_source_parser_supports_current_and_legacy_grid_shapes() -> None:
 
 def test_backfill_diagnostics_are_published_as_normal_entities() -> None:
     """History diagnostics must remain visible even if Markdown templating fails."""
-    source = (INTEGRATION / "agile_alpha715_backfill.py").read_text(encoding="utf-8")
+    source = (LEGACY_RUNTIME / "agile_alpha715_backfill.py").read_text(encoding="utf-8")
     for entity_id in (
         "sensor.kems_agile_backfill_method",
         "sensor.kems_agile_backfill_reason",
@@ -76,7 +77,7 @@ def test_sensor_backed_diagnostics_card_is_valid_yaml() -> None:
         "_BACKFILL_DIAGNOSTICS_CARD",
     )
     new = _string_constant(
-        INTEGRATION / "agile_alpha715_dashboard.py",
+        LEGACY_RUNTIME / "agile_alpha715_dashboard.py",
         "_BACKFILL_DIAGNOSTICS_ENTITIES_CARD",
     )
     sample = f"""title: KEMS Master Dashboard

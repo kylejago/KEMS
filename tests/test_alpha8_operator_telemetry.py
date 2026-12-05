@@ -6,13 +6,14 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_operator_telemetry.py"
 FOCUS_RUNTIME = KEMS / "agile_operator_dashboard_runtime.py"
 LIVE_RUNTIME = KEMS / "agile_live_graph_runtime.py"
-HISTORICAL_FOCUS = KEMS / "agile_alpha742_dashboard_focus.py"
-HISTORICAL_LIVE = KEMS / "agile_alpha742_live_graph_telemetry.py"
+HISTORICAL_FOCUS = LEGACY_RUNTIME / "agile_alpha742_dashboard_focus.py"
+HISTORICAL_LIVE = LEGACY_RUNTIME / "agile_alpha742_live_graph_telemetry.py"
 
 
 def _compat_specs() -> list[tuple[str, str]]:

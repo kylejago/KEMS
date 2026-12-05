@@ -6,14 +6,15 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
-PATCH = KEMS / "agile_alpha727_price_recovery.py"
+PATCH = LEGACY_RUNTIME / "agile_alpha727_price_recovery.py"
 LOADER = KEMS / "agile_smart_export_runtime.py"
 MANIFEST = KEMS / "manifest.json"
 DOC = ROOT / "docs" / "agile-price-recovery-observability.md"
 
 
-def test_alpha727_patch_remains_packaged() -> None:
+def test_alpha727_historical_fixture_is_retained() -> None:
     manifest = MANIFEST.read_text(encoding="utf-8")
     assert any(
         marker in manifest
