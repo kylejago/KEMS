@@ -109,6 +109,7 @@ from .kems_core.historical_reward_backfill import (
     estimate_historical_happy_hour_credits,
 )
 from .kems_core.roi import recent_recorded_export_yield
+from .kems_core.roi_history_reconciliation import apply_historical_roi_projection
 from .kems_core.roi_provisional_happy_hour import estimate_partial_reward_hours
 from .kems_core.roi_rewards import apply_reward_roi
 from .kems_core.scenario_report_gate import ScenarioReportGate
@@ -2024,6 +2025,21 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 ],
                 historical_bookings=historical_reward_bookings,
             )
+            # Rebuild a separate reporting projection from native closed-day
+            # rows. Never chain corrections or rewrite control/settlement data.
+            try:
+                historical_roi = self._supplier_intervals.reviewed_historical_roi(
+                    self._lifetime.completed_daily_financial_totals,
+                    records,
+                    now=now,
+                    commissioning_date=self.settings.roi.commissioning_date,
+                    ev_cost_buckets=self._ev_charge_trace.financial_cost_buckets,
+                )
+                roi = apply_historical_roi_projection(roi, historical_roi)
+            except Exception:
+                LOGGER.exception(
+                    "KEMS historical ROI review unavailable; native value retained"
+                )
             roi = apply_reward_roi(
                 roi,
                 self._roi_rewards.totals(now, self.settings.roi.commissioning_date),

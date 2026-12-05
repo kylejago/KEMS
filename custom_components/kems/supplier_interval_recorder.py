@@ -13,6 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_NAMESPACE
+from .kems_core.roi_history_reconciliation import review_historical_roi_charges
 from .kems_core.supplier_charges import (
     CHARGE_FORMAT,
     SupplierChargeEvidence,
@@ -151,6 +152,53 @@ class SupplierIntervalRecorder:
             "supplier_settlement_verified": False,
             "live_financial_adjustment_authorised": False,
         }
+
+    def reviewed_historical_roi(
+        self, daily_records, history, *, now, commissioning_date, ev_cost_buckets=None
+    ):
+        """Cache the pure financial review; no extra API or hardware requests."""
+        if self._status.get("status") == "load_failed" or self._history_task_obsolete:
+            return {"scope": "historical_financial_source_unavailable"}
+        key = (
+            commissioning_date,
+            now.date(),
+            tuple(sorted(ev_cost_buckets or {})),
+            len(self._ledger.rows),
+            len(self._ledger.conflicts),
+            len(self._charges.rows),
+            len(self._charges.conflicts),
+            tuple(
+                (
+                    day,
+                    tuple(
+                        row.get(field)
+                        for field in (
+                            "import_cost_pence",
+                            "export_income_pence",
+                            "actual_avoided_import_value_pence",
+                            "actual_system_value_pence",
+                            "__data_complete",
+                            "happy_hour_estimated_credit_pence",
+                        )
+                    ),
+                )
+                for day, row in sorted(daily_records.items())
+            ),
+        )
+        prior = getattr(self, "_reviewed_roi_cache", None)
+        if prior is not None and prior[0] == key and now < prior[1]:
+            return prior[2]
+        audit = review_historical_roi_charges(
+            self._charges,
+            self._ledger,
+            daily_records,
+            history,
+            now=now,
+            commissioning_date=commissioning_date,
+            ev_cost_buckets=ev_cost_buckets,
+        )
+        self._reviewed_roi_cache = (key, now + _REFRESH, audit)
+        return audit
 
     def electricity_reconciliation(self, daily_records, *, now):
         return self._ledger.electricity_reconciliation(daily_records, now=now)

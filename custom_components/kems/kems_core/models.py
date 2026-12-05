@@ -931,6 +931,7 @@ class ROIState:
     roi_rewards_provisional_gbp: float = 0.0
     roi_rewards_meter_supported_gbp: float = 0.0
     reward_audit: dict[str, Any] = field(default_factory=dict)
+    historical_financial_reconciliation: dict[str, Any] = field(default_factory=dict)
     operating_costs_gbp: float = 0.0
     confidence: float = 0.0
     observed_days: int = 0

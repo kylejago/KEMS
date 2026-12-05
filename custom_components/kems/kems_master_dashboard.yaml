@@ -757,6 +757,10 @@ views:
               {% set gas = live.get('gas_total_cost_pence') %}
               {% set base = states('sensor.kems_compare_no_system_cost_today') %}
               {% set base_p = (base | float(0)) if base not in ['unknown','unavailable','none',''] else none %}
+              {% set basis = state_attr('sensor.kems_compare_no_system_cost_today', 'comparison_cost_basis') %}
+              {% if basis == 'roi_meter_sampled_baseline' and base_p is not none %}
+              {% set base_p = base_p - (live.get('ev_matched_no_system_discount_pence') | float(0)) %}
+              {% endif %}
               {% set total = (base_p + (gas | float(0))) if base_p is not none and gas is not none else none %}
               {% set s = states.sensor.kems_compare_no_system_cost_today %}
               **Today total energy cost**  
@@ -802,6 +806,10 @@ views:
           {% set gas = live.get('gas_total_cost_pence') %}
           {% set base_state = states('sensor.kems_compare_no_system_cost_today') %}
           {% set base_e = (base_state | float(0)) if base_state not in ['unknown','unavailable','none',''] else none %}
+          {% set basis = state_attr('sensor.kems_compare_no_system_cost_today', 'comparison_cost_basis') %}
+          {% if basis == 'roi_meter_sampled_baseline' and base_e is not none %}
+          {% set base_e = base_e - (live.get('ev_matched_no_system_discount_pence') | float(0)) %}
+          {% endif %}
           {% set base_total = (base_e + (gas | float(0))) if base_e is not none and gas is not none else none %}
           {% set live_total = live.get('total_energy_effective_cost_pence') %}
           {% set live_e = live.get('electricity_effective_total_cost_pence') %}
@@ -830,7 +838,7 @@ views:
           {% endif %}
           {% endif %}
 
-          _Live uses supported estimated EV discounts, Happy Hour refunds and distinct Power Down bonuses; gross electricity import remains recorded normally. Without KEMS uses the same measured-history baseline as ROI when source evidence matches (or an explicitly labelled scenario replay fallback). Gas and standing charges are shown on both sides. An EV tariff discount is not automatically additional KEMS-created ROI; the counterfactual tariff basis must also match._
+          _An independently matched EV-only discount is applied equally to the measured-history no-system baseline and Live bill, never as extra ROI. Unmatched EV baseline evidence remains provisional. Live uses supported estimated EV discounts, Happy Hour refunds and distinct Power Down bonuses; gross electricity import remains recorded normally. Without KEMS uses the same measured-history baseline as ROI when source evidence matches (or an explicitly labelled scenario replay fallback). Gas and standing charges are shown on both sides. An EV tariff discount is not automatically additional KEMS-created ROI; the counterfactual tariff basis must also match._
 
       - type: history-graph
         title: Electricity net cost — Live vs Without KEMS (before standing and HH)
