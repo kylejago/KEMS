@@ -119,7 +119,9 @@ def test_negative_reconciliation_can_reduce_reported_roi():
     assert result.actual_payback_remaining_gbp == 20995 - 748.24
 
 
-@pytest.mark.parametrize("case", ["missing_rate", "discounted_charge", "gross_mismatch"])
+@pytest.mark.parametrize(
+    "case", ["missing_rate", "discounted_charge", "gross_mismatch"]
+)
 def test_import_charge_basis_must_be_proven_not_guessed(case):
     inputs = _inputs()
     if case == "missing_rate":

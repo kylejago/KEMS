@@ -272,7 +272,13 @@ def _power_down_by_day(receipts, now):
 
 
 def _ev_discount_by_day(
-    actual, records, buckets, now, *, paid_export, happy_hour_receipts=(),
+    actual,
+    records,
+    buckets,
+    now,
+    *,
+    paid_export,
+    happy_hour_receipts=(),
     matched_baseline_discounts=None,
 ):
     """Match sampled EV discounts to the gross native day-rate replay.
@@ -387,15 +393,19 @@ def _ev_discount_by_day(
             bus.get("status") in ("net_allocation_consistent", "deviation")
             and getattr(left, "ev_charging", None) is True
             and ev is not None
-            and ev_age is not None and ev_age <= 90
+            and ev_age is not None
+            and ev_age <= 90
             and witnessed_ev is not None
-            and site is not None and load is not None
+            and site is not None
+            and load is not None
             and abs(site - load) <= 0.05
             and abs(witnessed_ev - ev) <= 0.05
             and load >= ev
             and "ev_power_kw" not in getattr(left, "stale_fields", ())
         ):
-            baseline_ev_slots[slot] = baseline_ev_slots.get(slot, 0.0) + ev * max(overlap, 0.0)
+            baseline_ev_slots[slot] = baseline_ev_slots.get(slot, 0.0) + ev * max(
+                overlap, 0.0
+            )
 
     # On mixed reward days, require the complete credited value to be
     # explained by non-overlapping retained completed Happy Hour receipts.
@@ -440,7 +450,8 @@ def _ev_discount_by_day(
         avoided = row.get("actual_avoided_import_value_pence")
         if (
             matched_baseline_discounts is not None
-            and isinstance(avoided, (int, float)) and isfinite(avoided)
+            and isinstance(avoided, (int, float))
+            and isfinite(avoided)
             and day not in baseline_invalid
             and day in baseline_gross
             and abs(baseline_gross[day] - (native + avoided)) <= 0.05
@@ -702,7 +713,9 @@ def build_energy_cost_comparison(
         happy_hour_receipts=happy_hour_receipts,
         matched_baseline_discounts=baseline_ev_discounts,
     )
-    review = getattr(getattr(data, "roi", None), "historical_financial_reconciliation", {})
+    review = getattr(
+        getattr(data, "roi", None), "historical_financial_reconciliation", {}
+    )
     native_actual = actual
     if review.get("reviewed_pairs"):
         from .kems_core.roi_history_reconciliation import project_bill_rows
@@ -732,16 +745,31 @@ def build_energy_cost_comparison(
                 sum(baseline_ev_discounts.get(day, 0.0) for day in dates), 2
             )
             live["ev_unmatched_baseline_discount_pence"] = round(
-                max(live["ev_estimated_discount_pence"] - live["ev_matched_no_system_discount_pence"], 0.0), 2
+                max(
+                    live["ev_estimated_discount_pence"]
+                    - live["ev_matched_no_system_discount_pence"],
+                    0.0,
+                ),
+                2,
             )
             live["historical_import_correction_pence"] = round(
-                sum(actual[day]["import_cost_pence"] - native_actual[day]["import_cost_pence"]
-                    for day in dates if "import_cost_pence" in actual[day] and "import_cost_pence" in native_actual[day]),
+                sum(
+                    actual[day]["import_cost_pence"]
+                    - native_actual[day]["import_cost_pence"]
+                    for day in dates
+                    if "import_cost_pence" in actual[day]
+                    and "import_cost_pence" in native_actual[day]
+                ),
                 2,
             )
             live["historical_export_correction_pence"] = round(
-                sum(actual[day]["export_income_pence"] - native_actual[day]["export_income_pence"]
-                    for day in dates if "export_income_pence" in actual[day] and "export_income_pence" in native_actual[day]),
+                sum(
+                    actual[day]["export_income_pence"]
+                    - native_actual[day]["export_income_pence"]
+                    for day in dates
+                    if "export_income_pence" in actual[day]
+                    and "export_income_pence" in native_actual[day]
+                ),
                 2,
             )
         gas = {name: value for name, value in live.items() if name.startswith("gas_")}

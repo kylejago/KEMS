@@ -357,7 +357,11 @@ def test_ev_discount_is_matched_on_both_sides_without_creating_roi():
         }
     baseline = {}
     applied, _ = energy_bill._ev_discount_by_day(
-        actual, records, buckets, now, paid_export=True,
+        actual,
+        records,
+        buckets,
+        now,
+        paid_export=True,
         matched_baseline_discounts=baseline,
     )
     assert baseline == applied
@@ -367,7 +371,11 @@ def test_ev_discount_is_matched_on_both_sides_without_creating_roi():
         row.shared_bus_ev_audit = {}
     baseline = {}
     applied, _ = energy_bill._ev_discount_by_day(
-        actual, records, buckets, now, paid_export=True,
+        actual,
+        records,
+        buckets,
+        now,
+        paid_export=True,
         matched_baseline_discounts=baseline,
     )
     assert baseline == {}

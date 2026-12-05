@@ -2037,7 +2037,9 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 )
                 roi = apply_historical_roi_projection(roi, historical_roi)
             except Exception:
-                LOGGER.exception("KEMS historical ROI review unavailable; native value retained")
+                LOGGER.exception(
+                    "KEMS historical ROI review unavailable; native value retained"
+                )
             roi = apply_reward_roi(
                 roi,
                 self._roi_rewards.totals(now, self.settings.roi.commissioning_date),

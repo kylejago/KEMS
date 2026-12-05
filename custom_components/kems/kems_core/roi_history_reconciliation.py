@@ -19,7 +19,13 @@ def _slot(at):
 
 
 def review_historical_roi_charges(
-    charges, energy, daily_records, history, *, now, commissioning_date,
+    charges,
+    energy,
+    daily_records,
+    history,
+    *,
+    now,
+    commissioning_date,
     ev_cost_buckets=None,
 ):
     """Prove gross tariff basis using complete supplier days and native rates.
@@ -53,7 +59,9 @@ def review_historical_roi_charges(
             continue
         for field in ("current_import_rate", "current_export_rate"):
             rate = _finite(getattr(row, field, None))
-            if rate is not None and field not in getattr(row, "tariff_stale_fields", ()):
+            if rate is not None and field not in getattr(
+                row, "tariff_stale_fields", ()
+            ):
                 rates[(_slot(at), field)].add(rate)
 
     for left, right in zip(records, records[1:], strict=False):
@@ -120,8 +128,12 @@ def review_historical_roi_charges(
             ):
                 reason = "native_import_gross_replay_unverified"
             else:
-                cursor = datetime.combine(day, datetime.min.time(), _LONDON).astimezone(UTC)
-                end = datetime.combine(day + timedelta(days=1), datetime.min.time(), _LONDON).astimezone(UTC)
+                cursor = datetime.combine(day, datetime.min.time(), _LONDON).astimezone(
+                    UTC
+                )
+                end = datetime.combine(
+                    day + timedelta(days=1), datetime.min.time(), _LONDON
+                ).astimezone(UTC)
                 while cursor < end:
                     key = (kind, cursor.isoformat())
                     physical = energy.rows.get(key)
@@ -227,7 +239,9 @@ def apply_historical_roi_projection(roi, audit):
     return replace(
         roi,
         actual_value_created_total_gbp=round(value, 2),
-        actual_roi_percent=round(100 * recovered / invested, 2) if invested > 0 else 100.0,
+        actual_roi_percent=(
+            round(100 * recovered / invested, 2) if invested > 0 else 100.0
+        ),
         actual_payback_remaining_gbp=round(max(invested - recovered, 0.0), 2),
         actual_net_profit_gbp=round(max(recovered - invested, 0.0), 2),
         historical_financial_reconciliation=audit,
