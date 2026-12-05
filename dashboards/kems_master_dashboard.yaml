@@ -40,7 +40,7 @@ views:
         | Gas including charges | {{ ('£%.2f' | format(gas | float / 100)) if gas is not none else '—' }} |
         | **TOTAL NET ENERGY COST (estimated)** | **{{ ('£%.2f' | format(effective_total / 100)) if effective_total is not none else '—' }}** |
 
-        _Includes supported Happy Hour refunds, extra EV-only discounts and additional Power Down bonus value once per event. Awarded Octopoints are not cash redemption. Regular overnight cheap rates are already in gross import. Unverified EV intervals remain at the recorded rate; £0 of applied discount does not prove no EV saving. EV estimates use retained trace and matching gross-charge evidence only (up to 90 days); all totals remain provisional until supplier settlement._
+        _Includes supported Happy Hour refunds, extra EV-only discounts and additional Power Down bonus value once per event. Awarded Octopoints are not cash redemption. Regular overnight cheap rates are already in gross import. Unverified EV intervals remain at the recorded rate; £0 of applied discount does not prove no EV saving. EV estimates use retained trace and matching gross-charge evidence only (up to 90 days); all totals are estimates, not confirmed Octopus settlement._
     - type: markdown
       title: Tariffs & battery now
       content: |
@@ -743,7 +743,7 @@ views:
       - type: markdown
         content: |
           # Compare
-          Two views of the same property: **Without KEMS** estimates the counterfactual cost if the solar/battery/KEMS system had never been installed; **Live** shows measured costs after supported estimated EV and Happy Hour adjustments and Power Down bonuses. Gross import and export remain separate. ROI is a separate accrued accounting ledger.
+          Two views of the same property: **Without KEMS** estimates the counterfactual cost if the solar/battery/KEMS system had never been installed; **Live** shows measured costs after the estimated, unsettled Happy Hour refund, supported EV-only discounts and additional Power Down bonus value. Gross import and export remain separate. ROI is a separate accrued accounting ledger.
 
       - type: grid
         columns: 2
