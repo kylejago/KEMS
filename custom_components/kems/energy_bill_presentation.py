@@ -259,6 +259,12 @@ def _payload(coordinator: Any) -> dict[str, Any] | None:
         history_records=coordinator._history.records,
         export_tariff_type=export_tariff_type_from_options(coordinator.entry.options),
         now=dt_util.now(),
+        power_down_receipts=getattr(
+            getattr(coordinator, "_roi_rewards", None), "power_down_receipts", {}
+        ),
+        ev_cost_buckets=getattr(
+            getattr(coordinator, "_ev_charge_trace", None), "financial_cost_buckets", {}
+        ),
     )
 
 
