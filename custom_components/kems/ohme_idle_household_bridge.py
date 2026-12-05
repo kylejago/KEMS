@@ -1,16 +1,16 @@
 """Physically read-back-gated Ohme pause for house Self Use and grid loss.
 
-The whole-house FoxESS Min SoC is not circuit-specific. This legacy bridge
-retains the separately verified Paused route for unresolved ownership and
-restart handovers. Ordinary fresh connected-idle control is qualified by the
-FoxESS backend, not by this bridge. The native outage pause is an independent
-safety veto and cannot authorise charging.
+The whole-house FoxESS Min SoC is not circuit-specific. A plugged-in EV
+cannot share a 10% household floor unless its charger has been paused and
+verified; 0 kW alone is not sufficient. The household bridge is separately
+opt-in; the native outage pause is a safety veto in live control mode and
+cannot authorise charging.
 """
 
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
 
@@ -124,10 +124,6 @@ class OhmeIdleHouseholdBridge:
         self._first_paused_at: datetime | None = None
         self._first_power_report_at: datetime | None = None
         self._pause_requested_at: datetime | None = None
-        self._idle_reconcile_after = datetime.now(UTC) + timedelta(
-            seconds=_MAX_AGE_SECONDS
-        )
-        self._idle_reconcile_report: datetime | None = None
         self._last_result = "Not requested"
         self._status: dict[str, Any] = {}
 
@@ -174,11 +170,7 @@ class OhmeIdleHouseholdBridge:
                 if _normalise(previous) in {"smart charge", "paused"}
                 else None
             )
-        # A restart never inherits proof of a paused or resumed charger.
-        self._idle_reconcile_after = datetime.now(UTC) + timedelta(
-            seconds=_MAX_AGE_SECONDS
-        )
-        self._idle_reconcile_report = None
+        # A restart never inherits proof of a paused charger.
         self._first_paused_at = None
         self._first_power_report_at = None
         self._pause_requested_at = None
@@ -343,62 +335,6 @@ class OhmeIdleHouseholdBridge:
         elif (report - self._outage_zero_report).total_seconds() >= 20:
             self._status["outage_pause_verified"] = True
             self._last_result = "Outage pause: distinct zero-power reports verified"
-
-    async def async_reconcile_idle_ownership(
-        self, *, now: datetime | None = None
-    ) -> bool:
-        """Retire only stale non-outage ownership after a proven external resume.
-
-        The backend calls this only during a qualified ordinary idle window.
-        Never change the charger mode, release a real pause or clear an outage
-        obligation. Two distinct fresh Smart Charge reports, after the old
-        command or restart has had time to settle, are required.
-        """
-        now = now or datetime.now(UTC)
-        mode = self._valid_mode_state(now)
-        pending = self._pause_requested_at
-        if (
-            not self._owned
-            or self._outage_owned
-            or _normalise(self._previous_mode) != "smart charge"
-            or mode is None
-            or _normalise(mode.state) != "smart charge"
-            or now < self._idle_reconcile_after
-            or mode.last_reported < self._idle_reconcile_after
-            or (
-                pending is not None
-                and (
-                    (now - pending).total_seconds() < _MAX_AGE_SECONDS
-                    or mode.last_reported <= pending
-                )
-            )
-        ):
-            self._idle_reconcile_report = None
-            return False
-        first = self._idle_reconcile_report
-        if first is None:
-            self._idle_reconcile_report = mode.last_reported
-            return False
-        if (mode.last_reported - first).total_seconds() < _MIN_DISTINCT_PROOF_SECONDS:
-            return False
-
-        # No service calls: the charger has already resumed independently.
-        previous = self._previous_mode
-        self._owned = False
-        self._previous_mode = None
-        try:
-            await self._save()
-        except Exception:
-            self._owned = True
-            self._previous_mode = previous
-            self._last_result = "Idle ownership reconciliation could not persist"
-            return False
-        self._pause_requested_at = None
-        self._first_paused_at = None
-        self._first_power_report_at = None
-        self._idle_reconcile_report = None
-        self._last_result = "Stale idle pause ownership retired without a charger write"
-        return True
 
     async def async_prepare(
         self,

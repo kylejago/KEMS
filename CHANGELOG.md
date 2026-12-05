@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.285
+
+- Relocate 18 exact duplicate, test-only historical Python modules (190,149 bytes) from the integration into frozen regression fixtures. Keep canonical runtime owners, compatibility imports and byte-parity assertions; audit remaining duplicates in CI.
+- Publish the intended simplified extra EV session allocation as read-only diagnostic policy; no new tariff, settlement or hardware authority.
+- Keep Alpha9.284 live inverter/Ohme command implementations unchanged. Connected-idle 10% transition, measured extra-slot hold changes, and stale pause migration remain in the development candidate for further qualification. No change to overnight, Happy Hour, Power Down, grid-loss, export or updater safeguards.
+- Retain 15% export floor, 10% household floor, existing approved 18.4 kW profile, 7 kW DNO cap, and 5 kW concurrent battery charge cap. Live acceptance and disabled legacy integration verification are outstanding.
+
 ## 0.9.0-alpha9.284
 
 - Concise family WhatsApp notifications for confirmed Power Down and Happy Hour events, regular overnight off-peak and observed Ohme charging; remove repetitive explanatory text. Add the energy-saving and free-energy reminders, and source-bound planning, consumption, reward and estimated cost fields. Missing information stays unavailable.

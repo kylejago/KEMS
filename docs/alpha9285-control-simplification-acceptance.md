@@ -1,6 +1,6 @@
 # Alpha9.285 control simplification and cleanup acceptance
 
-Status: development only; not release-qualified. Baseline: Alpha9.284, `c38ea1f96cb2b90c07bd4e64008b055de94ebd6d`.
+Status: scoped Alpha9.285 cleanup and read-only policy release; the live control rewrite remains in development PR #576 and is not included in the release candidate. Baseline: Alpha9.284, `c38ea1f96cb2b90c07bd4e64008b055de94ebd6d`.
 Owner approved the simpler EV-only charging policy and normal 10% household floor on 4 December 2026. The old third-party Intelligent integration has been disabled by the owner; do not uninstall it or declare the removal verified until the next live diagnostic and independent Home Assistant reference check. Related trackers: #449 and #498.
 
 ## Policy contract
@@ -77,4 +77,4 @@ Further audit: import graph including dynamic imports, duplicate calculations, p
 - [ ] No increase in physical write authority on stale telemetry, no new Force Charge outside verified whole-home cheap/event windows, no bypass of export ceiling, site limit, battery protections or safe updater.
 - [ ] Dependency-reviewed cleanup only; full exact-head Python/Black/Ruff/HACS/hassfest/ESPHome validation, post-merge validation, canonical tag and checksummed bundle before publication. No manual installation during charging, export or events.
 
-The first branch changes are reporting/contract changes only. The live 10% plugged-idle transition, physical solar-only hold qualification, old pause-path retirement and remaining full source/persistence cleanup are not implemented or released by this document.
+Release scope: eighteen exact historical copies relocated to tests/fixtures/legacy_runtime; canonical runtime owners preserved. The control backend and Ohme pause bridge are identical to Alpha9.284. Development implementations for connected-idle 10%, independent extra-slot readback and stale ownership migration are retained on PR #576, not enabled in this release. Physical solar-only qualification, legacy integration verification and remaining runtime/persistence cleanup are outstanding.
