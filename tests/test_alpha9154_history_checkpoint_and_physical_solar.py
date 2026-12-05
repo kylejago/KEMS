@@ -6,6 +6,7 @@ import ast
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -14,6 +15,8 @@ from threading import get_ident
 from time import perf_counter
 from types import SimpleNamespace
 from typing import Any
+
+from kems_core.cheap_grid_policy import native_poll_observation
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -241,7 +244,7 @@ def test_pruning_removes_encoded_and_unencoded_records_together() -> None:
 
 def _solar_flow():
     source = ast.parse((KEMS / "solar_routing_shadow.py").read_text())
-    methods = {"_num", "_physical_solar_flow"}
+    methods = {"_num", "_physical_age", "_ev_idle_basis", "_physical_solar_flow"}
     module = ast.Module(
         body=[
             node
@@ -250,7 +253,12 @@ def _solar_flow():
         ],
         type_ignores=[],
     )
-    ns = {"Any": Any, "isfinite": isfinite}
+    ns = {
+        "Any": Any,
+        "isfinite": isfinite,
+        "Mapping": Mapping,
+        "native_poll_observation": native_poll_observation,
+    }
     exec(compile(ast.fix_missing_locations(module), "<solar>", "exec"), ns)
     return ns["_physical_solar_flow"]
 
@@ -324,6 +332,6 @@ def test_dashboard_and_diagnostics_never_confuse_twin_with_physical_flow() -> No
 def test_release_identity_and_unchanged_hardware_versions() -> None:
     manifest = json.loads((KEMS / "manifest.json").read_text())
     bundle = json.loads((ROOT / "release" / "kems-bundle.template.json").read_text())
-    assert manifest["version"] == "0.9.0-alpha9.286"
-    assert bundle["maintenance"]["reason"].startswith("Alpha9.286:")
+    assert manifest["version"] == "0.9.0-alpha9.287"
+    assert bundle["maintenance"]["reason"].startswith("Alpha9.287:")
     assert bundle["components"]["panel"]["version"] == "0.9.0-alpha9-panel.4"

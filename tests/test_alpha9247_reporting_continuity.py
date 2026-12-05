@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -46,7 +49,13 @@ def _manager_state_getter():
 
 
 def test_solar_shadow_survives_replacing_agile_state():
-    module = _load_pure(KEMS / "solar_routing_shadow.py", "solar_shadow_9247")
+    package = ModuleType("kems_solar_continuity_tests")
+    package.__path__ = [str(KEMS)]
+    with patch.dict(sys.modules, {package.__name__: package}):
+        module = _load_pure(
+            KEMS / "solar_routing_shadow.py",
+            "kems_solar_continuity_tests.solar_routing_shadow",
+        )
 
     class Manager:
         def __init__(self):

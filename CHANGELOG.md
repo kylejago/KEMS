@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.287
+
+- Solar-routing financial shadow accepts the reviewed matching native-poll observation for unchanged physical SOC and power, preserving raw timestamps and stale-field vetoes.
+- Recognise connected, noncharging EVs with fresh zero-power evidence for bounded solar-to-battery attribution; block active and uncertain EV states from new solar proposals. Deduct possible grid contribution from redirectable solar and avoid counting current-slot export as spare future capacity.
+- Regression cases reproduce the 5 December morning PV surplus and afternoon scheduled Force Discharge. Separate observation from independent EV isolation and tariff settlement.
+- No change to live inverter commands or EV, tariff, grid-limit and reserve authority. Automatic Feed-in First switching remains disabled pending independent work-mode readback and restoration proof; existing pilot evidence gate retained.
+
 ## 0.9.0-alpha9.286
 
 - Allow qualified connected-idle and finished EV states to restore the 10% household floor under the existing Self Use, physical freshness and independent readback gates; preserve deliberate export reserve and all safety vetoes. Recheck actual EV power immediately before lowering the floor.
