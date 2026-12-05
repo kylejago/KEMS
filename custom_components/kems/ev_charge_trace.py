@@ -584,12 +584,33 @@ class EVChargeTraceRecorder:
                 ),
                 "confirmed_cheap_ev_samples": len(audits),
                 "unexpected_battery_discharge_samples": discharge_events,
+                # Retain the historical counter for compatibility; it is not
+                # a violation when the approved dynamic profile permits it.
                 "charge_target_above_5kw_samples": sum(
                     _finite_number(item.get("desired_battery_charge_power_kw"))
                     and item["desired_battery_charge_power_kw"] > 5.001
                     for item in audits
                 ),
+                "above_5kw_counter_is_informational": True,
+                "charge_cap_basis_counts": dict(
+                    Counter(
+                        str(item.get("charge_cap_basis", "historical_unspecified"))
+                        for item in audits
+                    )
+                ),
+                "dynamic_above_5kw_within_cap_samples": sum(
+                    item.get("charge_cap_basis") == "dynamic_physical_upper_bound"
+                    and item.get("cap_target_exceeded") is False
+                    and _finite_number(item.get("desired_battery_charge_power_kw"))
+                    and item["desired_battery_charge_power_kw"] > 5.001
+                    for item in audits
+                ),
                 "charge_target_above_applicable_cap_samples": cap_exceedances,
+                "cap_compliance_note": (
+                    "Assess the applicable per-sample ceiling, not the historical "
+                    "5 kW threshold. Dynamic headroom requires fresh evidence; "
+                    "the legacy threshold is retained for older profiles."
+                ),
                 "samples_missing_planned_target": sum(
                     item.get("desired_battery_charge_power_kw") is None
                     for item in audits

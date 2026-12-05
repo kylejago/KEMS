@@ -78,3 +78,7 @@ Further audit: import graph including dynamic imports, duplicate calculations, p
 - [ ] Dependency-reviewed cleanup only; full exact-head Python/Black/Ruff/HACS/hassfest/ESPHome validation, post-merge validation, canonical tag and checksummed bundle before publication. No manual installation during charging, export or events.
 
 Release scope: eighteen exact historical copies relocated to tests/fixtures/legacy_runtime; canonical runtime owners preserved. The control backend and Ohme pause bridge are identical to Alpha9.284. Development implementations for connected-idle 10%, independent extra-slot readback and stale ownership migration are retained on PR #576, not enabled in this release. Physical solar-only qualification, legacy integration verification and remaining runtime/persistence cleanup are outstanding.
+
+## Owner clarification — 5 December 2026
+
+For the approved 18.4 kW site profile, the 5 kW fixed concurrent battery charge threshold is superseded by dynamic allocation up to the configured inverter/battery maximum (7 kW), subject to measured EV and site headroom and the existing conservative fallback. The legacy 14.5 kW profile retains its fixed ceiling. This corrects the historical wording above; do not reinstate a fixed 5 kW cap on the approved higher-capacity profile. No change to the active cheap-period control law is requested. The above-5-kW sample count is informational, not an applicable-cap violation. Physical acceptance of the new control paths remains required.
