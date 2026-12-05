@@ -21,6 +21,7 @@ from .const import (
     DEFAULT_OPTIONS,
 )
 from .coordinator import KEMSCoordinator
+from .ev_charge_trace import outside_cheap_ev_diagnostic_evidence
 from .foxess_command_shadow import build_foxess_command_shadow_snapshot
 from .foxess_modbus_contract import foxess_modbus_contract_snapshot
 from .happy_hour_accounting_diagnostics import build_happy_hour_accounting_audit
@@ -189,6 +190,9 @@ async def async_get_config_entry_diagnostics(
     # export needs only the latest 64. Never delete underlying trace history.
     ev_trace = dict(coordinator.ev_charge_trace_state)
     ev_trace_samples = list(ev_trace.get("samples") or ())
+    ev_trace["outside_cheap_ev_observation_evidence"] = (
+        outside_cheap_ev_diagnostic_evidence(ev_trace_samples)
+    )
     ev_trace["samples"] = ev_trace_samples[-64:]
     ev_trace["samples_included"] = len(ev_trace["samples"])
     ev_trace["samples_omitted"] = max(

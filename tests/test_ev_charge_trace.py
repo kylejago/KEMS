@@ -574,3 +574,51 @@ def test_dynamic_cap_summary_distinguishes_permitted_targets_from_violations():
         "dynamic_unverified": 1,
         "legacy_fixed": 1,
     }
+
+
+def test_diagnostic_retains_outside_cheap_transitions_after_recent_tail_rolls():
+    module, _ = _load_trace_module()
+    rows = []
+    for i in range(100):
+        rows.append(
+            {
+                "timestamp": (NOW + timedelta(minutes=i)).isoformat(),
+                "ev_charging": 2 <= i <= 20,
+                "cheap_period_confirmed": i <= 4,
+                "saving_session_active": False,
+                "battery_power_kw": 0.0,
+            }
+        )
+    report = module.outside_cheap_ev_diagnostic_evidence(rows)
+    assert report["active_samples"] == 16
+    assert report["active_samples_omitted"] == 0
+    assert report["recent_active_samples"] == rows[5:21]
+    assert report["recent_boundary_pairs"] == [
+        {"before": rows[4], "after": rows[5]},
+        {"before": rows[20], "after": rows[21]},
+    ]
+    assert report["continuous_session_proven"] is False
+    assert report["supplier_discount_confirmed"] is False
+    assert report["independent_ev_isolation_proven"] is False
+    assert report["hardware_write_authorised"] is False
+    assert len(rows) == 100
+
+
+def test_diagnostic_outside_cheap_evidence_is_bounded_and_excludes_power_down():
+    module, _ = _load_trace_module()
+    rows = [
+        {
+            "ev_charging": i % 2 == 1,
+            "cheap_period_confirmed": False,
+            "saving_session_active": i == 1,
+            "timestamp": (NOW + timedelta(minutes=i)).isoformat(),
+        }
+        for i in range(80)
+    ]
+    report = module.outside_cheap_ev_diagnostic_evidence(rows)
+    assert report["active_samples"] == 39
+    assert len(report["recent_active_samples"]) == 16
+    assert report["active_samples_omitted"] == 23
+    assert len(report["recent_boundary_pairs"]) == 8
+    assert report["observed_boundary_pairs"] == 77
+    assert report["boundary_pairs_omitted"] == 69
