@@ -205,7 +205,7 @@ def review_historical_roi_charges(
         "supplier_settlement_verified": False,
         "native_ledger_unchanged": True,
         "ev_discount_roi_delta_pence": 0.0,
-        "ev_discount_basis": "same tariff for actual and no-system; no incremental ROI inferred",
+        "ev_discount_basis": "same EV tariff on both sides; no incremental ROI inferred",
     }
 
 

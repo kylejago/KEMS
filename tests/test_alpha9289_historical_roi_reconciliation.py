@@ -4,7 +4,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-
 from kems_core.models import ROIState
 from kems_core.roi_history_reconciliation import (
     apply_historical_roi_projection,
