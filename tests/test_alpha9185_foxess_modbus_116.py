@@ -82,8 +82,8 @@ def test_release_metadata_identity_matches_185():
             encoding="utf-8"
         )
     )["maintenance"]["reason"]
-    assert manifest["version"] == "0.9.0-alpha9.285"
-    assert reason.startswith("Alpha9.285:")
+    assert manifest["version"] == "0.9.0-alpha9.286"
+    assert reason.startswith("Alpha9.286:")
     historical_reason = (
         KEMS.parents[1] / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
