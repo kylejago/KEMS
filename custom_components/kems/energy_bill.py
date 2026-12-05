@@ -390,16 +390,24 @@ def _ev_discount_by_day(
         site = _nonnegative(bus.get("site_load_kw"))
         witnessed_ev = _nonnegative(bus.get("ev_power_kw"))
         if (
-            bus.get("status") in ("net_allocation_consistent", "deviation")
+            (
+                bus.get("status") in ("net_allocation_consistent", "deviation")
+                or getattr(left, "ev_load_in_house_load", None) is True
+            )
             and getattr(left, "ev_charging", None) is True
             and ev is not None
             and ev_age is not None
             and ev_age <= 90
-            and witnessed_ev is not None
-            and site is not None
             and load is not None
-            and abs(site - load) <= 0.05
-            and abs(witnessed_ev - ev) <= 0.05
+            and (
+                getattr(left, "ev_load_in_house_load", None) is True
+                or (
+                    witnessed_ev is not None
+                    and site is not None
+                    and abs(site - load) <= 0.05
+                    and abs(witnessed_ev - ev) <= 0.05
+                )
+            )
             and load >= ev
             and "ev_power_kw" not in getattr(left, "stale_fields", ())
         ):
