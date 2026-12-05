@@ -196,6 +196,60 @@ def build_ev_trace_sample(
     }
 
 
+def outside_cheap_ev_diagnostic_evidence(records):
+    """Bounded view of retained observations, not continuous session proof.
+
+    Preserve explicit outside-cheap charging observations and the adjacent
+    transition samples even when the normal diagnostic tail has rolled on.
+    Do not infer an Octopus discount or independent circuit isolation.
+    """
+
+    def active(row):
+        return (
+            isinstance(row, dict)
+            and row.get("ev_charging") is True
+            and row.get("cheap_period_confirmed") is False
+            and row.get("saving_session_active") is False
+        )
+
+    observations = []
+    transitions = []
+    previous = None
+    for row in records:
+        if not isinstance(row, dict):
+            previous = None
+            continue
+        if active(row):
+            observations.append(row)
+        if (
+            previous is not None
+            and active(row) != active(previous)
+            and (
+                active(row)
+                or row.get("ev_charging") is False
+                or row.get("cheap_period_confirmed") is True
+                or row.get("saving_session_active") is True
+            )
+        ):
+            # Store the two actual samples, not a synthetic transition time.
+            transitions.append({"before": previous, "after": row})
+        previous = row
+    return {
+        "scope": "retained_observations_outside_confirmed_cheap",
+        "active_samples": len(observations),
+        "recent_active_samples": observations[-16:],
+        "active_samples_omitted": max(len(observations) - 16, 0),
+        "observed_boundary_pairs": len(transitions),
+        "recent_boundary_pairs": transitions[-8:],
+        "boundary_pairs_omitted": max(len(transitions) - 8, 0),
+        "continuous_session_proven": False,
+        "supplier_discount_confirmed": False,
+        "independent_ev_isolation_proven": False,
+        "hardware_write_authorised": False,
+        "note": "Adjacent retained samples may span gaps; not exact slot boundaries.",
+    }
+
+
 def _is_ev_trace_exception(row: dict[str, Any]) -> bool:
     audit = row.get("ev_cheap_charge_cap_audit")
     return row.get("outside_cheap_ev_startup_risk") is True or (
@@ -584,12 +638,33 @@ class EVChargeTraceRecorder:
                 ),
                 "confirmed_cheap_ev_samples": len(audits),
                 "unexpected_battery_discharge_samples": discharge_events,
+                # Retain the historical counter for compatibility; it is not
+                # a violation when the approved dynamic profile permits it.
                 "charge_target_above_5kw_samples": sum(
                     _finite_number(item.get("desired_battery_charge_power_kw"))
                     and item["desired_battery_charge_power_kw"] > 5.001
                     for item in audits
                 ),
+                "above_5kw_counter_is_informational": True,
+                "charge_cap_basis_counts": dict(
+                    Counter(
+                        str(item.get("charge_cap_basis", "historical_unspecified"))
+                        for item in audits
+                    )
+                ),
+                "dynamic_above_5kw_within_cap_samples": sum(
+                    item.get("charge_cap_basis") == "dynamic_physical_upper_bound"
+                    and item.get("cap_target_exceeded") is False
+                    and _finite_number(item.get("desired_battery_charge_power_kw"))
+                    and item["desired_battery_charge_power_kw"] > 5.001
+                    for item in audits
+                ),
                 "charge_target_above_applicable_cap_samples": cap_exceedances,
+                "cap_compliance_note": (
+                    "Assess the applicable per-sample ceiling, not the historical "
+                    "5 kW threshold. Dynamic headroom requires fresh evidence; "
+                    "the legacy threshold is retained for older profiles."
+                ),
                 "samples_missing_planned_target": sum(
                     item.get("desired_battery_charge_power_kw") is None
                     for item in audits

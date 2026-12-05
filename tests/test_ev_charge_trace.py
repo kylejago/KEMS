@@ -213,6 +213,9 @@ def test_cheap_ev_charge_trace_summary_persists_violations_across_restart():
     assert summary["confirmed_cheap_ev_samples"] == 2
     assert summary["unexpected_battery_discharge_samples"] == 1
     assert summary["charge_target_above_5kw_samples"] == 0
+    assert summary["above_5kw_counter_is_informational"] is True
+    assert summary["charge_cap_basis_counts"] == {"legacy_fixed": 2}
+    assert summary["dynamic_above_5kw_within_cap_samples"] == 0
     assert summary["samples_missing_planned_target"] == 0
     assert summary["status"] == "unexpected_battery_discharge_observed"
     assert summary["independent_ev_isolation_proven"] is False
@@ -536,3 +539,86 @@ def test_qualified_dynamic_charging_trace_does_not_flag_legacy_cap():
     )["ev_cheap_charge_cap_audit"]
     assert stale["charge_cap_basis"] == "dynamic_unverified"
     assert stale["cap_target_exceeded"]
+
+
+def test_dynamic_cap_summary_distinguishes_permitted_targets_from_violations():
+    module, _ = _load_trace_module()
+    recorder = module.EVChargeTraceRecorder(object(), "dynamic-cap-summary")
+    base = {
+        "confirmed_cheap_ev_charging": True,
+        "desired_battery_charge_power_kw": 7.0,
+        "battery_discharging_during_ev_charge": False,
+    }
+    recorder._records = [
+        {
+            "ev_cheap_charge_cap_audit": {
+                **base,
+                "charge_cap_basis": basis,
+                "cap_target_exceeded": exceeded,
+            }
+        }
+        for basis, exceeded in (
+            ("dynamic_physical_upper_bound", False),
+            ("dynamic_physical_upper_bound", True),
+            ("dynamic_unverified", True),
+            ("legacy_fixed", True),
+        )
+    ]
+    summary = recorder.state["ev_cheap_charge_cap_summary"]
+    assert summary["charge_target_above_5kw_samples"] == 4
+    assert summary["above_5kw_counter_is_informational"] is True
+    assert summary["dynamic_above_5kw_within_cap_samples"] == 1
+    assert summary["charge_target_above_applicable_cap_samples"] == 3
+    assert summary["charge_cap_basis_counts"] == {
+        "dynamic_physical_upper_bound": 2,
+        "dynamic_unverified": 1,
+        "legacy_fixed": 1,
+    }
+
+
+def test_diagnostic_retains_outside_cheap_transitions_after_recent_tail_rolls():
+    module, _ = _load_trace_module()
+    rows = []
+    for i in range(100):
+        rows.append(
+            {
+                "timestamp": (NOW + timedelta(minutes=i)).isoformat(),
+                "ev_charging": 2 <= i <= 20,
+                "cheap_period_confirmed": i <= 4,
+                "saving_session_active": False,
+                "battery_power_kw": 0.0,
+            }
+        )
+    report = module.outside_cheap_ev_diagnostic_evidence(rows)
+    assert report["active_samples"] == 16
+    assert report["active_samples_omitted"] == 0
+    assert report["recent_active_samples"] == rows[5:21]
+    assert report["recent_boundary_pairs"] == [
+        {"before": rows[4], "after": rows[5]},
+        {"before": rows[20], "after": rows[21]},
+    ]
+    assert report["continuous_session_proven"] is False
+    assert report["supplier_discount_confirmed"] is False
+    assert report["independent_ev_isolation_proven"] is False
+    assert report["hardware_write_authorised"] is False
+    assert len(rows) == 100
+
+
+def test_diagnostic_outside_cheap_evidence_is_bounded_and_excludes_power_down():
+    module, _ = _load_trace_module()
+    rows = [
+        {
+            "ev_charging": i % 2 == 1,
+            "cheap_period_confirmed": False,
+            "saving_session_active": i == 1,
+            "timestamp": (NOW + timedelta(minutes=i)).isoformat(),
+        }
+        for i in range(80)
+    ]
+    report = module.outside_cheap_ev_diagnostic_evidence(rows)
+    assert report["active_samples"] == 39
+    assert len(report["recent_active_samples"]) == 16
+    assert report["active_samples_omitted"] == 23
+    assert len(report["recent_boundary_pairs"]) == 8
+    assert report["observed_boundary_pairs"] == 77
+    assert report["boundary_pairs_omitted"] == 69

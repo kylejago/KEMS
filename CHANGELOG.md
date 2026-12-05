@@ -1,3 +1,11 @@
+## 0.9.0-alpha9.286
+
+- Allow qualified connected-idle and finished EV states to restore the 10% household floor under the existing Self Use, physical freshness and independent readback gates; preserve deliberate export reserve and all safety vetoes. Recheck actual EV power immediately before lowering the floor.
+- Require independent physical MinSOC readback during the existing measured extra-EV-session hold. Retire stale non-outage Ohme pause ownership only with fresh distinct Smart Charge evidence; never write a charger resume for this migration.
+- Preserve the approved 18.4 kW dynamic import profile and up-to-7 kW battery charging; the fixed 5 kW ceiling belongs to the legacy capacity profile. Separate permissible above-5-kW samples from applicable-cap violations. No change to overnight or Happy Hour charging control.
+- Include bounded outside-confirmed-cheap EV observations and adjacent transitions in diagnostics even after the ordinary recent-sample tail rolls forward. Do not infer settlement, continuous battery isolation or PV-only charging from these observations.
+- Software validation precedes publication; the new physical handover and solar-only routing still require live acceptance after installation. No automatic external integration uninstall or unverified historical financial adjustments. Preserve the 7 kW DNO export ceiling, 15% deliberate export reserve, 10% household floor, grid-loss protection and safe-first update window.
+
 ## 0.9.0-alpha9.285
 
 - Relocate 18 exact duplicate, test-only historical Python modules (190,149 bytes) from the integration into frozen regression fixtures. Keep canonical runtime owners, compatibility imports and byte-parity assertions; audit remaining duplicates in CI.
