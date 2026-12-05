@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.290
+
+- EV-only financial estimates accept unchanged zero PV/export readings only with fresh provider cohort evidence, direct grid/battery/load reports, known EV load membership and balanced measured power. Hardware control freshness remains unchanged.
+- Replay retained stale-power EV observations with matching native slot tariffs and bounded adjacent intervals; never fill an already booked slot. Gross bill replay and reward overlap checks still govern deductions.
+- Match explicit EV load membership in the counterfactual as well as shared-bus evidence. Ordinary EV discounts are not system-created ROI.
+
 ## 0.9.0-alpha9.289
 
 - Automatically review closed, post-commissioning historical electricity charges against complete non-conflicting supplier meter days and independently retained native tariff rates. Require complete, internally consistent native ROI rows and a matching gross import replay; withhold mixed reward/EV import days without interval attribution.

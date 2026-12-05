@@ -622,3 +622,58 @@ def test_diagnostic_outside_cheap_evidence_is_bounded_and_excludes_power_down():
     assert len(report["recent_boundary_pairs"]) == 8
     assert report["observed_boundary_pairs"] == 77
     assert report["boundary_pairs_omitted"] == 69
+
+
+def test_static_zero_cost_requires_fresh_balanced_provider_cohort():
+    module, _ = _load_trace_module()
+    policy = {"estimated_ev_only_discount_candidate": True}
+    snap = replace(
+        _snapshot(connected=True, charging=True),
+        ev_load_in_house_load=True,
+        ev_power_kw=3.025,
+        house_load_kw=3.789,
+        grid_import_kw=3.829,
+        battery_power_kw=-0.046,
+        current_import_rate=35.8828,
+        next_import_rate=6.6,
+        intelligent_slot_evidence={"effective_fallback_offpeak_rate_pence": 6.6},
+        source_data_age_seconds=6.8,
+        source_age_seconds={
+            "house_load_kw": 6.8,
+            "grid_import_kw": 6.8,
+            "battery_power_kw": 6.8,
+            "solar_power_kw": 23227.6,
+            "grid_export_kw": 557.2,
+        },
+        tariff_source_age_seconds={
+            "current_import_rate": 1.1,
+            "next_import_rate": 1.1,
+            "off_peak": 1.1,
+        },
+    )
+    assert module.extra_slot_cost_sample(snap, policy)["status"] == "candidate"
+    for bad in (
+        replace(snap, source_data_age_seconds=121),
+        replace(snap, stale_fields=("solar_power_kw",)),
+        replace(snap, house_load_kw=0.9),
+        replace(snap, ev_load_in_house_load=None),
+        replace(snap, solar_power_kw=0.05),
+        replace(snap, battery_power_kw=1.0),
+    ):
+        assert module.extra_slot_cost_sample(bad, policy)["status"] != "candidate"
+    a = module.build_ev_trace_sample(snap, event="scan", extra_slot_policy=policy)
+    later = replace(snap, timestamp=snap.timestamp + timedelta(seconds=60))
+    b = module.build_ev_trace_sample(later, event="scan", extra_slot_policy=policy)
+    for row in (a, b):
+        row["extra_slot_cost_sample"] = {"status": "stale_power"}
+    buckets = {}
+    kwargs = {"now": later.timestamp, "config": ControlConfig()}
+    assert (
+        module.recover_stale_zero_cost_buckets(buckets, [a, b], [snap, later], **kwargs)
+        == 1
+    )
+    assert (
+        module.recover_stale_zero_cost_buckets(buckets, [a, b], [snap, later], **kwargs)
+        == 0
+    )
+    assert module.recover_stale_zero_cost_buckets({}, [a, b], [], **kwargs) == 0

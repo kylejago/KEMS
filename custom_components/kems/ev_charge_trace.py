@@ -6,7 +6,7 @@ charger nor changes inverter work mode, power, reserve or tariff settings.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import Any
@@ -307,6 +307,43 @@ def _finite_number(value):
     )
 
 
+def _static_zero_financially_corroborated(snapshot, field, *, battery):
+    """Accept only balanced static zero with the provider's fresh cohort.
+
+    This is a reporting-only use of the provider's effective freshness.
+    """
+    if field not in ("solar_power_kw", "grid_export_kw"):
+        return False
+    if getattr(snapshot, field, None) != 0.0:
+        return False
+    ages = snapshot.source_age_seconds
+    effective = snapshot.source_data_age_seconds
+    if (
+        not _finite_number(effective)
+        or not 0 <= effective <= 120
+        or snapshot.ev_load_in_house_load is not True
+    ):
+        return False
+    for name in ("grid_import_kw", "battery_power_kw", "house_load_kw"):
+        age = ages.get(name)
+        if (
+            name in snapshot.stale_fields
+            or not _finite_number(age)
+            or not 0 <= age <= 30
+        ):
+            return False
+    load = snapshot.house_load_kw
+    grid = snapshot.grid_import_kw
+    solar = snapshot.solar_power_kw
+    export = snapshot.grid_export_kw
+    if not all(_finite_number(v) for v in (load, grid, solar, export, battery)):
+        return False
+    return (
+        load >= snapshot.ev_power_kw
+        and abs(grid + solar + battery - export - load) <= 0.2
+    )
+
+
 def extra_slot_cost_sample(
     snapshot, policy, *, reward_event_active=False, positive_is_discharge=True
 ):
@@ -347,7 +384,13 @@ def extra_slot_cost_sample(
         if (
             field in snapshot.stale_fields
             or not _finite_number(age)
-            or not 0 <= age <= 120
+            or age < 0
+            or (
+                age > 120
+                and not _static_zero_financially_corroborated(
+                    snapshot, field, battery=battery
+                )
+            )
         ):
             return {"status": "stale_power"}
     # Require grid supply at least as large as measured EV demand, no material
@@ -537,6 +580,102 @@ def _append_cost_segment(buckets, segment):
     return True
 
 
+def recover_stale_zero_cost_buckets(buckets, trace, history, *, now, config):
+    """Replay retained rejected observations with corroborated slot prices.
+
+    The prior stale_power decision proves the earlier managed-EV and
+    reward exclusion checks passed, not that supplier pricing is confirmed.
+    Never fill a slot already booked or extrapolate a missing interval.
+    """
+    prices = defaultdict(set)
+    invalid = set()
+    for row in history:
+        if row.timestamp.tzinfo is None:
+            continue
+        if not now - timedelta(hours=RETENTION_HOURS) <= row.timestamp <= now:
+            continue
+        slot = int(row.timestamp.timestamp() // 1800)
+        day = row.current_import_rate
+        cheap = row.intelligent_slot_evidence.get(
+            "effective_fallback_offpeak_rate_pence"
+        )
+        next_rate = row.next_import_rate
+        if (
+            row.off_peak is not False
+            or row.cheap_period_confirmed
+            or row.saving_session_active
+            or not all(_finite_number(v) for v in (day, cheap, next_rate))
+            or not 0 <= cheap < day
+            or abs(next_rate - cheap) > 0.01
+            or any(
+                field in row.tariff_stale_fields
+                or not _finite_number(row.tariff_source_age_seconds.get(field))
+                or not 0 <= row.tariff_source_age_seconds[field] <= 120
+                for field in ("current_import_rate", "next_import_rate", "off_peak")
+            )
+        ):
+            invalid.add(slot)
+            continue
+        prices[slot].add((day, cheap, next_rate))
+    replay = []
+    for row in trace:
+        candidate = {"timestamp": row.get("timestamp"), "event": row.get("event")}
+        try:
+            at = datetime.fromisoformat(row["timestamp"])
+            slot = int(at.timestamp() // 1800)
+            if (
+                at.tzinfo is not None
+                and now - timedelta(hours=RETENTION_HOURS) <= at <= now
+                and (row.get("extra_slot_cost_sample") or {}).get("status")
+                == "stale_power"
+                and slot not in invalid
+                and len(prices[slot]) == 1
+                and row.get("cheap_period_confirmed") is False
+                and row.get("saving_session_active") is False
+            ):
+                day, cheap, next_rate = next(iter(prices[slot]))
+                snap = Snapshot(
+                    timestamp=at,
+                    ev_charging=row.get("ev_charging"),
+                    ev_power_kw=row.get("ev_power_kw"),
+                    ev_power_age_seconds=row.get("ev_power_age_seconds"),
+                    ev_load_in_house_load=row.get("ev_load_in_house_load"),
+                    house_load_kw=row.get("house_load_kw"),
+                    grid_import_kw=row.get("grid_import_kw"),
+                    grid_export_kw=row.get("grid_export_kw"),
+                    solar_power_kw=row.get("solar_power_kw"),
+                    battery_power_kw=row.get("battery_power_kw"),
+                    off_peak=row.get("off_peak"),
+                    intelligent_slot=row.get("intelligent_slot"),
+                    current_import_rate=day,
+                    next_import_rate=next_rate,
+                    intelligent_slot_evidence={
+                        "effective_fallback_offpeak_rate_pence": cheap
+                    },
+                    source_age_seconds=row.get("source_age_seconds") or {},
+                    source_data_age_seconds=row.get("source_data_age_seconds"),
+                    stale_fields=tuple(row.get("stale_fields") or ()),
+                    tariff_source_age_seconds=row.get("tariff_source_age_seconds")
+                    or {},
+                    tariff_stale_fields=tuple(row.get("tariff_stale_fields") or ()),
+                )
+                candidate["extra_slot_cost_sample"] = extra_slot_cost_sample(
+                    snap,
+                    {"estimated_ev_only_discount_candidate": True},
+                    positive_is_discharge=config.battery_power_positive_is_discharge,
+                )
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            pass
+        replay.append(candidate)
+    recovered = {}
+    for left, right in zip(replay, replay[1:], strict=False):
+        segment = extra_slot_interval(left, right)
+        if segment is not None and segment["slot"] not in buckets:
+            _append_cost_segment(recovered, segment)
+    buckets.update(recovered)
+    return len(recovered)
+
+
 def summarise_extra_slot_cost(records):
     """Pure short-trace estimate helper for deterministic regression tests."""
     buckets = {}
@@ -564,6 +703,7 @@ class EVChargeTraceRecorder:
         self._unsaved = 0
         self._cost_buckets: dict[str, Any] = {}
         self._cost_previous: dict[str, Any] | None = None
+        self._recovered_cost_slots = 0
 
     @property
     def financial_cost_buckets(self) -> dict[str, Any]:
@@ -614,9 +754,10 @@ class EVChargeTraceRecorder:
                 "candidate_is_not_supplier_discount_proof": True,
                 "hardware_write_authorised": False,
             },
-            "extra_slot_cost_evidence": _cost_summary(
-                self._cost_buckets, self._records
-            ),
+            "extra_slot_cost_evidence": {
+                **_cost_summary(self._cost_buckets, self._records),
+                "recovered_slots_this_setup": self._recovered_cost_slots,
+            },
             "discharge_exception_context": _discharge_exception_context(
                 self._exception_records
             ),
@@ -727,6 +868,14 @@ class EVChargeTraceRecorder:
             self._previous_connected = last.get("ev_connected") is True
             self._previous_charging = last.get("ev_charging") is True
             self._previous_cheap = last.get("cheap_period_confirmed") is True
+
+    async def async_recover_financial_history(self, history, *, now, config):
+        """Recover eligible old zero-reading rejections before bill replay."""
+        self._recovered_cost_slots = recover_stale_zero_cost_buckets(
+            self._cost_buckets, self._records, history, now=now, config=config
+        )
+        if self._recovered_cost_slots:
+            await self.async_save()
 
     async def async_record(
         self,

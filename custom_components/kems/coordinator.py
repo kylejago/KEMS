@@ -640,6 +640,12 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 now=dt_util.now(),
             )
         await self._ev_charge_trace.async_load()
+        try:
+            await self._ev_charge_trace.async_recover_financial_history(
+                self._history.records, now=dt_util.now(), config=self.settings.control
+            )
+        except Exception:
+            LOGGER.exception("KEMS retained EV financial recovery unavailable")
         await self._ev_grid_hold.async_load()
         await self._forecast_validation.async_load()
         await self._lifetime.async_load()
