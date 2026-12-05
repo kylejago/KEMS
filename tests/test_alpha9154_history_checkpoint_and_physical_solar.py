@@ -6,6 +6,7 @@ import ast
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -14,6 +15,8 @@ from threading import get_ident
 from time import perf_counter
 from types import SimpleNamespace
 from typing import Any
+
+from kems_core.cheap_grid_policy import native_poll_observation
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -241,7 +244,7 @@ def test_pruning_removes_encoded_and_unencoded_records_together() -> None:
 
 def _solar_flow():
     source = ast.parse((KEMS / "solar_routing_shadow.py").read_text())
-    methods = {"_num", "_physical_solar_flow"}
+    methods = {"_num", "_physical_age", "_ev_idle_basis", "_physical_solar_flow"}
     module = ast.Module(
         body=[
             node
@@ -250,7 +253,12 @@ def _solar_flow():
         ],
         type_ignores=[],
     )
-    ns = {"Any": Any, "isfinite": isfinite}
+    ns = {
+        "Any": Any,
+        "isfinite": isfinite,
+        "Mapping": Mapping,
+        "native_poll_observation": native_poll_observation,
+    }
     exec(compile(ast.fix_missing_locations(module), "<solar>", "exec"), ns)
     return ns["_physical_solar_flow"]
 

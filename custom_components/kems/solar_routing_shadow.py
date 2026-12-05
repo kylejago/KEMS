@@ -7,10 +7,7 @@ from datetime import UTC, datetime
 from math import isfinite
 from typing import Any
 
-if __package__:
-    from .kems_core.cheap_grid_policy import native_poll_observation
-else:
-    from kems_core.cheap_grid_policy import native_poll_observation
+from .kems_core.cheap_grid_policy import native_poll_observation
 
 _MARGIN_PENCE = 0.5
 _CONFIDENCE_MIN = 65.0

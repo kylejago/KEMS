@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import importlib
+import sys
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 
 import pytest
-from solar_routing_shadow import (
-    evaluate_solar_routing_shadow,
-    publish_solar_routing_shadow,
-)
+
+
+def _load_solar_shadow():
+    package = ModuleType("kems_solar_shadow_tests")
+    package.__path__ = [str(Path(__file__).parents[1] / "custom_components" / "kems")]
+    with patch.dict(sys.modules, {package.__name__: package}):
+        return importlib.import_module("kems_solar_shadow_tests.solar_routing_shadow")
+
+
+_shadow = _load_solar_shadow()
+evaluate_solar_routing_shadow = _shadow.evaluate_solar_routing_shadow
+publish_solar_routing_shadow = _shadow.publish_solar_routing_shadow
 
 NOW = datetime(2026, 10, 22, 12, 10, tzinfo=UTC)
 
@@ -361,7 +373,9 @@ def test_dec5_connected_idle_surplus_and_matching_native_soc():
     args = _dec5_morning()
     result = evaluate_solar_routing_shadow(**args)
     assert result["estimated_solar_captured_in_battery_kw"] == 0.84
-    assert result["physical_solar_flow"]["ev_idle_basis"] == "connected_idle_fresh_power"
+    assert (
+        result["physical_solar_flow"]["ev_idle_basis"] == "connected_idle_fresh_power"
+    )
     assert result["physical_soc_age_seconds"] == 1048.9
     assert result["effective_physical_soc_age_seconds"] == 47.882
     assert result["physical_soc_evidence_basis"] == "matching_native_poll"
@@ -410,7 +424,9 @@ def test_dec5_afternoon_scheduled_export_has_priority_over_solar():
     snap.battery_power_kw = 7.199
     snap.grid_export_kw = 5.798
     snap.battery_soc = 71.0
-    args["agile_state"]["rolling_export_plan"]["current_battery_export_target_kw"] = 5.512
+    args["agile_state"]["rolling_export_plan"][
+        "current_battery_export_target_kw"
+    ] = 5.512
     result = evaluate_solar_routing_shadow(**args)
     assert result["status"] == "higher_priority"
     assert result["reason"] == "Scheduled Force Discharge already active"
@@ -419,9 +435,7 @@ def test_dec5_afternoon_scheduled_export_has_priority_over_solar():
 
 def test_current_slot_is_not_spare_future_export_capacity():
     args = _inputs(current_rate=35.0, future_rate=10.0)
-    args["agile_state"]["rolling_export_plan"]["selected_slots"] = [
-        _slot(NOW, 40.0)
-    ]
+    args["agile_state"]["rolling_export_plan"]["selected_slots"] = [_slot(NOW, 40.0)]
     result = evaluate_solar_routing_shadow(**args)
     assert result["status"] == "insufficient_evidence"
     assert "spare future export capacity" in result["reason"]
