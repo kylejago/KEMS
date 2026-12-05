@@ -341,3 +341,34 @@ def test_missing_gas_does_not_invent_complete_net_total():
     result = energy_bill._live(*args[:-1], False, power_down_awarded_pence=80)
     assert result["total_energy_effective_cost_pence"] is None
     assert result["electricity_effective_total_cost_pence"] == 491
+
+
+def test_ev_discount_is_matched_on_both_sides_without_creating_roi():
+    actual, records, buckets, now = _ev_inputs()
+    actual[NOW.date()]["actual_avoided_import_value_pence"] = 18.0
+    for row in records:
+        row.ev_charging = True
+        row.ev_power_kw = 6.0
+        row.ev_power_age_seconds = 10.0
+        row.shared_bus_ev_audit = {
+            "status": "net_allocation_consistent",
+            "site_load_kw": 7.0,
+            "ev_power_kw": 6.0,
+        }
+    baseline = {}
+    applied, _ = energy_bill._ev_discount_by_day(
+        actual, records, buckets, now, paid_export=True,
+        matched_baseline_discounts=baseline,
+    )
+    assert baseline == applied
+    assert round(baseline[NOW.date()], 2) == 29.4
+    # Unknown EV membership does not justify attributing a difference to KEMS.
+    for row in records:
+        row.shared_bus_ev_audit = {}
+    baseline = {}
+    applied, _ = energy_bill._ev_discount_by_day(
+        actual, records, buckets, now, paid_export=True,
+        matched_baseline_discounts=baseline,
+    )
+    assert baseline == {}
+    assert round(applied[NOW.date()], 2) == 29.4
