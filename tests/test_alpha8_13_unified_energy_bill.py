@@ -3,9 +3,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 KEMS_ROOT = ROOT / "custom_components" / "kems"
@@ -178,3 +178,170 @@ def test_dashboard_and_web_contract_use_one_canonical_bill_state() -> None:
     assert "_unrecorded_attributes = ENERGY_COST_UNRECORDED_ATTRIBUTES" in hygiene
     assert "install_alpha916_recorder_hygiene()" in init_source
     assert "async_setup_energy_bill_state(hass, entry, coordinator)" not in init_source
+
+
+NOW = datetime(2026, 12, 5, 17, tzinfo=UTC)
+
+
+def _reward(start, pence, *, awarded):
+    return {
+        "day": start.date().isoformat(),
+        "start": start.isoformat(),
+        "end": (start + timedelta(hours=1)).isoformat(),
+        "pence": pence,
+        "supplier_settled": awarded,
+        "basis": (
+            "supplier_awarded_octopoints"
+            if awarded
+            else "meter_supported_supplier_interval_power_down_bonus"
+        ),
+    }
+
+
+def test_power_down_award_replaces_estimate_by_window_and_keeps_other_event():
+    start = NOW - timedelta(hours=4)
+    receipts = {
+        "old": _reward(start, 100, awarded=False),
+        "provider": _reward(start, 80, awarded=True),
+        "other": _reward(start + timedelta(hours=2), 25, awarded=False),
+        "future": _reward(NOW, 900, awarded=True),
+    }
+    assert energy_bill._power_down_by_day(receipts, NOW) == {
+        NOW.date(): [80, 25]
+    }
+
+
+def _bill_inputs():
+    day = NOW.date()
+    row = {
+        "import_cost_pence": 598,
+        "export_income_pence": 43,
+        "gas_cost_pence": 99,
+        "happy_hour_estimated_credit_pence": 40,
+        "happy_hour_credited_import_kwh": 1.2,
+    }
+    data = SimpleNamespace(
+        snapshot=SimpleNamespace(electricity_standing_charge=56),
+        gas=SimpleNamespace(standing_charge_pence=30),
+    )
+    return [row], {day}, {}, {}, data, True
+
+
+def test_actual_net_bill_includes_all_supported_adjustments_once():
+    args = _bill_inputs()
+    result = energy_bill._live(
+        *args,
+        power_down_awarded_pence=80,
+        power_down_estimated_pence=25,
+        ev_discount_pence=60,
+        ev_discount_pending_pence=12,
+    )
+    assert result["electricity_import_cost_pence"] == 598
+    assert result["electricity_effective_import_cost_pence"] == 498
+    assert result["electricity_export_income_pence"] == 43
+    assert result["power_down_reward_pence"] == 105
+    assert result["power_down_awarded_pence"] == 80
+    assert result["power_down_estimated_pence"] == 25
+    assert result["electricity_total_cost_pence"] == 611
+    assert result["total_energy_cost_pence"] == 710
+    assert result["electricity_effective_total_cost_pence"] == 406
+    assert result["total_energy_effective_cost_pence"] == 505
+    assert result["electricity_standing_estimated_days"] == 1
+    assert result["ev_discount_pending_pence"] == 12
+    assert result["net_cost_supplier_settled"] is False
+    assert args[0][0]["import_cost_pence"] == 598
+
+
+def _ev_inputs():
+    start = NOW - timedelta(minutes=30)
+    records = [
+        SimpleNamespace(
+            timestamp=start + timedelta(minutes=minutes),
+            grid_import_kw=6.0,
+            house_load_kw=7.0,
+            current_import_rate=36.0,
+            off_peak=False,
+            cheap_period_confirmed=False,
+            saving_session_active=False,
+            stale_fields=(),
+            tariff_stale_fields=(),
+        )
+        for minutes in (0, 10, 20, 30)
+    ]
+    buckets = {
+        start.isoformat(): {
+            "last_end": (start + timedelta(minutes=20)).isoformat(),
+            "covered_seconds": 600,
+            "estimated_candidate_ev_kwh": 1.0,
+            "day_rate_comparison_pence": 36.0,
+            "estimated_ev_charge_pence": 6.6,
+        }
+    }
+    actual = {NOW.date(): {"import_cost_pence": 108.0}}
+    return actual, records, buckets, NOW
+
+
+def test_ev_only_discount_matches_day_rate_gross_and_does_not_reprice_house():
+    applied, pending = energy_bill._ev_discount_by_day(
+        *_ev_inputs(), paid_export=True
+    )
+    assert round(applied[NOW.date()], 2) == 29.4
+    assert pending[NOW.date()] == 0
+
+
+def test_ev_discount_pending_when_gross_already_adjusted_or_rate_changed():
+    actual, records, buckets, now = _ev_inputs()
+    actual[NOW.date()]["import_cost_pence"] = 78.6
+    applied, pending = energy_bill._ev_discount_by_day(
+        actual, records, buckets, now, paid_export=True
+    )
+    assert applied == {}
+    assert round(pending[NOW.date()], 2) == 29.4
+    actual[NOW.date()]["import_cost_pence"] = 108
+    records[0].off_peak = True
+    records[1].off_peak = True
+    records[2].off_peak = True
+    applied, _ = energy_bill._ev_discount_by_day(
+        actual, records, buckets, now, paid_export=True
+    )
+    assert applied == {}
+
+
+def test_ev_and_happy_hour_overlap_cannot_double_credit():
+    actual, records, buckets, now = _ev_inputs()
+    actual[NOW.date()]["happy_hour_estimated_credit_pence"] = 20
+    receipt = {
+        "start": (NOW - timedelta(hours=1)).isoformat(),
+        "end": NOW.isoformat(),
+        "credit_pence": 20,
+        "completed": True,
+    }
+    applied, pending = energy_bill._ev_discount_by_day(
+        actual,
+        records,
+        buckets,
+        now,
+        paid_export=True,
+        happy_hour_receipts=[receipt],
+    )
+    assert applied == {}
+    assert round(pending[NOW.date()], 2) == 29.4
+    receipt["start"] = (NOW - timedelta(hours=2)).isoformat()
+    receipt["end"] = (NOW - timedelta(hours=1)).isoformat()
+    applied, pending = energy_bill._ev_discount_by_day(
+        actual,
+        records,
+        buckets,
+        now,
+        paid_export=True,
+        happy_hour_receipts=[receipt],
+    )
+    assert round(applied[NOW.date()], 2) == 29.4
+    assert pending[NOW.date()] == 0
+
+
+def test_missing_gas_does_not_invent_complete_net_total():
+    args = _bill_inputs()
+    result = energy_bill._live(*args[:-1], False, power_down_awarded_pence=80)
+    assert result["total_energy_effective_cost_pence"] is None
+    assert result["electricity_effective_total_cost_pence"] == 491

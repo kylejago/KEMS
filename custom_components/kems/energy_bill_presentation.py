@@ -23,7 +23,7 @@ _PERIOD_CARD = r"""      - type: markdown
 
           **KEMS strategy:** {{ state_attr('sensor.kems_energy_cost_comparison', 'selected_kems_strategy_label') or '—' }}
 
-          | Period | Live gross | Est. HH credit | Live after est. refund | KEMS | Gross saving | Saving incl. est. refund |
+          | Period | Live gross | Est. HH credit | Live net (estimated) | KEMS | Gross saving | Gross saving + HH only |
           |---|---:|---:|---:|---:|---:|---:|
           {% for key in ['today', 'yesterday', '7_days', '30_days', 'year', '365_days', 'all_time'] %}
           {% set p = periods.get(key, {}) or {} %}
@@ -32,7 +32,7 @@ _PERIOD_CARD = r"""      - type: markdown
           | {{ p.get('label', key) }} | {{ ('£%.2f' | format((live.get('total_energy_cost_pence') | float) / 100)) if live.get('total_energy_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }} | {{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((kems.get('total_energy_cost_pence') | float) / 100)) if kems.get('total_energy_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((p.get('saving_pence') | float) / 100)) if p.get('saving_pence') is not none else '—' }} | {{ ('£%.2f' | format(((p.get('saving_pence') | float) + (live.get('happy_hour_estimated_credit_pence') | float(0))) / 100)) if p.get('saving_pence') is not none else '—' }} |
           {% endfor %}
 
-          **Happy Hour refunds are estimates, not settled Octopus credit.** Gross Live Data and KEMS totals remain the comparable basis for the Gross saving column; the final column adds only the eligible estimated Happy Hour refund when comparison evidence exists. For each period, the independently verified eligible import and estimated credit are shown in the Home and History views; unsupported hours receive no invented refund.
+          **Live net includes supported Happy Hour and EV-only discounts and additional Power Down bonus value.** These are estimates or awarded points, not final supplier settlement. Gross Live Data and KEMS totals remain the comparable basis for Gross saving; the last column is explicitly the legacy HH-only comparison, not a full adjusted strategy saving.
 
           KEMS still retains its individual replay engines internally for validation, but they are no longer separate user-facing products.
 """
@@ -48,9 +48,11 @@ _TODAY_CARD = r"""      - type: markdown
           | Electricity import (gross/day rate) | {{ ('£%.2f' | format((live.get('electricity_import_cost_pence') | float) / 100)) if live.get('electricity_import_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((kems.get('electricity_import_cost_pence') | float) / 100)) if kems.get('electricity_import_cost_pence') is not none else '—' }} |
           | Happy Hour eligible import | {{ ('%.3f kWh' | format(live.get('happy_hour_credited_import_kwh') | float)) if live.get('happy_hour_credited_import_kwh') is not none else '—' }} | — |
           | Estimated Happy Hour refund (unsettled) | {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }} | — |
-          | **Effective import after est. refund** | **{{ ('£%.2f' | format((live.get('electricity_effective_import_cost_pence') | float) / 100)) if live.get('electricity_effective_import_cost_pence') is not none else '—' }}** | — |
+          | Estimated EV-only discount (included) | {{ ('−£%.2f' | format((live.get('ev_estimated_discount_pence') | float) / 100)) if live.get('ev_estimated_discount_pence') is not none else '—' }} | — |
+          | **Effective import after adjustments** | **{{ ('£%.2f' | format((live.get('electricity_effective_import_cost_pence') | float) / 100)) if live.get('electricity_effective_import_cost_pence') is not none else '—' }}** | — |
           | Electricity standing charge | {{ ('£%.2f' | format((live.get('electricity_standing_charge_pence') | float) / 100)) if live.get('electricity_standing_charge_pence') is not none else '—' }} | {{ ('£%.2f' | format((kems.get('electricity_standing_charge_pence') | float) / 100)) if kems.get('electricity_standing_charge_pence') is not none else '—' }} |
           | Electricity export income | {{ ('-£%.2f' | format((live.get('electricity_export_income_pence') | float) / 100)) if live.get('electricity_export_income_pence') is not none else '—' }} | {{ ('-£%.2f' | format((kems.get('electricity_export_income_pence') | float) / 100)) if kems.get('electricity_export_income_pence') is not none else '—' }} |
+          | Power Down bonus (estimated, pending) | {{ ('−£%.2f' | format((live.get('power_down_estimated_pence') | float) / 100)) if live.get('power_down_estimated_pence') is not none else '—' }} | — |
           | Supplier/account credits | {{ ('-£%.2f' | format((live.get('supplier_energy_credit_pence') | float) / 100)) if live.get('supplier_energy_credit_pence') is not none else '—' }} | {{ ('-£%.2f' | format((kems.get('supplier_energy_credit_pence') | float) / 100)) if kems.get('supplier_energy_credit_pence') is not none else '—' }} |
           | **Electricity gross total** | **{{ ('£%.2f' | format((live.get('electricity_total_cost_pence') | float) / 100)) if live.get('electricity_total_cost_pence') is not none else '—' }}** | **{{ ('£%.2f' | format((kems.get('electricity_total_cost_pence') | float) / 100)) if kems.get('electricity_total_cost_pence') is not none else '—' }}** |
           | Gas usage | {{ ('£%.2f' | format((live.get('gas_usage_cost_pence') | float) / 100)) if live.get('gas_usage_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((kems.get('gas_usage_cost_pence') | float) / 100)) if kems.get('gas_usage_cost_pence') is not none else '—' }} |
@@ -58,7 +60,7 @@ _TODAY_CARD = r"""      - type: markdown
           | **Gas total** | **{{ ('£%.2f' | format((live.get('gas_total_cost_pence') | float) / 100)) if live.get('gas_total_cost_pence') is not none else '—' }}** | **{{ ('£%.2f' | format((kems.get('gas_total_cost_pence') | float) / 100)) if kems.get('gas_total_cost_pence') is not none else '—' }}** |
           | **TOTAL ENERGY COST (gross)** | **{{ ('£%.2f' | format((live.get('total_energy_cost_pence') | float) / 100)) if live.get('total_energy_cost_pence') is not none else '—' }}** | **{{ ('£%.2f' | format((kems.get('total_energy_cost_pence') | float) / 100)) if kems.get('total_energy_cost_pence') is not none else '—' }}** |
 
-          **Effective Live total after estimated Happy Hour refund:** **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** (unsettled Octopus credit; gross billing retained).
+          **Effective Live total after all supported adjustments:** **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** (estimates and awarded points; gross billing retained).
 
           **KEMS strategy:** {{ kems.get('strategy_label', '—') }}. Battery wear is deliberately excluded from every total above.
 """
@@ -78,7 +80,7 @@ _OVERVIEW_CARD = r"""      - type: markdown
           | Electricity | {{ ('£%.2f' | format((live.get('electricity_total_cost_pence') | float) / 100)) if live.get('electricity_total_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((kems.get('electricity_total_cost_pence') | float) / 100)) if kems.get('electricity_total_cost_pence') is not none else '—' }} |
           | Gas | {{ ('£%.2f' | format((live.get('gas_total_cost_pence') | float) / 100)) if live.get('gas_total_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((kems.get('gas_total_cost_pence') | float) / 100)) if kems.get('gas_total_cost_pence') is not none else '—' }} |
 
-          **Effective Live total after estimated Happy Hour refund:** {{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}. This is not a settled Octopus account credit.
+          **Effective Live total after all supported adjustments:** {{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}. This is not final supplier settlement.
 
           **Saving today:** {{ ('£%.2f' | format((p.get('saving_pence') | float) / 100)) if p.get('saving_pence') is not none else '—' }}  
           **KEMS strategy:** {{ state_attr('sensor.kems_energy_cost_comparison', 'selected_kems_strategy_label') or '—' }}

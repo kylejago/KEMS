@@ -309,6 +309,8 @@ def _ev_discount_by_day(actual, records, buckets, now, *, paid_export, happy_hou
         day = start.astimezone(_LONDON).date()
         if day not in actual:
             continue
+        if start in candidates:
+            continue
         candidates[start] = (day, energy, gross, cheap)
         pending[day] = pending.get(day, 0.0) + gross - cheap
     if not candidates or not paid_export:
@@ -406,7 +408,7 @@ def _ev_discount_by_day(actual, records, buckets, now, *, paid_export, happy_hou
         ):
             continue
         discount = gross - cheap
-        if applied.get(day, 0.0) + discount > native + 0.001:
+        if applied.get(day, 0.0) + discount + hh_credit > native + 0.001:
             continue
         applied[day] = applied.get(day, 0.0) + discount
         pending[day] -= discount
@@ -455,8 +457,8 @@ def _live(
     credited_energy = round(max(_sum(rows, "happy_hour_credited_import_kwh"), 0.0), 3)
     ev_discount = round(min(max(ev_discount_pence, 0.0), max(imported - credit, 0.0)), 2)
     awarded = round(max(power_down_awarded_pence, 0.0), 2)
-    estimated = round(max(power_down_estimated_pence, 0.0), 2)
-    reward = round(awarded + estimated, 2)
+    estimated_bonus = round(max(power_down_estimated_pence, 0.0), 2)
+    reward = round(awarded + estimated_bonus, 2)
     effective_import = round(imported - credit - ev_discount, 2)
     effective_electricity = round(effective_import + standing - exported - reward, 2)
     effective_total = (
@@ -476,7 +478,7 @@ def _live(
         "electricity_export_income_pence": exported,
         "power_down_reward_pence": reward,
         "power_down_awarded_pence": awarded,
-        "power_down_estimated_pence": estimated,
+        "power_down_estimated_pence": estimated_bonus,
         "power_down_awards_are_octopoints_not_cash_settlement": True,
         "supplier_energy_credit_pence": awarded,
         "ev_estimated_discount_pence": ev_discount,
