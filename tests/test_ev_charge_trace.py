@@ -669,15 +669,11 @@ def test_static_zero_cost_requires_fresh_balanced_provider_cohort():
     buckets = {}
     kwargs = {"now": later.timestamp, "config": ControlConfig()}
     assert (
-        module.recover_stale_zero_cost_buckets(
-            buckets, [a, b], [snap, later], **kwargs
-        )
+        module.recover_stale_zero_cost_buckets(buckets, [a, b], [snap, later], **kwargs)
         == 1
     )
     assert (
-        module.recover_stale_zero_cost_buckets(
-            buckets, [a, b], [snap, later], **kwargs
-        )
+        module.recover_stale_zero_cost_buckets(buckets, [a, b], [snap, later], **kwargs)
         == 0
     )
     assert module.recover_stale_zero_cost_buckets({}, [a, b], [], **kwargs) == 0

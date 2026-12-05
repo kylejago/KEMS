@@ -596,7 +596,9 @@ def recover_stale_zero_cost_buckets(buckets, trace, history, *, now, config):
             continue
         slot = int(row.timestamp.timestamp() // 1800)
         day = row.current_import_rate
-        cheap = row.intelligent_slot_evidence.get("effective_fallback_offpeak_rate_pence")
+        cheap = row.intelligent_slot_evidence.get(
+            "effective_fallback_offpeak_rate_pence"
+        )
         next_rate = row.next_import_rate
         if (
             row.off_peak is not False
