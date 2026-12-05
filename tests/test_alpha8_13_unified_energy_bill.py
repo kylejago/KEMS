@@ -206,9 +206,7 @@ def test_power_down_award_replaces_estimate_by_window_and_keeps_other_event():
         "other": _reward(start + timedelta(hours=2), 25, awarded=False),
         "future": _reward(NOW, 900, awarded=True),
     }
-    assert energy_bill._power_down_by_day(receipts, NOW) == {
-        NOW.date(): [80, 25]
-    }
+    assert energy_bill._power_down_by_day(receipts, NOW) == {NOW.date(): [80, 25]}
 
 
 def _bill_inputs():
@@ -282,9 +280,7 @@ def _ev_inputs():
 
 
 def test_ev_only_discount_matches_day_rate_gross_and_does_not_reprice_house():
-    applied, pending = energy_bill._ev_discount_by_day(
-        *_ev_inputs(), paid_export=True
-    )
+    applied, pending = energy_bill._ev_discount_by_day(*_ev_inputs(), paid_export=True)
     assert round(applied[NOW.date()], 2) == 29.4
     assert pending[NOW.date()] == 0
 

@@ -214,7 +214,9 @@ def _nonnegative(value: Any) -> float | None:
 
 def _aware(value: Any) -> datetime | None:
     try:
-        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+        dt = (
+            value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+        )
         return dt.astimezone(UTC) if dt.utcoffset() is not None else None
     except (TypeError, ValueError, OverflowError):
         return None
@@ -238,13 +240,11 @@ def _power_down_by_day(receipts, now):
             receipt.get("supplier_settled") is True
             and receipt.get("basis") == "supplier_awarded_octopoints"
         )
-        estimate = (
-            receipt.get("supplier_settled") is False
-            and receipt.get("basis")
-            in (
-                "meter_supported_modelled_power_down_bonus",
-                "meter_supported_supplier_interval_power_down_bonus",
-            )
+        estimate = receipt.get("supplier_settled") is False and receipt.get(
+            "basis"
+        ) in (
+            "meter_supported_modelled_power_down_bonus",
+            "meter_supported_supplier_interval_power_down_bonus",
         )
         if not awarded and not estimate:
             continue
@@ -272,7 +272,9 @@ def _power_down_by_day(receipts, now):
     return days
 
 
-def _ev_discount_by_day(actual, records, buckets, now, *, paid_export, happy_hour_receipts=()):
+def _ev_discount_by_day(
+    actual, records, buckets, now, *, paid_export, happy_hour_receipts=()
+):
     """Match sampled EV discounts to the gross native day-rate replay.
 
     The existing trace proves only bounded candidate intervals, not supplier
@@ -390,10 +392,7 @@ def _ev_discount_by_day(actual, records, buckets, now, *, paid_export, happy_hou
         native = _nonnegative(row.get("import_cost_pence"))
         windows = reward_windows.get(day, {})
         hh_credit = max(_f(row.get("happy_hour_estimated_credit_pence")), 0.0)
-        hh_matched = (
-            hh_credit <= 0
-            or abs(sum(windows.values()) - hh_credit) <= 0.05
-        )
+        hh_matched = hh_credit <= 0 or abs(sum(windows.values()) - hh_credit) <= 0.05
         overlaps_reward = any(
             a < start + timedelta(minutes=30) and start < b for a, b in windows
         )
@@ -455,7 +454,9 @@ def _live(
         2,
     )
     credited_energy = round(max(_sum(rows, "happy_hour_credited_import_kwh"), 0.0), 3)
-    ev_discount = round(min(max(ev_discount_pence, 0.0), max(imported - credit, 0.0)), 2)
+    ev_discount = round(
+        min(max(ev_discount_pence, 0.0), max(imported - credit, 0.0)), 2
+    )
     awarded = round(max(power_down_awarded_pence, 0.0), 2)
     estimated_bonus = round(max(power_down_estimated_pence, 0.0), 2)
     reward = round(awarded + estimated_bonus, 2)
@@ -674,7 +675,9 @@ def build_energy_cost_comparison(
             data,
             gas_available,
             power_down_awarded_pence=sum(rewards.get(day, (0, 0))[0] for day in dates),
-            power_down_estimated_pence=sum(rewards.get(day, (0, 0))[1] for day in dates),
+            power_down_estimated_pence=sum(
+                rewards.get(day, (0, 0))[1] for day in dates
+            ),
             ev_discount_pence=sum(ev_applied.get(day, 0.0) for day in dates),
             ev_discount_pending_pence=sum(ev_pending.get(day, 0.0) for day in dates),
         )
