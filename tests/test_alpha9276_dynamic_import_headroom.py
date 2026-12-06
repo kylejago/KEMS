@@ -391,7 +391,9 @@ def test_regular_overnight_idle_ev_full_reserve_avoids_false_skew_stop():
         ),
     ):
         assert (
-            regular_overnight_grid_supply(bad, _regular_plan(), config).desired_charge_power_kw
+            regular_overnight_grid_supply(
+                bad, _regular_plan(), config
+            ).desired_charge_power_kw
             == 0.0
         )
 
@@ -418,6 +420,8 @@ def test_regular_overnight_unknown_ev_membership_counts_both_meters():
         replace(sample, grid_import_kw=18.5),
     ):
         assert (
-            regular_overnight_grid_supply(bad, _regular_plan(), config).desired_charge_power_kw
+            regular_overnight_grid_supply(
+                bad, _regular_plan(), config
+            ).desired_charge_power_kw
             == 0.0
         )

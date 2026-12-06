@@ -220,8 +220,7 @@ def qualified_dynamic_ev_charge_kw(
         and connected is True
         and charging is False
         and ev <= 0.05
-        and max(grid_age, house_age, battery[1])
-        - min(grid_age, house_age, battery[1])
+        and max(grid_age, house_age, battery[1]) - min(grid_age, house_age, battery[1])
         <= 5.0
     )
     if (
