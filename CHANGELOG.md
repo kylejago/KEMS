@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.291
+
+- Recover confirmed overnight battery charging headroom for separately fresh, explicitly idle connected EV telemetry using a tightly aligned inverter cohort and the full approved EV ramp reserve.
+- Permit conservatively summed unknown EV load membership only on the approved higher-capacity regular overnight profile; preserve stale input, overload, charge ceiling, grid-loss, export and MinSOC safeguards.
+- Add sampled overnight targets versus fresh observed battery charge and SOC diagnostics; retain prior financial corrections and release checks.
+
 ## 0.9.0-alpha9.290
 
 - EV-only financial estimates accept unchanged zero PV/export readings only with fresh provider cohort evidence, direct grid/battery/load reports, known EV load membership and balanced measured power. Hardware control freshness remains unchanged.
