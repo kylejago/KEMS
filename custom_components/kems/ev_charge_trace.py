@@ -16,6 +16,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_NAMESPACE
 from .kems_core.cheap_grid_policy import (
+    observed_battery_power,
     physical_source_age,
     qualified_dynamic_ev_charge_kw,
 )
@@ -90,6 +91,10 @@ def build_ev_trace_sample(
             non_charge_demand_kw=0.0,
             reserve_kw=0.75,
             positive_is_discharge=config.battery_power_positive_is_discharge,
+            regular_overnight=(
+                getattr(planned_control, "ev_grid_guard_status", None)
+                == "regular_overnight_grid_supply"
+            ),
         )
         charge_cap = cap if cap is not None else 0.0
         cap_basis = (
@@ -98,8 +103,16 @@ def build_ev_trace_sample(
     battery_discharge = snapshot.battery_power_kw
     if battery_discharge is not None and not config.battery_power_positive_is_discharge:
         battery_discharge = -battery_discharge
+    observed = observed_battery_power(snapshot, max_age_seconds=30.0)
+    observed_charge = None
+    if observed is not None:
+        signed = (
+            observed[0] if config.battery_power_positive_is_discharge else -observed[0]
+        )
+        observed_charge = max(-signed, 0.0)
     charging_audit = {
         "confirmed_cheap_ev_charging": confirmed_ev_cheap,
+        "fresh_observed_battery_charge_kw": observed_charge,
         "desired_battery_charge_power_kw": charge_target,
         "ev_grid_guard_status": getattr(planned_control, "ev_grid_guard_status", None),
         "site_import_limit_kw": getattr(planned_control, "site_import_limit_kw", None),
@@ -492,6 +505,72 @@ _COST_TOTAL_FIELDS = (
 )
 
 
+def _overnight_charge_summary(records):
+    """Bounded sampled target/delivery evidence, not integrated energy."""
+    slots = defaultdict(list)
+    for row in records:
+        if (
+            row.get("off_peak") is not True
+            or row.get("cheap_period_confirmed") is not True
+        ):
+            continue
+        try:
+            at = datetime.fromisoformat(row["timestamp"])
+            if at.tzinfo is None:
+                continue
+            utc_at = at.astimezone(UTC)
+            slot = utc_at.replace(
+                minute=(utc_at.minute // 30) * 30, second=0, microsecond=0
+            ).isoformat()
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        slots[slot].append(row)
+    result = []
+    for slot in sorted(slots)[-12:]:
+        rows = slots[slot]
+        targets = []
+        observed = []
+        socs = []
+        for row in rows:
+            audit = row.get("ev_cheap_charge_cap_audit") or {}
+            if not isinstance(audit, dict):
+                continue
+            target = audit.get("desired_battery_charge_power_kw")
+            delivered = audit.get("fresh_observed_battery_charge_kw")
+            if _finite_number(target):
+                targets.append(target)
+            if _finite_number(delivered):
+                observed.append(delivered)
+            if _finite_number(row.get("battery_soc")):
+                socs.append(row["battery_soc"])
+        result.append(
+            {
+                "slot": slot,
+                "samples": len(rows),
+                "ev_charging_samples": sum(
+                    row.get("ev_charging") is True for row in rows
+                ),
+                "target_samples": len(targets),
+                "zero_target_samples": sum(v <= 0.001 for v in targets),
+                "mean_target_kw": (
+                    round(sum(targets) / len(targets), 3) if targets else None
+                ),
+                "fresh_delivery_samples": len(observed),
+                "mean_observed_charge_kw": (
+                    round(sum(observed) / len(observed), 3) if observed else None
+                ),
+                "first_observed_soc_percent": socs[0] if socs else None,
+                "last_observed_soc_percent": socs[-1] if socs else None,
+            }
+        )
+    return {
+        "scope": "retained_regular_cheap_sampled_targets_and_physical_observations",
+        "half_hours": result,
+        "continuous_energy_verified": False,
+        "reporting_only": True,
+    }
+
+
 def _cost_summary(buckets, records):
     counts = Counter(
         str((row.get("extra_slot_cost_sample") or {}).get("status", "not_recorded"))
@@ -774,6 +853,9 @@ class EVChargeTraceRecorder:
             "outside_cheap_risk_note": (
                 "Potential shared-bus battery contribution; non-atomic reports "
                 "and solar may explain differences. Not tariff or isolation proof."
+            ),
+            "regular_overnight_charge_summary": _overnight_charge_summary(
+                self._records
             ),
             "ev_cheap_charge_cap_summary": {
                 "status": (

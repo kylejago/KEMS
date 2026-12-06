@@ -17,6 +17,7 @@ from .cheap_grid_policy import (
 )
 from .cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
+    effective_site_import_limit_kw,
     physical_source_age,
     shared_cheap_charge_kw,
 )
@@ -540,8 +541,22 @@ def regular_overnight_grid_supply(
     demand = max(house, control.grid_bypass_power_kw, 0.0)
     if ev_active and snapshot.ev_load_in_house_load is not True:
         demand += ev
+    # On the declared higher-capacity profile only, the dynamic ceiling
+    # can use a conservative sum for unknown EV membership. Never infer
+    # isolation, subtract an unproven EV load, or bypass its freshness gate.
+    conservative_scope = bool(
+        limit > 14.5
+        and effective_site_import_limit_kw(
+            limit,
+            config.approved_dynamic_site_import_limit_kw,
+            config.approved_ev_max_charge_kw,
+        )
+        == limit
+    )
     charge_known = ev_known and (
-        not ev_active or snapshot.ev_load_in_house_load is not None
+        not ev_active
+        or snapshot.ev_load_in_house_load is not None
+        or conservative_scope
     )
     # CT contains existing charging demand. Never subtract it to establish
     # a new charge target on uncertain scope. For a hold, CT plus the full
@@ -602,6 +617,7 @@ def regular_overnight_grid_supply(
         approved_site_limit_kw=config.approved_dynamic_site_import_limit_kw,
         approved_ev_max_kw=config.approved_ev_max_charge_kw,
         positive_is_discharge=config.battery_power_positive_is_discharge,
+        regular_overnight=True,
     )
     held = apply_verified_cheap_grid_hold(
         control, charge_kw=round(charge, 3), hold_authorised=True

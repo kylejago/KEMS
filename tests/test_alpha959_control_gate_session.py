@@ -69,8 +69,8 @@ def test_alpha959_release_identity_and_safety_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.290"
-    assert reason.startswith("Alpha9.290:")
+    assert manifest["version"] == "0.9.0-alpha9.291"
+    assert reason.startswith("Alpha9.291:")
     assert "Alpha9.59 fixes the final opt-in reload loop" in reason
     assert "Commissioned for control ON" in reason
     assert "Master control enable ON" in reason

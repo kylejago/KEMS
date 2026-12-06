@@ -350,3 +350,78 @@ def test_legacy_ev_ct_tightening_never_waives_overload_veto():
         )
         == 0.0
     )
+
+
+def test_regular_overnight_idle_ev_full_reserve_avoids_false_skew_stop():
+    idle = _snapshot(
+        off_peak=True,
+        ev_charging=False,
+        ev_power_kw=0.0,
+        ev_power_age_seconds=29.0,
+        ev_load_in_house_load=None,
+        house_load_kw=1.5,
+        battery_power_kw=-5.0,
+        grid_import_kw=6.5,
+        source_age_seconds={
+            "grid_import_kw": 3.0,
+            "house_load_kw": 3.0,
+            "battery_power_kw": 3.0,
+        },
+    )
+    config = _approved_config(approved_ev_max_charge_kw=7.4)
+    assert _ceiling(idle, maximum_ev_kw=7.4) is None
+    state = regular_overnight_grid_supply(idle, _regular_plan(), config)
+    assert state.desired_charge_power_kw == 7.0
+    assert state.desired_min_soc_percent == 100.0
+    assert state.desired_total_discharge_power_kw == 0.0
+    assert not state.desired_grid_export_allowed
+    for bad in (
+        replace(idle, ev_power_age_seconds=31.0),
+        replace(idle, ev_charging=None),
+        replace(idle, grid_import_kw=18.5),
+        replace(idle, battery_power_kw=1.0),
+        replace(idle, stale_fields=("house_load_kw",)),
+        replace(
+            idle,
+            source_age_seconds={
+                "grid_import_kw": 3.0,
+                "house_load_kw": 10.0,
+                "battery_power_kw": 3.0,
+            },
+        ),
+    ):
+        assert (
+            regular_overnight_grid_supply(
+                bad, _regular_plan(), config
+            ).desired_charge_power_kw
+            == 0.0
+        )
+
+
+def test_regular_overnight_unknown_ev_membership_counts_both_meters():
+    config = _approved_config(approved_ev_max_charge_kw=7.4)
+    sample = _snapshot(
+        off_peak=True,
+        ev_power_kw=7.3,
+        ev_load_in_house_load=None,
+        house_load_kw=8.0,
+        battery_power_kw=-2.0,
+        grid_import_kw=10.0,
+    )
+    assert _ceiling(sample, maximum_ev_kw=7.4) is None
+    state = regular_overnight_grid_supply(sample, _regular_plan(), config)
+    assert state.desired_charge_power_kw == pytest.approx(2.25)
+    assert state.desired_min_soc_percent == 100.0
+    assert state.desired_battery_export_power_kw == 0.0
+    for bad in (
+        replace(sample, ev_power_kw=7.5),
+        replace(sample, ev_power_age_seconds=31.0),
+        replace(sample, ev_power_age_seconds=29.0),
+        replace(sample, grid_import_kw=18.5),
+    ):
+        assert (
+            regular_overnight_grid_supply(
+                bad, _regular_plan(), config
+            ).desired_charge_power_kw
+            == 0.0
+        )

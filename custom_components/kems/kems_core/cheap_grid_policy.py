@@ -147,6 +147,7 @@ def qualified_dynamic_ev_charge_kw(
     non_charge_demand_kw: float,
     reserve_kw: float,
     positive_is_discharge: bool,
+    regular_overnight: bool = False,
 ) -> float | None:
     """Candidate charge ceiling for an explicitly approved higher-capacity site.
 
@@ -203,10 +204,30 @@ def qualified_dynamic_ev_charge_kw(
         & {"grid_import_kw", "house_load_kw", "battery_power_kw", "ev_power_kw"}
     ):
         return None
+    regular_overnight = bool(
+        regular_overnight
+        and getattr(snapshot, "off_peak", None) is True
+        and getattr(snapshot, "cheap_period_confirmed", False)
+        and not getattr(snapshot, "saving_session_active", False)
+        and "off_peak" not in getattr(snapshot, "tariff_stale_fields", ())
+    )
+    # With an explicitly idle connected EV, reserve its entire approved
+    # prospective draw. No EV energy is subtracted in this case, so a
+    # separately fresh Ohme zero need not share the inverter poll timestamp.
+    # Require tighter alignment of all three inverter observations instead.
+    idle_full_reserve = bool(
+        regular_overnight
+        and connected is True
+        and charging is False
+        and ev <= 0.05
+        and max(grid_age, house_age, battery[1]) - min(grid_age, house_age, battery[1])
+        <= 5.0
+    )
     if (
         max(grid_age, house_age, ev_age, battery[1])
         - min(grid_age, house_age, ev_age, battery[1])
         > 15.0
+        and not idle_full_reserve
     ):
         return None
     # The current CT is the independent overload veto, including existing
@@ -220,7 +241,9 @@ def qualified_dynamic_ev_charge_kw(
         if ev > house + 0.05:
             return None
         measured_load = house
-    elif membership is False or ev <= 0.05:
+    elif membership is False or ev <= 0.05 or regular_overnight:
+        # Unknown membership is never treated as included. The worst-case
+        # load includes both meters, even if this double-counts the EV.
         measured_load = house + ev
     else:
         return None
@@ -259,6 +282,7 @@ def shared_cheap_charge_kw(
     approved_site_limit_kw: float = 0.0,
     approved_ev_max_kw: float = 0.0,
     positive_is_discharge: bool = True,
+    regular_overnight: bool = False,
 ) -> float:
     """Keep the legacy ceiling unless a higher-capacity profile is approved.
 
@@ -285,6 +309,7 @@ def shared_cheap_charge_kw(
             non_charge_demand_kw=non_charge_demand_kw,
             reserve_kw=reserve_kw,
             positive_is_discharge=positive_is_discharge,
+            regular_overnight=regular_overnight,
         )
         return candidate if candidate is not None else 0.0
     legacy_charge = limited_cheap_charge_kw(
