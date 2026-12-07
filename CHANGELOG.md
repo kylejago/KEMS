@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.292
+
+- Remove the false cross-integration timing veto for confirmed disconnected zero-draw EVs during regular overnight charging; retain independent freshness, coherent inverter readings, site reserve and all existing physical protection gates.
+- Persist a separate bounded overnight target and fresh physical delivery audit regardless of EV connection, with control reason summaries; retain the existing EV financial trace and historical accounting.
+
 ## 0.9.0-alpha9.291
 
 - Recover confirmed overnight battery charging headroom for separately fresh, explicitly idle connected EV telemetry using a tightly aligned inverter cohort and the full approved EV ramp reserve.
