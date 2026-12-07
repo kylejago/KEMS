@@ -148,6 +148,7 @@ def qualified_dynamic_ev_charge_kw(
     reserve_kw: float,
     positive_is_discharge: bool,
     regular_overnight: bool = False,
+    reason_out: dict[str, str] | None = None,
 ) -> float | None:
     """Candidate charge ceiling for an explicitly approved higher-capacity site.
 
@@ -156,6 +157,11 @@ def qualified_dynamic_ev_charge_kw(
     The approved site limit must already account for actual supply current,
     voltage range, circuit and independent protective-device constraints.
     """
+
+    def reject(reason: str) -> None:
+        if reason_out is not None:
+            reason_out["reason"] = reason
+
     values = (
         requested_kw,
         max_charge_kw,
@@ -166,14 +172,14 @@ def qualified_dynamic_ev_charge_kw(
         reserve_kw,
     )
     if any(not isfinite(value) or value < 0.0 for value in values):
-        return None
+        return reject("invalid_limit_inputs")
     if (
         site_limit_kw <= 14.5
         or site_limit_kw > approved_site_limit_kw
         or maximum_ev_kw <= 0.0
         or not isinstance(positive_is_discharge, bool)
     ):
-        return None
+        return reject("higher_capacity_profile_unapproved")
     grid = _finite_number(getattr(snapshot, "grid_import_kw", None))
     house = _finite_number(getattr(snapshot, "house_load_kw", None))
     ev = _finite_number(getattr(snapshot, "ev_power_kw", None))
@@ -203,7 +209,7 @@ def qualified_dynamic_ev_charge_kw(
         or stale
         & {"grid_import_kw", "house_load_kw", "battery_power_kw", "ev_power_kw"}
     ):
-        return None
+        return reject("missing_stale_or_contradictory_power")
     regular_overnight = bool(
         regular_overnight
         and getattr(snapshot, "off_peak", None) is True
@@ -211,13 +217,13 @@ def qualified_dynamic_ev_charge_kw(
         and not getattr(snapshot, "saving_session_active", False)
         and "off_peak" not in getattr(snapshot, "tariff_stale_fields", ())
     )
-    # With an explicitly idle connected EV, reserve its entire approved
-    # prospective draw. No EV energy is subtracted in this case, so a
-    # separately fresh Ohme zero need not share the inverter poll timestamp.
-    # Require tighter alignment of all three inverter observations instead.
-    idle_full_reserve = bool(
+    # A separately fresh, explicitly idle EV zero need not share the
+    # inverter poll timestamp. A connected EV still reserves its full
+    # prospective draw; a confirmed disconnected EV has no current draw.
+    # Require tight alignment of all three inverter observations instead.
+    idle_coherent_inverter = bool(
         regular_overnight
-        and connected is True
+        and (connected is True or connected is False)
         and charging is False
         and ev <= 0.05
         and max(grid_age, house_age, battery[1]) - min(grid_age, house_age, battery[1])
@@ -227,26 +233,27 @@ def qualified_dynamic_ev_charge_kw(
         max(grid_age, house_age, ev_age, battery[1])
         - min(grid_age, house_age, ev_age, battery[1])
         > 15.0
-        and not idle_full_reserve
+        and not idle_coherent_inverter
     ):
-        return None
+        return reject("power_report_skew")
     # The current CT is the independent overload veto, including existing
     # charging. Never increase charge against an actual overload.
     if grid > site_limit_kw + 0.001:
+        reject("measured_site_overload")
         return 0.0
     power = battery[0] if positive_is_discharge else -battery[0]
     if power > 0.15:
-        return None
+        return reject("battery_discharging")
     if membership is True:
         if ev > house + 0.05:
-            return None
+            return reject("ev_exceeds_reported_house_load")
         measured_load = house
     elif membership is False or ev <= 0.05 or regular_overnight:
         # Unknown membership is never treated as included. The worst-case
         # load includes both meters, even if this double-counts the EV.
         measured_load = house + ev
     else:
-        return None
+        return reject("unknown_ev_load_membership")
     # Use both independent load bounds. Subtract only measured battery
     # charging, and never take credit for future PV or reduced EV demand.
     base_demand = max(
@@ -257,7 +264,7 @@ def qualified_dynamic_ev_charge_kw(
     prospective_demand = base_demand + (
         max(maximum_ev_kw - ev, 0.0) if connected is True else 0.0
     )
-    return min(
+    ceiling = min(
         requested_kw,
         max_charge_kw,
         max(
@@ -267,6 +274,13 @@ def qualified_dynamic_ev_charge_kw(
             0.0,
         ),
     )
+    if reason_out is not None:
+        reason_out["reason"] = (
+            "site_import_headroom"
+            if ceiling < min(requested_kw, max_charge_kw) - 0.001
+            else "requested_or_hardware_ceiling"
+        )
+    return ceiling
 
 
 def shared_cheap_charge_kw(
@@ -283,6 +297,7 @@ def shared_cheap_charge_kw(
     approved_ev_max_kw: float = 0.0,
     positive_is_discharge: bool = True,
     regular_overnight: bool = False,
+    reason_out: dict[str, str] | None = None,
 ) -> float:
     """Keep the legacy ceiling unless a higher-capacity profile is approved.
 
@@ -298,6 +313,8 @@ def shared_cheap_charge_kw(
             )
             != site_limit_kw
         ):
+            if reason_out is not None:
+                reason_out["reason"] = "higher_capacity_profile_unapproved"
             return 0.0
         candidate = qualified_dynamic_ev_charge_kw(
             snapshot,
@@ -310,6 +327,7 @@ def shared_cheap_charge_kw(
             reserve_kw=reserve_kw,
             positive_is_discharge=positive_is_discharge,
             regular_overnight=regular_overnight,
+            reason_out=reason_out,
         )
         return candidate if candidate is not None else 0.0
     legacy_charge = limited_cheap_charge_kw(

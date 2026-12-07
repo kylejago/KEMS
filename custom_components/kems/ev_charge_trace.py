@@ -25,6 +25,7 @@ from .kems_core.shared_bus_balance import candidate_extra_slot_house_routing
 
 STORAGE_VERSION = 1
 MAX_RECORDS = 960
+MAX_OVERNIGHT_RECORDS = 960
 MAX_EXCEPTION_RECORDS = 64
 MAX_COST_BUCKETS = 4320
 COST_RETENTION_DAYS = 90
@@ -114,6 +115,8 @@ def build_ev_trace_sample(
         "confirmed_cheap_ev_charging": confirmed_ev_cheap,
         "fresh_observed_battery_charge_kw": observed_charge,
         "desired_battery_charge_power_kw": charge_target,
+        "control_next_action": getattr(planned_control, "next_action", None),
+        "control_blocked_reason": getattr(planned_control, "blocked_reason", None),
         "ev_grid_guard_status": getattr(planned_control, "ev_grid_guard_status", None),
         "site_import_limit_kw": getattr(planned_control, "site_import_limit_kw", None),
         "site_import_headroom_kw": getattr(
@@ -531,6 +534,7 @@ def _overnight_charge_summary(records):
         targets = []
         observed = []
         socs = []
+        reasons = Counter()
         for row in rows:
             audit = row.get("ev_cheap_charge_cap_audit") or {}
             if not isinstance(audit, dict):
@@ -539,6 +543,11 @@ def _overnight_charge_summary(records):
             delivered = audit.get("fresh_observed_battery_charge_kw")
             if _finite_number(target):
                 targets.append(target)
+                if target < 6.999:
+                    reason = audit.get("control_next_action") or audit.get(
+                        "control_blocked_reason"
+                    )
+                    reasons[str(reason or "not_recorded")] += 1
             if _finite_number(delivered):
                 observed.append(delivered)
             if _finite_number(row.get("battery_soc")):
@@ -552,6 +561,7 @@ def _overnight_charge_summary(records):
                 ),
                 "target_samples": len(targets),
                 "zero_target_samples": sum(v <= 0.001 for v in targets),
+                "reduced_target_action_counts": dict(reasons),
                 "mean_target_kw": (
                     round(sum(targets) / len(targets), 3) if targets else None
                 ),
@@ -773,6 +783,7 @@ class EVChargeTraceRecorder:
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}.{STORAGE_NAMESPACE}.ev_trace"
         )
         self._records: list[dict[str, Any]] = []
+        self._overnight_records: list[dict[str, Any]] = []
         self._exception_records: list[dict[str, Any]] = []
         self._prelude: list[dict[str, Any]] = []
         self._previous_connected = False
@@ -855,8 +866,9 @@ class EVChargeTraceRecorder:
                 "and solar may explain differences. Not tariff or isolation proof."
             ),
             "regular_overnight_charge_summary": _overnight_charge_summary(
-                self._records
+                self._overnight_records or self._records
             ),
+            "overnight_independent_sample_count": len(self._overnight_records),
             "ev_cheap_charge_cap_summary": {
                 "status": (
                     "not_yet_observed"
@@ -906,7 +918,8 @@ class EVChargeTraceRecorder:
             "new_ev_routing_hardware_authorised": False,
             "sampling_note": (
                 "At coordinator scan cadence while plugged/charging and 15 "
-                "minutes after disconnect; source reports are not atomic"
+                "minutes after disconnect; independent regular overnight "
+                "audit retained separately; source reports are not atomic"
             ),
         }
 
@@ -932,6 +945,11 @@ class EVChargeTraceRecorder:
         self._records = [
             item for item in data.get("records", []) if isinstance(item, dict)
         ][-MAX_RECORDS:]
+        self._overnight_records = [
+            item
+            for item in data.get("overnight_records", [])
+            if isinstance(item, dict) and isinstance(item.get("timestamp"), str)
+        ][-MAX_OVERNIGHT_RECORDS:]
         # Migrate retained observations from older storage without changing its
         # schema version. A separate bounded tail survives normal trace rollover.
         exceptions = [
@@ -1021,6 +1039,35 @@ class EVChargeTraceRecorder:
                         if key >= cutoff
                     }
         self._cost_previous = sample
+        overnight_due = bool(
+            snapshot.off_peak is True
+            and snapshot.cheap_period_confirmed
+            and not snapshot.saving_session_active
+            and (
+                not self._overnight_records
+                or now
+                - datetime.fromisoformat(self._overnight_records[-1]["timestamp"])
+                >= timedelta(seconds=MIN_INTERVAL_SECONDS)
+            )
+        )
+        if overnight_due:
+            # Separate compact records avoid evicting extra-slot financial
+            # evidence from the bounded EV-specific trace.
+            self._overnight_records.append(
+                {
+                    key: sample[key]
+                    for key in (
+                        "timestamp",
+                        "off_peak",
+                        "cheap_period_confirmed",
+                        "ev_charging",
+                        "battery_soc",
+                        "ev_cheap_charge_cap_audit",
+                    )
+                }
+            )
+            self._overnight_records = self._overnight_records[-MAX_OVERNIGHT_RECORDS:]
+            self._unsaved += 1
         if not self.wants_capture(snapshot):
             self._prelude.append(sample)
             cutoff = now - timedelta(minutes=PRELUDE_MINUTES)
@@ -1029,7 +1076,9 @@ class EVChargeTraceRecorder:
                 for item in self._prelude
                 if datetime.fromisoformat(item["timestamp"]) >= cutoff
             ][-32:]
-            return False
+            if self._unsaved >= SAVE_EVERY:
+                await self.async_save()
+            return overnight_due
 
         if active and not self._previous_connected and not self._previous_charging:
             self._records.extend(self._prelude)
@@ -1069,6 +1118,7 @@ class EVChargeTraceRecorder:
         await self._store.async_save(
             {
                 "records": self._records,
+                "overnight_records": self._overnight_records,
                 "exception_records": self._exception_records,
                 "extra_slot_cost_buckets": self._cost_buckets,
             }

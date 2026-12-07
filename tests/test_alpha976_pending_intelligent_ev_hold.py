@@ -299,8 +299,8 @@ def test_alpha976_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.291"
-    assert reason.startswith("Alpha9.291:")
+    assert manifest["version"] == "0.9.0-alpha9.292"
+    assert reason.startswith("Alpha9.292:")
     assert "pending Intelligent" in reason
     assert "SOC+1" in reason
     assert "next_offpeak_start" in reason

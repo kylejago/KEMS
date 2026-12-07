@@ -425,3 +425,48 @@ def test_regular_overnight_unknown_ev_membership_counts_both_meters():
             ).desired_charge_power_kw
             == 0.0
         )
+
+
+def test_regular_overnight_unplugged_ev_independent_fresh_zero():
+    idle = _snapshot(
+        off_peak=True,
+        ev_connected=False,
+        ev_charging=False,
+        ev_power_kw=0.0,
+        ev_power_age_seconds=29.0,
+        ev_load_in_house_load=None,
+        house_load_kw=2.0,
+        battery_power_kw=-5.0,
+        grid_import_kw=7.0,
+        source_age_seconds={
+            "grid_import_kw": 3.0,
+            "house_load_kw": 3.0,
+            "battery_power_kw": 3.0,
+        },
+    )
+    config = _approved_config(approved_ev_max_charge_kw=7.4)
+    assert _ceiling(idle, maximum_ev_kw=7.4) is None
+    state = regular_overnight_grid_supply(idle, _regular_plan(), config)
+    assert state.desired_charge_power_kw == 7.0
+    assert state.desired_min_soc_percent == 100.0
+    assert state.desired_total_discharge_power_kw == 0.0
+    assert not state.desired_grid_export_allowed
+    assert "requested_or_hardware_ceiling" in state.next_action
+    high = replace(idle, house_load_kw=13.0, grid_import_kw=18.0)
+    state = regular_overnight_grid_supply(high, _regular_plan(), config)
+    assert state.desired_charge_power_kw == pytest.approx(4.65)
+    assert "site_import_headroom" in state.next_action
+    for bad in (
+        replace(idle, ev_power_age_seconds=31.0),
+        replace(idle, ev_charging=None),
+        replace(idle, grid_import_kw=18.5),
+        replace(idle, stale_fields=("grid_import_kw",)),
+        replace(idle, battery_power_kw=1.0),
+        replace(idle, ev_power_kw=0.2),
+    ):
+        assert (
+            regular_overnight_grid_supply(
+                bad, _regular_plan(), config
+            ).desired_charge_power_kw
+            == 0.0
+        )
