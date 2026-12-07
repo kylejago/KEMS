@@ -605,6 +605,7 @@ def regular_overnight_grid_supply(
                 site_import_limit_exceeded=True,
                 blocked_reason="Regular cheap-period replacement demand unverified",
             )
+    charge_reason: dict[str, str] = {}
     charge = shared_cheap_charge_kw(
         snapshot,
         requested_kw=0.0 if hold_only else max(control.desired_charge_power_kw, 0.0),
@@ -618,6 +619,12 @@ def regular_overnight_grid_supply(
         approved_ev_max_kw=config.approved_ev_max_charge_kw,
         positive_is_discharge=config.battery_power_positive_is_discharge,
         regular_overnight=True,
+        reason_out=charge_reason,
+    )
+    reason = (
+        "hold_only_replacement_demand"
+        if hold_only
+        else charge_reason.get("reason", "legacy_or_upstream_ceiling")
     )
     held = apply_verified_cheap_grid_hold(
         control, charge_kw=round(charge, 3), hold_authorised=True
@@ -633,7 +640,7 @@ def regular_overnight_grid_supply(
         blocked_reason="" if prior_site_only else control.blocked_reason,
         next_action=(
             "Regular overnight: whole-site grid supply, 100% on-grid MinSOC; "
-            f"battery charge target {charge:.3f} kW"
+            f"battery charge target {charge:.3f} kW ({reason})"
         ),
     )
 
