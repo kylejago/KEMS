@@ -427,7 +427,6 @@ def test_regular_overnight_unknown_ev_membership_counts_both_meters():
         )
 
 
-
 def test_regular_overnight_unplugged_ev_independent_fresh_zero():
     idle = _snapshot(
         off_peak=True,

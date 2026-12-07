@@ -157,6 +157,7 @@ def qualified_dynamic_ev_charge_kw(
     The approved site limit must already account for actual supply current,
     voltage range, circuit and independent protective-device constraints.
     """
+
     def reject(reason: str) -> None:
         if reason_out is not None:
             reason_out["reason"] = reason

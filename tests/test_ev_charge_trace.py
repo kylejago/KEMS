@@ -679,7 +679,6 @@ def test_static_zero_cost_requires_fresh_balanced_provider_cohort():
     assert module.recover_stale_zero_cost_buckets({}, [a, b], [], **kwargs) == 0
 
 
-
 def test_independent_overnight_audit_retains_unplugged_samples_across_restart():
     module, _ = _load_trace_module()
     recorder = module.EVChargeTraceRecorder(object(), "overnight-unplugged")
