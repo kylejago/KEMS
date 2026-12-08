@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.295
+
+- Report individual historical whole-home repricing rejection causes, native versus replay totals, affected slot coverage and observation gaps. A simulation-incomplete flag alone no longer blocks an exactly matched financial replay; do not fill missing consumption or mark incomplete days complete.
+- Migrate the obsolete EV-only declaration at startup and report actual primary Intelligent Tariff source availability even with the EV disconnected, using the same registry lookup as control.
+- Permit conservative unknown EV load membership in independently fresh skewed overnight observations, retaining the double-counted load and full additional EV reserve. Keep all declared capacity and freshness vetoes.
+
 ## 0.9.0-alpha9.294
 
 - Normalise qualified managed whole-home cheap slots into the existing fixed-cheap route. Prefer the uniquely registered Intelligent Tariff binary and active smart dispatch; use fresh native Ohme plans only when the primary signal is unavailable. Retain Smart Charge, savings declaration, sampled conservative six-hour allowance and bounded expiry checks. Neither source guarantees supplier settlement.
