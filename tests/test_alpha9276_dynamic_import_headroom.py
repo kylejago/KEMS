@@ -470,3 +470,39 @@ def test_regular_overnight_unplugged_ev_independent_fresh_zero():
             ).desired_charge_power_kw
             == 0.0
         )
+
+
+def test_regular_overnight_active_ev_skew_conservative_full_ramp_reserve():
+    sample = _snapshot(
+        off_peak=True,
+        ev_power_kw=3.0,
+        ev_power_age_seconds=29.0,
+        ev_load_in_house_load=False,
+        house_load_kw=1.0,
+        battery_power_kw=-5.0,
+        grid_import_kw=9.0,
+        source_age_seconds={
+            "grid_import_kw": 3.0,
+            "house_load_kw": 3.0,
+            "battery_power_kw": 3.0,
+        },
+    )
+    config = _approved_config(approved_ev_max_charge_kw=7.4)
+    assert _ceiling(sample, maximum_ev_kw=7.4) is None
+    state = regular_overnight_grid_supply(sample, _regular_plan(), config)
+    assert state.desired_charge_power_kw == pytest.approx(6.25)
+    assert state.desired_min_soc_percent == 100.0
+    for bad in (
+        replace(sample, ev_power_age_seconds=31.0),
+        replace(sample, ev_power_kw=7.5),
+        replace(sample, ev_load_in_house_load=None),
+        replace(sample, grid_import_kw=18.5),
+        replace(sample, battery_power_kw=0.5),
+        replace(sample, stale_fields=("grid_import_kw",)),
+    ):
+        assert (
+            regular_overnight_grid_supply(
+                bad, _regular_plan(), config
+            ).desired_charge_power_kw
+            == 0.0
+        )

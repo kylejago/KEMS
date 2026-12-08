@@ -2908,7 +2908,76 @@ class FoxESSControlBackend:
             )
         )
 
-        if paid_activation_baseline_blocked:
+        # End a KEMS-owned grid charge before attempting a lower floor,
+        # export dispatch or the potentially delayed EV-hold readback.
+        # This narrow stop-only handover retains the independently verified
+        # 100% floor; it does not grant general dispatch authority.
+        boundary_stop_candidate = bool(
+            self._owned
+            and self._last_applied_action == "force_charge"
+            and observed_min_soc == 100.0
+            and overload_floor_fresh
+            and overload_mode_state is not None
+            and overload_mode_state.state == "Force Charge"
+            and (entities.get("work_mode") or {}).get("normalised_observation")
+            == "Force Charge"
+            and binding_ready
+            and version_matches
+            and technical_ready
+            and control.operating_mode == "control"
+            and coordinator.settings.control.control_enabled
+            and coordinator.settings.control.commissioned
+            and not coordinator.settings.control.emergency_stop
+            and control.grid_available
+            and not control.island_mode_active
+            and not control.eps_critical
+            and not control.alpha969_routing_shadow_only
+            and not physical_grid_dispatch_blocked(snapshot)
+            and native_grid_recovery_verified(snapshot, now=overload_stop_at)
+            and not happy_hour_charge_authorised
+            and not happy_hour_house_grid_hold_authorised
+            and not power_down_export_authorised
+            and not snapshot.saving_session_active
+            and not force_restore
+            and not commissioning_export_test
+            and not self._commissioning_restore_pending
+            and (
+                regular_window_expired()
+                or (
+                    snapshot.off_peak is False
+                    and not cheap_period_confirmed
+                    and not snapshot.cheap_period_confirmed
+                    and "off_peak" not in snapshot.tariff_stale_fields
+                )
+            )
+        )
+        boundary_stop_attempted = False
+        boundary_stop_mode_acknowledged = False
+        if boundary_stop_candidate:
+            boundary_stop_attempted = True
+            boundary_stop_mode_acknowledged = bool(
+                await self._async_select(overload_mode_entity, "Self Use", writes)
+                and await self._async_wait_state(overload_mode_entity, "Self Use")
+            )
+            if boundary_stop_mode_acknowledged:
+                self._last_applied_action = "self_use"
+                applied = True
+                await self._async_save()
+            reason = (
+                "Cheap-period exit: Self Use acknowledged, 100% floor retained; "
+                "fresh physical delivery scan required"
+                if boundary_stop_mode_acknowledged
+                else "Cheap-period exit: stop-only mode change pending retry"
+            )
+            self._last_write_result = reason
+            decision = FoxESSControlDecision(
+                backend_available=decision.backend_available,
+                commands_permitted=False,
+                action="none",
+                reason=reason,
+                min_soc_on_grid_percent=100.0,
+            )
+        elif paid_activation_baseline_blocked:
             self._last_write_result = (
                 "Paid Agile blocked: stored Feed-in First rollback baseline "
                 "cannot be safely verified against the live KH7"
@@ -3996,6 +4065,7 @@ class FoxESSControlBackend:
                 or frozen_paid_idle_floor is not None
                 or frozen_operational_rollback
                 or overload_charge_stop_attempted
+                or boundary_stop_attempted
                 or not control.grid_available
                 or control.island_mode_active
                 or bool(coordinator.settings.control.emergency_stop)
@@ -4083,6 +4153,9 @@ class FoxESSControlBackend:
             "regular_cheap_window_expired": bool(
                 expired_regular_window or regular_window_expired()
             ),
+            "cheap_boundary_stop_attempted": boundary_stop_attempted,
+            "cheap_boundary_stop_mode_acknowledged": boundary_stop_mode_acknowledged,
+            "cheap_boundary_stop_physical_delivery_verified": False,
             "ev_restart_protective_floor_target": ev_restart_floor_target,
             "ev_restart_protective_floor_verified": ev_restart_floor_verified,
             "household_only_floor_requested": household_floor_transition,
