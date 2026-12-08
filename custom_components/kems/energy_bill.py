@@ -711,18 +711,24 @@ def build_energy_cost_comparison(
     retained = _strategy_days(agile_daily, agile_state, retained_key, now.date())
 
     rewards = _power_down_by_day(power_down_receipts or {}, now)
+    review = getattr(
+        getattr(data, "roi", None), "historical_financial_reconciliation", {}
+    )
+    corrected_slots = set(review.get("whole_home_corrected_slots", []))
+    remaining_ev_buckets = {
+        key: value
+        for key, value in (ev_cost_buckets or {}).items()
+        if key not in corrected_slots
+    }
     baseline_ev_discounts = {}
     ev_applied, ev_pending = _ev_discount_by_day(
         actual,
         history_records,
-        ev_cost_buckets or {},
+        remaining_ev_buckets,
         now,
         paid_export=export_tariff_type == EXPORT_TARIFF_TYPE_AGILE,
         happy_hour_receipts=happy_hour_receipts,
         matched_baseline_discounts=baseline_ev_discounts,
-    )
-    review = getattr(
-        getattr(data, "roi", None), "historical_financial_reconciliation", {}
     )
     native_actual = actual
     if review.get("reviewed_pairs"):
@@ -750,7 +756,14 @@ def build_energy_cost_comparison(
         )
         if rows:
             live["ev_matched_no_system_discount_pence"] = round(
-                sum(baseline_ev_discounts.get(day, 0.0) for day in dates), 2
+                sum(
+                    baseline_ev_discounts.get(day, 0.0)
+                    - review.get("whole_home_baseline_delta_by_day", {}).get(
+                        day.isoformat(), 0.0
+                    )
+                    for day in dates
+                ),
+                2,
             )
             live["ev_unmatched_baseline_discount_pence"] = round(
                 max(

@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.294
+
+- Normalise qualified managed whole-home cheap slots into the existing fixed-cheap route. Prefer the uniquely registered Intelligent Tariff binary and active smart dispatch; use fresh native Ohme plans only when the primary signal is unavailable. Retain Smart Charge, savings declaration, sampled conservative six-hour allowance and bounded expiry checks. Neither source guarantees supplier settlement.
+- Reprice independently matched historical whole-home rates symmetrically on actual and no-system sampled financial ledgers. Preserve reward windows, unresolved evidence and original ledger data. Prevent duplicate EV-only estimates for corrected slots. Support a private optional four-rate reference file and automatic exact supplier charge matching.
+- Existing electrical caps, grid-loss protection and cheap-exit safeguards remain unchanged.
+
 ## 0.9.0-alpha9.293
 
 - Stop an owned Force Charge on confirmed cheap-period exit before lowering the independently verified 100% protective floor, without new export or EV-resume authority. Record mode acknowledgement separately from physical delivery evidence.

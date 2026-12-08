@@ -1,0 +1,161 @@
+"""Shared whole-home extra tariff authority, with no hardware I/O."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+from kems_core.models import Snapshot
+from kems_core.whole_home_cheap import (
+    primary_dispatch_observation,
+    resolve_whole_home_extra,
+    sampled_allowance,
+)
+
+NOW = datetime(2026, 12, 8, 13, 5, tzinfo=UTC)
+
+
+def _sample(**kw):
+    values = dict(
+        timestamp=NOW,
+        off_peak=False,
+        ev_connected=True,
+        ev_charging=True,
+        ev_power_kw=3.5,
+        ev_power_age_seconds=3,
+        current_import_rate=35.8828,
+        intelligent_slot_evidence={
+            "effective_fallback_offpeak_rate_pence": 6.6,
+            "effective_fallback_day_rate_pence": 35.8828,
+        },
+    )
+    values.update(kw)
+    return Snapshot(**values)
+
+
+def _history():
+    return [
+        _sample(
+            timestamp=NOW - timedelta(minutes=i * 5),
+            ev_connected=False,
+            ev_charging=False,
+            ev_power_kw=0,
+        )
+        for i in range(290, 0, -1)
+    ]
+
+
+def _policy(**kw):
+    return {
+        "prioritise_savings_declared": True,
+        "input_fresh": True,
+        "observed_charge_mode": "Smart Charge",
+        "observed_charger_status": "charging",
+        **kw,
+    }
+
+
+def _primary():
+    return primary_dispatch_observation(
+        SimpleNamespace(
+            state="on",
+            last_reported=NOW - timedelta(seconds=2),
+            attributes={
+                "plannedDispatches": [
+                    {
+                        "startDtUtc": (NOW - timedelta(minutes=5)).isoformat(),
+                        "endDtUtc": (NOW + timedelta(minutes=55)).isoformat(),
+                        "meta": {"source": "smart-charge", "location": "AT_HOME"},
+                    }
+                ]
+            },
+        ),
+        NOW,
+    )
+
+
+def _plan():
+    return {
+        "recent_observation": True,
+        "last_success_age_seconds": 10,
+        "last_plan": {
+            "status": "plan_observed",
+            "invalid_count": 0,
+            "overlap_count": 0,
+            "naive_timestamps_assumed_local": 0,
+            "truncated": False,
+            "slots": [
+                {
+                    "start": (NOW - timedelta(minutes=5)).isoformat(),
+                    "end": (NOW + timedelta(minutes=12)).isoformat(),
+                    "power_kw": 3.5,
+                }
+            ],
+        },
+    }
+
+
+def _resolve(**kw):
+    args = dict(primary=_primary(), plan=_plan(), policy=_policy(), history=_history())
+    args.update(kw)
+    return resolve_whole_home_extra(_sample(), **args)
+
+
+def test_primary_and_fallback_share_overnight_route_with_hard_expiry():
+    primary = _resolve()
+    assert primary.off_peak is True
+    assert primary.cheap_period_confirmed
+    assert primary.current_import_rate == 6.6
+    assert primary.offpeak_end == NOW.replace(minute=30)
+    assert primary.intelligent_slot_evidence["whole_home_extra_source"] == (
+        "octopus_intelligent_tariff"
+    )
+    fallback = _resolve(primary={"state": None})
+    assert fallback.off_peak is True
+    assert fallback.offpeak_end == NOW + timedelta(minutes=12)
+    assert fallback.intelligent_slot_evidence["whole_home_extra_source"] == (
+        "kems_ohme_plan_fallback"
+    )
+
+
+def test_primary_off_and_unverified_signals_never_activate_extra_charge():
+    for changes in (
+        {"primary": {"state": False}},
+        {"primary": {"state": True}},
+        {"primary": {"state": None}, "plan": {}},
+        {"policy": _policy(observed_charge_mode="Max Charge")},
+        {"policy": _policy(input_fresh=False)},
+        {"policy": _policy(prioritise_savings_declared=False)},
+        {"history": []},
+    ):
+        result = _resolve(**changes)
+        assert result.off_peak is False
+        assert result.current_import_rate == 35.8828
+        assert not result.cheap_period_confirmed
+
+
+def test_allowance_reserves_unknown_and_current_slots():
+    result = sampled_allowance(_history(), _sample())
+    assert result["within_sampled_allowance"]
+    assert not result["supplier_allowance_verified"]
+    assert not sampled_allowance([], _sample())["within_sampled_allowance"]
+    active = [_sample(timestamp=row.timestamp) for row in _history()]
+    assert not sampled_allowance(active, _sample())["within_sampled_allowance"]
+
+
+def test_primary_stale_or_at_exact_end_is_not_positive_authority():
+    state = SimpleNamespace(
+        state="on",
+        last_reported=NOW - timedelta(minutes=7),
+        attributes={},
+    )
+    assert primary_dispatch_observation(state, NOW)["state"] is None
+    state.last_reported = NOW
+    state.attributes = {
+        "plannedDispatches": [
+            {
+                "startDtUtc": (NOW - timedelta(minutes=30)).isoformat(),
+                "endDtUtc": NOW.isoformat(),
+                "meta": {"source": "smart-charge"},
+            }
+        ]
+    }
+    assert primary_dispatch_observation(state, NOW)["end"] is None

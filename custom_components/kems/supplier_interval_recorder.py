@@ -34,6 +34,11 @@ from .kems_core.supplier_intervals import (
     _utc,
     gas_calorific_value_diagnostic,
 )
+from .kems_core.whole_home_tariff_reconciliation import (
+    WholeHomeRateEvidence,
+    merge_whole_home_review,
+    review_whole_home_tariffs,
+)
 from .providers.entity_map import KEMSEntities
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,6 +52,7 @@ _FILE_NAME = "kems_supplier_intervals.json"
 _GAS_REFERENCE_FILE = "kems_gas_daily_reference.json"
 _GAS_CSV_FILE = "kems_supplier_gas_intervals.json"
 _CHARGE_FILE = "kems_supplier_charges.json"
+_WHOLE_HOME_RATE_FILE = "kems_supplier_whole_home_rates.json"
 _MAX_FILE_BYTES = 10_000_000
 
 
@@ -65,6 +71,7 @@ class SupplierIntervalRecorder:
         self._hass = hass
         self._ledger = SupplierIntervalLedger()
         self._charges = SupplierChargeEvidence()
+        self._whole_home_rates = WholeHomeRateEvidence()
         self._late_events: dict[str, Any] = {}
         self._completed_ids: set[str] = set()
         self._store = Store(
@@ -167,6 +174,8 @@ class SupplierIntervalRecorder:
             len(self._ledger.conflicts),
             len(self._charges.rows),
             len(self._charges.conflicts),
+            len(self._whole_home_rates.rows),
+            len(self._whole_home_rates.conflicts),
             tuple(
                 (
                     day,
@@ -197,6 +206,16 @@ class SupplierIntervalRecorder:
             commissioning_date=commissioning_date,
             ev_cost_buckets=ev_cost_buckets,
         )
+        whole_home = review_whole_home_tariffs(
+            self._whole_home_rates,
+            self._charges,
+            self._ledger,
+            daily_records,
+            history,
+            now=now,
+            commissioning_date=commissioning_date,
+        )
+        audit = merge_whole_home_review(audit, whole_home)
         self._reviewed_roi_cache = (key, now + _REFRESH, audit)
         return audit
 
@@ -251,9 +270,22 @@ class SupplierIntervalRecorder:
         return {
             **self._ledger.dump(),
             "charge_evidence": self._charges.dump(),
+            "whole_home_rate_evidence": self._whole_home_rates.dump(),
             "late_power_down_evidence": self._late_events,
             "completed_power_down_ids": sorted(self._completed_ids),
         }
+
+    async def _async_read_whole_home_rate_file(self, now):
+        try:
+            data = await self._hass.async_add_executor_job(
+                _read_bootstrap, Path(self._hass.config.path(_WHOLE_HOME_RATE_FILE))
+            )
+            if data is not None:
+                self._dirty |= await self._hass.async_add_executor_job(
+                    lambda: self._whole_home_rates.ingest(data, now=now)
+                )
+        except (OSError, ValueError, TypeError):
+            _LOGGER.warning("KEMS explicit whole-home tariff reference not accepted")
 
     async def _async_read_charge_file(self, now):
         try:
@@ -300,6 +332,11 @@ class SupplierIntervalRecorder:
                         stored.get("charge_evidence"), now=now
                     )
                 )
+                await self._hass.async_add_executor_job(
+                    lambda: self._whole_home_rates.restore(
+                        stored.get("whole_home_rate_evidence"), now=now
+                    )
+                )
                 events = stored.get("late_power_down_evidence")
                 if isinstance(events, dict):
                     self._late_events = {
@@ -318,6 +355,7 @@ class SupplierIntervalRecorder:
                     else set(self._late_events)
                 )
             await self._async_read_charge_file(now)
+            await self._async_read_whole_home_rate_file(now)
             await self._async_read_gas_csv_file(now)
             path = Path(self._hass.config.path(_FILE_NAME))
             data = await self._hass.async_add_executor_job(_read_bootstrap, path)
@@ -983,6 +1021,7 @@ class SupplierIntervalRecorder:
             gas_source_shape = None
             history_entities = {}
             await self._async_read_charge_file(now)
+            await self._async_read_whole_home_rate_file(now)
             await self._async_read_gas_csv_file(now)
             for kind, candidates in found.items():
                 availability[kind] = "ambiguous_or_unmapped"

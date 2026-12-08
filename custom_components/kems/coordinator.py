@@ -124,6 +124,10 @@ from .kems_core.shared_bus_balance import (
     assess_shared_bus_balance,
     summarise_shared_bus_audits,
 )
+from .kems_core.whole_home_cheap import (
+    primary_dispatch_observation,
+    resolve_whole_home_extra,
+)
 from .lifecycle_evidence import CoreLifecycleEvidenceRecorder
 from .lifetime import LifetimeLedgerRecorder
 from .ohme_charge_slot_observer import OhmeChargeSlotObserver
@@ -781,6 +785,42 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
 
         try:
             snapshot = self._collector.collect()
+            # One resolved cheap policy for fixed and qualified managed slots.
+            # The optional legacy registry lookup and native plan never write
+            # entities or grant hardware authority independently.
+            if (
+                self.settings.tariff.mode == "automatic"
+                and snapshot.off_peak is False
+                and snapshot.ev_charging is True
+            ):
+                try:
+                    registry = er.async_get(self.hass)
+                    candidates = [
+                        entity.entity_id
+                        for entity in registry.entities.values()
+                        if entity.platform == "octopus_intelligent"
+                        and entity.domain == "binary_sensor"
+                        and entity.unique_id == "octopus_intelligent_slot"
+                    ]
+                    primary = (
+                        {"state": True, "reason": "ambiguous_primary_sources"}
+                        if len(candidates) > 1
+                        else primary_dispatch_observation(
+                            self.hass.states.get(candidates[0]) if candidates else None,
+                            snapshot.timestamp,
+                        )
+                    )
+                    snapshot = resolve_whole_home_extra(
+                        snapshot,
+                        primary=primary,
+                        plan=self._ohme_charge_plan.status,
+                        policy=observe_extra_slot_policy(
+                            self.hass, self.entities, self.entry.options, snapshot
+                        ),
+                        history=self._history.records,
+                    )
+                except Exception:
+                    LOGGER.exception("Whole-home extra-slot qualification unavailable")
             await self._collector.async_persist_grid_transfer_latch()
             # Outage stop precedes forecasting/reporting and inverter dispatch.
             # Recovery keeps verifying the pause until cheap supply and the
@@ -809,6 +849,18 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                     extra_slot_policy = observe_extra_slot_policy(
                         self.hass, self.entities, self.entry.options, snapshot
                     )
+                    if self.settings.tariff.mode == "automatic":
+                        # The supported managed extra tariff is whole-home.
+                        # Unknown qualification is not an EV-only discount.
+                        extra_slot_policy["estimated_ev_only_discount_candidate"] = (
+                            False
+                        )
+                        extra_slot_policy["whole_home_discount_verified"] = False
+                        extra_slot_policy["whole_home_operationally_qualified"] = bool(
+                            snapshot.intelligent_slot_evidence.get(
+                                "whole_home_extra_slot"
+                            )
+                        )
                 except Exception:
                     LOGGER.exception("Read-only Ohme tariff observation failed")
             # Read-only timing correlation for commissioning outliers. This
