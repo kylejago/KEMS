@@ -193,11 +193,34 @@ def qualified_dynamic_ev_charge_kw(
     stale = set(getattr(snapshot, "stale_fields", ()) or ())
     if any(value is None or value < 0.0 for value in (grid, house, ev)):
         return reject("missing_or_invalid_power")
+    regular_overnight = bool(
+        regular_overnight
+        and getattr(snapshot, "off_peak", None) is True
+        and getattr(snapshot, "cheap_period_confirmed", False)
+        and not getattr(snapshot, "saving_session_active", False)
+        and "off_peak" not in getattr(snapshot, "tariff_stale_fields", ())
+    )
+    # An unplugged, idle Ohme may report independently of the KH7. A
+    # bounded delayed zero is not proof that the EV cannot start. Reserve
+    # its entire declared maximum in that case, without taking any credit
+    # for its old zero reading. Never relax the physical CT, house or
+    # battery freshness checks, or accept unavailable/contradictory EV data.
+    delayed_idle_ev = bool(
+        regular_overnight
+        and connected is False
+        and charging is False
+        and ev <= 0.05
+        and ev_age is not None
+        and 30.0 < ev_age <= 90.0
+        and "ev_power_kw" not in stale
+    )
     if (
         any(
             age is None or not 0.0 <= age <= 30.0
-            for age in (grid_age, house_age, ev_age)
+            for age in (grid_age, house_age)
         )
+        or ev_age is None
+        or (not 0.0 <= ev_age <= 30.0 and not delayed_idle_ev)
         or battery is None
         or stale
         & {"grid_import_kw", "house_load_kw", "battery_power_kw", "ev_power_kw"}
@@ -214,13 +237,6 @@ def qualified_dynamic_ev_charge_kw(
         )
     ):
         return reject("contradictory_ev_state")
-    regular_overnight = bool(
-        regular_overnight
-        and getattr(snapshot, "off_peak", None) is True
-        and getattr(snapshot, "cheap_period_confirmed", False)
-        and not getattr(snapshot, "saving_session_active", False)
-        and "off_peak" not in getattr(snapshot, "tariff_stale_fields", ())
-    )
     # A separately fresh, explicitly idle EV zero need not share the
     # inverter poll timestamp. A connected EV still reserves its full
     # prospective draw; a confirmed disconnected EV has no current draw.
@@ -279,7 +295,7 @@ def qualified_dynamic_ev_charge_kw(
     # and reserves a full further EV ramp, just like excluded membership.
     prospective_demand = base_demand + (
         maximum_ev_kw
-        if conservative_active_skew
+        if conservative_active_skew or delayed_idle_ev
         else (max(maximum_ev_kw - ev, 0.0) if connected is True else 0.0)
     )
     ceiling = min(
@@ -298,6 +314,8 @@ def qualified_dynamic_ev_charge_kw(
             if ceiling < min(requested_kw, max_charge_kw) - 0.001
             else "requested_or_hardware_ceiling"
         )
+        if delayed_idle_ev:
+            reason_out["reason"] += "_delayed_idle_ev_full_ramp_reserved"
     return ceiling
 
 

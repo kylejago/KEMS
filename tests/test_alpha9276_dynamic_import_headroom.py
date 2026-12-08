@@ -457,7 +457,7 @@ def test_regular_overnight_unplugged_ev_independent_fresh_zero():
     assert state.desired_charge_power_kw == pytest.approx(4.65)
     assert "site_import_headroom" in state.next_action
     for bad in (
-        replace(idle, ev_power_age_seconds=31.0),
+        replace(idle, ev_power_age_seconds=91.0),
         replace(idle, ev_charging=None),
         replace(idle, grid_import_kw=18.5),
         replace(idle, stale_fields=("grid_import_kw",)),
@@ -504,6 +504,61 @@ def test_regular_overnight_active_ev_skew_conservative_full_ramp_reserve():
         replace(sample, grid_import_kw=18.5),
         replace(sample, battery_power_kw=0.5),
         replace(sample, stale_fields=("grid_import_kw",)),
+    ):
+        assert (
+            regular_overnight_grid_supply(
+                bad, _regular_plan(), config
+            ).desired_charge_power_kw
+            == 0.0
+        )
+
+
+def test_delayed_unplugged_ev_reserves_full_ramp_without_mode_flapping():
+    config = _approved_config(approved_ev_max_charge_kw=7.4)
+    sample = _snapshot(
+        off_peak=True,
+        ev_connected=False,
+        ev_charging=False,
+        ev_power_kw=0.0,
+        ev_load_in_house_load=None,
+        house_load_kw=1.211,
+        battery_power_kw=-6.806,
+        grid_import_kw=8.041,
+    )
+    # Reproduce a charging scan, a delayed Ohme report, and its recovery.
+    for age in (25.7, 31.0, 60.0, 90.0, 25.7):
+        state = regular_overnight_grid_supply(
+            replace(sample, ev_power_age_seconds=age), _regular_plan(), config
+        )
+        assert state.desired_work_mode == "Force Charge"
+        assert state.desired_charge_power_kw == 7.0
+        assert state.desired_min_soc_percent == 100.0
+        assert not state.desired_grid_export_allowed
+        assert state.desired_total_discharge_power_kw == 0.0
+    delayed = replace(sample, ev_power_age_seconds=60.0)
+    high_load = replace(delayed, house_load_kw=5.0, grid_import_kw=11.806)
+    state = regular_overnight_grid_supply(high_load, _regular_plan(), config)
+    assert state.desired_charge_power_kw == pytest.approx(5.25)
+    assert "delayed_idle_ev_full_ramp_reserved" in state.next_action
+    for bad in (
+        replace(delayed, ev_power_age_seconds=91.0),
+        replace(delayed, ev_connected=None),
+        replace(delayed, ev_connected=True),
+        replace(delayed, ev_charging=True),
+        replace(delayed, ev_power_kw=0.2),
+        replace(delayed, stale_fields=("ev_power_kw",)),
+        replace(delayed, grid_import_kw=18.5),
+        replace(delayed, battery_power_kw=1.0),
+        replace(delayed, stale_fields=("grid_import_kw",)),
+        replace(delayed, source_age_seconds={}),
+        replace(
+            delayed,
+            source_age_seconds={
+                "grid_import_kw": 3.0,
+                "house_load_kw": 10.0,
+                "battery_power_kw": 3.0,
+            },
+        ),
     ):
         assert (
             regular_overnight_grid_supply(
