@@ -231,7 +231,7 @@ DEFAULT_OPTIONS = {
     # Owner confirms Ohme is currently configured as Prioritise savings.
     # This is a manual declaration; KEMS cannot read the actual app preference.
     CONF_OHME_PRIORITISE_SAVINGS: True,
-    CONF_OHME_EXTRA_SLOT_TARIFF: OHME_EXTRA_SLOT_WHOLE_HOME,
+    CONF_OHME_EXTRA_SLOT_TARIFF: OHME_EXTRA_SLOT_UNCONFIRMED,
     CONF_HAPPY_HOUR_OHME_CONTROL_ENABLED: False,
     CONF_OHME_IDLE_HOUSE_BRIDGE_ENABLED: False,
     CONF_EV_SOC_SYNC_ENABLED: False,
