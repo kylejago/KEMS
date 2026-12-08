@@ -1,0 +1,281 @@
+"""One whole-home cheap control route with bounded extra-slot qualification.
+
+The old integration's Boolean is a dispatch indication, not settlement or
+six-hour-cap evidence. Count uncertain historical half-hours as used and
+reserve the full current half-hour. The allowance remains a sampled estimate.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from math import isfinite
+
+HALF_HOUR = timedelta(minutes=30)
+MAX_HISTORY_GAP = timedelta(minutes=6)
+PRIMARY_MAX_AGE_SECONDS = 360
+
+
+def _aware(value):
+    try:
+        parsed = (
+            value
+            if isinstance(value, datetime)
+            else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        )
+        return parsed.astimezone(UTC) if parsed.utcoffset() is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _finite(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+        return number if isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _slot(at):
+    return datetime.fromtimestamp(int(at.timestamp() // 1800) * 1800, UTC)
+
+
+def _idle(snapshot):
+    if snapshot.ev_charging is not False:
+        return False
+    power = _finite(snapshot.ev_power_kw)
+    if power is not None and power > 0.05:
+        return False
+    if snapshot.ev_connected is False:
+        return True
+    age = _finite(snapshot.ev_power_age_seconds)
+    return (
+        snapshot.ev_connected is True
+        and power is not None
+        and 0 <= power <= 0.05
+        and age is not None
+        and 0 <= age <= 90
+        and "ev_power_kw" not in snapshot.stale_fields
+    )
+
+
+def sampled_allowance(history, snapshot):
+    """Reserve every half-hour not continuously evidenced idle by paired samples.
+
+    Include the prior 24 hours from the current slot's start plus the entire
+    current slot. Missing data consumes the allowance rather than granting it.
+    This is deliberately stricter than actual elapsed charging time.
+    """
+    now = _aware(snapshot.timestamp)
+    current = _slot(now)
+    start = current - timedelta(hours=24)
+    # HistoryRecorder returns ordered five-minute observations. Stop at the
+    # boundary rather than sorting or scanning the entire retained history.
+    tail = []
+    for row in reversed(history):
+        at = _aware(row.timestamp)
+        if at is None or at >= now:
+            continue
+        tail.append((at, row))
+        if at <= start:
+            break
+    points = list(reversed(tail)) + [(now, snapshot)]
+    idle_seconds = defaultdict(float)
+    for (a, left), (b, right) in zip(points, points[1:], strict=False):
+        if not timedelta(0) < b - a <= MAX_HISTORY_GAP:
+            continue
+        if not (_idle(left) and _idle(right)):
+            continue
+        cursor = max(a, start)
+        end = min(b, current)
+        while cursor < end:
+            slot = _slot(cursor)
+            stop = min(end, slot + HALF_HOUR)
+            idle_seconds[slot] += (stop - cursor).total_seconds()
+            cursor = stop
+    used_slots = 1 + sum(
+        idle_seconds[start + i * HALF_HOUR] < 1799.999 for i in range(48)
+    )
+    return {
+        "used_or_uncertain_half_hours_including_current": used_slots,
+        "remaining_half_hours": max(12 - used_slots, 0),
+        "within_sampled_allowance": used_slots <= 12,
+        "supplier_allowance_verified": False,
+    }
+
+
+def primary_dispatch_observation(state, now):
+    """Review the exact legacy registered sensor and active smart dispatch."""
+    if state is None:
+        return {"state": None, "reason": "unavailable"}
+    at = _aware(getattr(state, "last_reported", None))
+    reference = _aware(now)
+    age = (reference - at).total_seconds() if at is not None else None
+    if age is None or not 0 <= age <= PRIMARY_MAX_AGE_SECONDS:
+        return {"state": None, "reason": "stale"}
+    if state.state == "off":
+        return {"state": False, "reason": "primary_off", "age_seconds": age}
+    if state.state != "on":
+        return {"state": None, "reason": "unavailable"}
+    rows = state.attributes.get("plannedDispatches")
+    if not isinstance(rows, list) or len(rows) > 128:
+        return {"state": True, "reason": "primary_dispatch_details_missing"}
+    ends = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return {"state": True, "reason": "invalid_primary_dispatch"}
+        start, end = _aware(row.get("startDtUtc")), _aware(row.get("endDtUtc"))
+        if start is None or end is None or end <= start:
+            return {"state": True, "reason": "invalid_primary_dispatch"}
+        if start <= reference < end:
+            meta = row.get("meta")
+            if not isinstance(meta, dict) or meta.get("source") != "smart-charge":
+                return {"state": True, "reason": "primary_non_smart_dispatch"}
+            if meta.get("location") not in (None, "AT_HOME"):
+                return {"state": True, "reason": "primary_non_home_dispatch"}
+            ends.append(end)
+    return {
+        "state": True,
+        "reason": "primary_active_smart_dispatch" if ends else "primary_no_active_dispatch",
+        "end": min(ends) if ends else None,
+        "age_seconds": age,
+    }
+
+
+def _fallback_end(plan, now):
+    if not isinstance(plan, dict) or plan.get("recent_observation") is not True:
+        return None
+    age = _finite(plan.get("last_success_age_seconds"))
+    detail = plan.get("last_plan")
+    if (
+        age is None
+        or not 0 <= age <= 180
+        or not isinstance(detail, dict)
+        or detail.get("status") != "plan_observed"
+        or detail.get("invalid_count") != 0
+        or detail.get("overlap_count") != 0
+        or detail.get("naive_timestamps_assumed_local") != 0
+        or detail.get("truncated") is not False
+    ):
+        return None
+    rows = detail.get("slots")
+    if not isinstance(rows, list) or len(rows) > 32:
+        return None
+    ends = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        start, end = _aware(row.get("start")), _aware(row.get("end"))
+        power = _finite(row.get("power_kw"))
+        if start is None or end is None or end <= start:
+            return None
+        if start <= now < end and power is not None and power > 0:
+            ends.append(end)
+    return min(ends) if len(ends) == 1 else None
+
+
+def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
+    """Normalise a qualified extra to the existing fixed cheap Snapshot route.
+
+    No control commands are issued here. Preserve the actual regular schedule
+    as provenance and cap each lease at the current half-hour/dispatch end.
+    """
+    if snapshot.off_peak is not False:
+        return snapshot
+    evidence = dict(snapshot.intelligent_slot_evidence or {})
+    now = _aware(snapshot.timestamp)
+    cheap = _finite(evidence.get("effective_fallback_offpeak_rate_pence"))
+    day = _finite(evidence.get("effective_fallback_day_rate_pence"))
+    power = _finite(snapshot.ev_power_kw)
+    age = _finite(snapshot.ev_power_age_seconds)
+    mode = str(policy.get("observed_charge_mode") or "").casefold().replace(" ", "_")
+    reason = "unconfirmed"
+    source = None
+    end = None
+    allowance = {}
+    if (
+        now is None
+        or cheap is None
+        or day is None
+        or not 0 <= cheap < day
+        or snapshot.saving_session_active
+        or policy.get("prioritise_savings_declared") is not True
+        or policy.get("input_fresh") is not True
+        or mode not in {"smart_charge", "smart_charging"}
+        or policy.get("observed_charger_status") != "charging"
+        or snapshot.ev_connected is not True
+        or snapshot.ev_charging is not True
+        or power is None
+        or power < 0.25
+        or age is None
+        or not 0 <= age <= 90
+        or "ev_power_kw" in snapshot.stale_fields
+    ):
+        reason = "fresh_smart_charge_and_savings_declaration_required"
+    elif primary.get("state") is False:
+        reason = "primary_off_veto"
+    else:
+        if primary.get("state") is True:
+            end = _aware(primary.get("end"))
+            source = "octopus_intelligent_tariff"
+            reason = primary.get("reason", "primary_unconfirmed")
+        else:
+            end = _fallback_end(plan, now)
+            source = "kems_ohme_plan_fallback"
+            reason = "fallback_plan_unconfirmed"
+        if end is not None and now < end:
+            allowance = sampled_allowance(history, snapshot)
+            if allowance["within_sampled_allowance"]:
+                reason = "qualified_sampled_whole_home_cheap"
+            else:
+                reason = "sampled_allowance_exhausted_or_unknown"
+    qualified = reason == "qualified_sampled_whole_home_cheap"
+    evidence.update(
+        {
+            "regular_schedule_off_peak": False,
+            "whole_home_extra_slot": qualified,
+            "whole_home_extra_source": source,
+            "whole_home_extra_reason": reason,
+            "primary_slot_state": primary.get("state"),
+            "primary_slot_reason": primary.get("reason"),
+            "sampled_smart_charge_allowance": allowance,
+            "whole_home_rate_supplier_settled": False,
+            "large_import_permitted": qualified,
+        }
+    )
+    if not qualified:
+        return replace(
+            snapshot,
+            intelligent_slot_evidence=evidence,
+            intelligent_slot_confirmation=reason,
+        )
+    expiry = min(end, _slot(now) + HALF_HOUR)
+    evidence["whole_home_extra_end"] = expiry.isoformat()
+    # The resolved cheap state, not a raw external binary sensor, is shared
+    # by planning, control, live accounting and the retained replay.
+    ages = dict(snapshot.tariff_source_age_seconds)
+    source_age = (
+        primary.get("age_seconds")
+        if source == "octopus_intelligent_tariff"
+        else plan.get("last_success_age_seconds")
+    )
+    for field in ("off_peak", "intelligent_slot", "current_import_rate", "offpeak_end"):
+        ages[field] = max(age, float(source_age or 0.0))
+    return replace(
+        snapshot,
+        off_peak=True,
+        intelligent_slot=True,
+        offpeak_end=expiry,
+        current_import_rate=cheap,
+        intelligent_slot_confirmation=reason,
+        intelligent_slot_evidence=evidence,
+        tariff_source_age_seconds=ages,
+        tariff_stale_fields=tuple(
+            field
+            for field in snapshot.tariff_stale_fields
+            if field not in {"off_peak", "intelligent_slot", "current_import_rate", "offpeak_end"}
+        ),
+    )
