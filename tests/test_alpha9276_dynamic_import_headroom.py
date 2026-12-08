@@ -490,7 +490,9 @@ def test_regular_overnight_active_ev_skew_conservative_full_ramp_reserve():
     config = _approved_config(approved_ev_max_charge_kw=7.4)
     assert _ceiling(sample, maximum_ev_kw=7.4) is None
     state = regular_overnight_grid_supply(sample, _regular_plan(), config)
-    assert state.desired_charge_power_kw == pytest.approx(6.25)
+    # The plan's 1.5 kW bypass is higher than the 1 kW measured house.
+    # Retain that upper bound: 18.4 - (1.5 + 3) - 7.4 - 0.75.
+    assert state.desired_charge_power_kw == pytest.approx(5.75)
     assert state.desired_min_soc_percent == 100.0
     for bad in (
         replace(sample, ev_power_age_seconds=31.0),
