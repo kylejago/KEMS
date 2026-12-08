@@ -710,3 +710,31 @@ def test_independent_overnight_audit_retains_unplugged_samples_across_restart():
     assert row["fresh_delivery_samples"] == 4
     assert row["mean_observed_charge_kw"] == 6.5
     assert row["ev_charging_samples"] == 0
+
+
+def test_overnight_exit_audit_retains_unplugged_physical_observations():
+    module, _ = _load_trace_module()
+    recorder = module.EVChargeTraceRecorder(object(), "overnight-exit")
+    plan = SimpleNamespace(desired_charge_power_kw=0.0)
+
+    async def exercise():
+        await recorder.async_load()
+        await recorder.async_record(_snapshot(0, cheap=True))
+        for minute, charge in ((1, -6.5), (2, 0.0), (91, -6.5)):
+            sample = replace(
+                _snapshot(minute, cheap=False),
+                battery_power_kw=charge,
+                source_age_seconds={"battery_power_kw": 3.0},
+            )
+            await recorder.async_record(sample, planned_control=plan)
+        await recorder.async_save()
+        recovered = module.EVChargeTraceRecorder(object(), "overnight-exit")
+        await recovered.async_load()
+        return recovered.state
+
+    state = asyncio.run(exercise())
+    assert state["sample_count"] == 0
+    rows = state["regular_overnight_charge_summary"]["post_window_samples"]
+    assert len(rows) == 2
+    assert rows[0]["ev_cheap_charge_cap_audit"]["fresh_observed_battery_charge_kw"] == 6.5
+    assert rows[1]["ev_cheap_charge_cap_audit"]["fresh_observed_battery_charge_kw"] == 0.0

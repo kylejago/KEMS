@@ -1007,3 +1007,65 @@ def test_measured_extra_ev_hold_requires_independent_floor_readback(rig):
     assert all(
         call[3] not in {"Force Charge", "Force Discharge", 10.0} for call in hw.calls
     )
+
+
+def test_expired_regular_charge_stops_mode_before_lowering_floor(rig):
+    hw, controller, _, snapshot, plan = rig
+    now = datetime.now(UTC)
+    for key in ("select.work_mode", "sensor.work_mode"):
+        hw.values[key].state = "Force Charge"
+    for key in ("number.min_soc_on_grid", "sensor.min_soc_on_grid"):
+        hw.values[key].state = "100"
+    floor = hw.values["sensor.min_soc_on_grid"]
+    floor.attributes["unit_of_measurement"] = "%"
+    floor.last_reported = now - timedelta(seconds=5)
+    controller._last_applied_action = "force_charge"
+    controller._last_verified_min_soc_on_grid = 100.0
+    sample = replace(
+        snapshot,
+        timestamp=now,
+        off_peak=False,
+        ev_connected=True,
+        ev_charging=True,
+        ev_power_kw=3.0,
+        battery_soc=82.0,
+        battery_power_kw=-6.5,
+        grid_import_kw=11.0,
+        house_load_kw=4.5,
+        physical_grid_transfer={
+            "status": "on_grid",
+            "blocks_grid_dispatch": False,
+            "physical_evidence": {
+                "source": "foxess_modbus_1.16.0_KH_133_inverter_state",
+                "state_code": 3,
+                "oldest_observation_age_seconds": 10.0,
+                "completed_at": (now - timedelta(seconds=5)).isoformat(),
+            },
+        },
+    )
+    hold = replace(
+        plan,
+        desired_work_mode="Self Use",
+        desired_charge_power_kw=0.0,
+        desired_battery_export_power_kw=0.0,
+        desired_total_discharge_power_kw=0.0,
+        desired_grid_export_allowed=False,
+        desired_min_soc_percent=83.0,
+    )
+    result = asyncio.run(
+        _update(
+            rig,
+            snapshot=sample,
+            control=hold,
+            ev_connected=True,
+            ev_hold_floor_percent=83.0,
+            observed_ohme_hold_active=True,
+        )
+    )
+    assert result["cheap_boundary_stop_attempted"]
+    assert result["cheap_boundary_stop_mode_acknowledged"]
+    assert not result["cheap_boundary_stop_physical_delivery_verified"]
+    assert not result["commands_permitted"]
+    assert result["owned_by_kems"]
+    assert hw.calls == [("select", "select_option", "select.work_mode", "Self Use")]
+    assert floor.state == "100"

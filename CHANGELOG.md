@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.293
+
+- Stop an owned Force Charge on confirmed cheap-period exit before lowering the independently verified 100% protective floor, without new export or EV-resume authority. Record mode acknowledgement separately from physical delivery evidence.
+- Accept independently fresh skewed active-EV reports only with explicitly excluded EV load, coherent inverter readings and a conservative full additional EV ramp reserve. Report separate invalid, stale, contradictory and above-declared-maximum vetoes.
+- Retain bounded physical observations after the overnight boundary, regardless of EV connection, without changing financial ledgers.
+
 ## 0.9.0-alpha9.292
 
 - Remove the false cross-integration timing veto for confirmed disconnected zero-draw EVs during regular overnight charging; retain independent freshness, coherent inverter readings, site reserve and all existing physical protection gates.
