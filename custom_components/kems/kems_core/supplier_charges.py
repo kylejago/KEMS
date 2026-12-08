@@ -534,18 +534,21 @@ def project_historical_reporting_totals(lifetime, periods, audit):
     """
 
     def adjustments(start, end):
-        imported = exported = 0.0
+        imported = exported = baseline = 0.0
         for day_text, fields in audit.get("applied", {}).items():
             day = date.fromisoformat(day_text)
             if (start is not None and day < start) or (end is not None and day > end):
                 continue
             imported += fields.get("import_cost_pence", 0.0)
             exported += fields.get("export_income_pence", 0.0)
+            baseline += audit.get("whole_home_baseline_delta_by_day", {}).get(
+                day_text, 0.0
+            )
         return {
             "import_cost_pence": imported,
             "export_income_pence": exported,
-            "actual_avoided_import_value_pence": -imported,
-            "actual_system_value_pence": exported - imported,
+            "actual_avoided_import_value_pence": baseline - imported,
+            "actual_system_value_pence": exported - imported + baseline,
         }
 
     def adjusted(native, start=None, end=None):

@@ -1,0 +1,106 @@
+"""Whole-home price corrections must be matched to the original baseline."""
+
+from datetime import UTC, date, datetime, timedelta
+
+from kems_core.models import Snapshot
+from kems_core.supplier_charges import SupplierChargeEvidence
+from kems_core.supplier_intervals import SupplierIntervalLedger
+from kems_core.whole_home_tariff_reconciliation import (
+    FORMAT,
+    WholeHomeRateEvidence,
+    merge_whole_home_review,
+    review_whole_home_tariffs,
+)
+
+START = datetime(2026, 12, 5, 13, tzinfo=UTC)
+END = START + timedelta(minutes=30)
+NOW = START + timedelta(days=1)
+
+
+def _reference():
+    row = {
+        "start": START.isoformat(),
+        "end": END.isoformat(),
+        "home_kwh": 1,
+        "ev_kwh": 2,
+        "home_rate_pence": 6.6,
+        "ev_rate_pence": 6.6,
+        "home_charge_pence": 6.6,
+        "ev_charge_pence": 13.2,
+    }
+    evidence = WholeHomeRateEvidence()
+    assert evidence.ingest({"format": FORMAT, "rows": [row]}, now=NOW)
+    return evidence, row
+
+
+def test_repricing_changes_both_sides_and_never_double_counts_discount():
+    ref, row = _reference()
+    energy = SupplierIntervalLedger()
+    energy.ingest(
+        [{"kind": "electricity_import", "start": row["start"], "end": row["end"], "kwh": 3}],
+        source="octopus_csv",
+        now=NOW,
+    )
+    history = [
+        Snapshot(
+            timestamp=START + timedelta(minutes=i * 5),
+            current_import_rate=36,
+            grid_import_kw=6,
+            house_load_kw=8,
+        )
+        for i in range(7)
+    ]
+    native = {
+        "2026-12-05": {
+            "__data_complete": 1,
+            "import_cost_pence": 108,
+            "export_income_pence": 0,
+            "actual_avoided_import_value_pence": 36,
+            "actual_system_value_pence": 36,
+        }
+    }
+    result = review_whole_home_tariffs(
+        ref,
+        SupplierChargeEvidence(),
+        energy,
+        native,
+        history,
+        now=NOW,
+        commissioning_date=date(2026, 10, 1),
+    )
+    audit = merge_whole_home_review(
+        {"applied": {}, "reviewed_pairs": {}, "withheld": {}}, result
+    )
+    assert audit["import_delta_pence"] == -88.2
+    assert audit["whole_home_baseline_delta_pence"] == -117.6
+    assert audit["actual_value_delta_pence"] == -29.4
+    assert audit["whole_home_corrected_slots"] == [START.isoformat()]
+    assert native["2026-12-05"]["import_cost_pence"] == 108
+    native["2026-12-05"]["actual_avoided_import_value_pence"] = 35
+    assert not review_whole_home_tariffs(
+        ref,
+        SupplierChargeEvidence(),
+        energy,
+        native,
+        history,
+        now=NOW,
+        commissioning_date=date(2026, 10, 1),
+    )["applied"]
+
+
+def test_split_rate_or_conflicting_reference_cannot_claim_uniform_tariff():
+    ref, row = _reference()
+    other = WholeHomeRateEvidence()
+    assert not other.ingest(
+        {"format": FORMAT, "rows": [{**row, "ev_rate_pence": 36, "ev_charge_pence": 72}]},
+        now=NOW,
+    )
+    changed = {
+        **row,
+        "home_rate_pence": 7,
+        "ev_rate_pence": 7,
+        "home_charge_pence": 7,
+        "ev_charge_pence": 14,
+    }
+    assert ref.ingest({"format": FORMAT, "rows": [changed]}, now=NOW)
+    assert START.isoformat() in ref.conflicts

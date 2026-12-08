@@ -1,0 +1,293 @@
+"""Reversible supplier-evidenced whole-home tariff corrections.
+
+Keep the original daily ledger and ordinary tariff entitlement separate
+from the incremental system value. Do not treat estimated charges as settlement.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+
+from .supplier_charges import _finite
+from .supplier_intervals import _HALF_HOUR, _LONDON, _utc, normalise_interval
+
+FORMAT = "kems-whole-home-rates-v1"
+
+
+def _slot(at):
+    return datetime.fromtimestamp(int(at.timestamp() // 1800) * 1800, UTC)
+
+
+class WholeHomeRateEvidence:
+    def __init__(self):
+        self.rows = {}
+        self.conflicts = set()
+
+    def ingest(self, payload, *, now):
+        if not isinstance(payload, dict) or payload.get("format") != FORMAT:
+            return False
+        rows = payload.get("rows")
+        if not isinstance(rows, list) or len(rows) > 20000:
+            return False
+        changed = False
+        for raw in rows:
+            if not isinstance(raw, dict):
+                continue
+            h, e, hr, er, hc, ec = (
+                _finite(raw.get(key))
+                for key in (
+                    "home_kwh",
+                    "ev_kwh",
+                    "home_rate_pence",
+                    "ev_rate_pence",
+                    "home_charge_pence",
+                    "ev_charge_pence",
+                )
+            )
+            if (
+                None in (h, e, hr, er, hc, ec)
+                or min(h, e, hr, er, hc, ec) < 0
+                or e <= 0
+                or abs(hr - er) > 0.000001
+                or abs(h * hr - hc) > 0.011
+                or abs(e * er - ec) > 0.011
+            ):
+                continue
+            interval = normalise_interval(
+                {
+                    "kind": "electricity_import",
+                    "start": raw.get("start"),
+                    "end": raw.get("end"),
+                    "kwh": h + e,
+                },
+                source="octopus_csv",
+                now=now,
+            )
+            if interval is None:
+                continue
+            key = interval["start"]
+            row = {
+                "start": key,
+                "end": interval["end"],
+                "home_kwh": h,
+                "ev_kwh": e,
+                "home_rate_pence": hr,
+                "ev_rate_pence": er,
+                "home_charge_pence": hc,
+                "ev_charge_pence": ec,
+            }
+            if key not in self.rows:
+                self.rows[key] = row
+                changed = True
+            elif self.rows[key] != row and key not in self.conflicts:
+                self.conflicts.add(key)
+                changed = True
+        return changed
+
+    def dump(self):
+        return {
+            "format": FORMAT,
+            "rows": list(self.rows.values()),
+            "conflicts": sorted(self.conflicts),
+        }
+
+    def restore(self, payload, *, now):
+        self.ingest(payload, now=now)
+        if isinstance(payload, dict):
+            self.conflicts.update(
+                key
+                for key in payload.get("conflicts", [])
+                if isinstance(key, str) and key in self.rows
+            )
+
+
+def review_whole_home_tariffs(reference, charges, energy, daily, history, *, now, commissioning_date):
+    """Apply the same proven rate to native metered import and no-system load.
+
+    A local four-rate CSV reference has explicit household and EV rates. For
+    automatic recovery accept an independently matched whole-meter supplier
+    charge at the exact retained cheap rate only. Neither a planned dispatch
+    nor EV activity alone reprices history.
+    """
+    candidates = {}
+    conflicts = set(reference.conflicts)
+    for key, row in reference.rows.items():
+        physical = energy.rows.get(("electricity_import", key))
+        if (
+            key not in conflicts
+            and physical is not None
+            and ("electricity_import", key) not in energy.conflicts
+            and physical["end"] == row["end"]
+            and abs(physical["kwh"] - row["home_kwh"] - row["ev_kwh"]) <= 0.001001
+        ):
+            candidates[key] = (row["home_rate_pence"], "explicit_supplier_split_rates")
+
+    # Existing supplier observations are often nominal gross prices. Only
+    # accept a genuinely cheap whole-meter charge, matched to physical kWh
+    # and to the historic configured cheap rate for that exact half-hour.
+    automatic = defaultdict(list)
+    for key, row in charges.rows.items():
+        if key[0] == "electricity_import":
+            automatic[key[1]].append((key, row))
+    possible = defaultdict(set)
+    for row in history:
+        at = _utc(row.timestamp)
+        evidence = getattr(row, "intelligent_slot_evidence", {}) or {}
+        if (
+            at is None
+            or getattr(row, "ev_charging", None) is not True
+            or getattr(row, "saving_session_active", False)
+            or (
+                getattr(row, "off_peak", None) is not False
+                and evidence.get("whole_home_extra_slot") is not True
+            )
+        ):
+            continue
+        rate = _finite(evidence.get("effective_fallback_offpeak_rate_pence"))
+        day_rate = _finite(evidence.get("effective_fallback_day_rate_pence"))
+        if rate is not None and day_rate is not None and 0 <= rate < day_rate:
+            possible[_slot(at).isoformat()].add(rate)
+    for key, rates in possible.items():
+        if key in candidates or key in conflicts or len(rates) != 1:
+            continue
+        rate = next(iter(rates))
+        physical = energy.rows.get(("electricity_import", key))
+        rows = automatic.get(key, [])
+        if (
+            physical is not None
+            and ("electricity_import", key) not in energy.conflicts
+            and physical["kwh"] > 0
+            and rows
+            and all(
+                k not in charges.conflicts
+                and row["end"] == physical["end"]
+                and abs(row["kwh"] - physical["kwh"]) <= 0.000001
+                and abs(row["charge_pence"] - physical["kwh"] * rate) <= 0.011
+                for k, row in rows
+            )
+        ):
+            candidates[key] = (rate, "supplier_meter_charge_matched_cheap_rate")
+
+    wanted = defaultdict(set)
+    for key in candidates:
+        at = _utc(key)
+        day = at.astimezone(_LONDON).date()
+        if commissioning_date is not None and commissioning_date < day < now.astimezone(_LONDON).date():
+            wanted[day.isoformat()].add(key)
+
+    gross = defaultdict(float)
+    baseline = defaultdict(float)
+    import_delta = defaultdict(float)
+    baseline_delta = defaultdict(float)
+    slot_seconds = defaultdict(float)
+    invalid = set()
+    corrected = defaultdict(set)
+    ordered = sorted(history, key=lambda row: row.timestamp)
+    for left, right in zip(ordered, ordered[1:], strict=False):
+        a, b = _utc(left.timestamp), _utc(right.timestamp)
+        if a is None or b is None or b <= a:
+            continue
+        day = a.astimezone(_LONDON).date().isoformat()
+        if day not in wanted:
+            continue
+        rate = _finite(getattr(left, "current_import_rate", None))
+        grid = _finite(getattr(left, "grid_import_kw", None))
+        house = _finite(getattr(left, "house_load_kw", None))
+        stale = getattr(left, "stale_fields", ())
+        if (
+            None in (rate, grid, house)
+            or min(rate, grid, house) < 0
+            or "current_import_rate" in getattr(left, "tariff_stale_fields", ())
+            or {"grid_import_kw", "house_load_kw"} & set(stale)
+        ):
+            invalid.add(day)
+            continue
+        end = min(b, a + _HALF_HOUR)
+        hours = (end - a).total_seconds() / 3600
+        gross[day] += grid * rate * hours
+        baseline[day] += house * rate * hours
+        cursor = a
+        while cursor < end:
+            slot = _slot(cursor)
+            stop = min(end, slot + _HALF_HOUR)
+            key = slot.isoformat()
+            if key in wanted[day]:
+                seconds = (stop - cursor).total_seconds()
+                slot_seconds[key] += seconds
+                new_rate = candidates[key][0]
+                if new_rate > rate + 0.01:
+                    invalid.add(day)
+                elif new_rate < rate - 0.000001:
+                    import_delta[day] += (new_rate - rate) * grid * seconds / 3600
+                    baseline_delta[day] += (new_rate - rate) * house * seconds / 3600
+                corrected[day].add(key)
+            cursor = stop
+
+    applied = {}
+    withheld = {}
+    for day, slots in wanted.items():
+        native = daily.get(day, {})
+        imported = _finite(native.get("import_cost_pence"))
+        avoided = _finite(native.get("actual_avoided_import_value_pence"))
+        exported = _finite(native.get("export_income_pence"))
+        value = _finite(native.get("actual_system_value_pence"))
+        if (
+            _finite(native.get("__data_complete")) != 1.0
+            or None in (imported, avoided, exported, value)
+            or day in invalid
+            or abs(value - avoided - exported) > 0.025
+            or (_finite(native.get("happy_hour_estimated_credit_pence")) or 0) > 0
+            or abs(gross[day] - imported) > 0.05
+            or abs(baseline[day] - imported - avoided) > 0.05
+            or any(abs(slot_seconds[key] - 1800) > 0.001 for key in slots)
+            or imported + import_delta[day] < -0.001
+        ):
+            withheld[day] = "native_day_baseline_coverage_or_reward_unverified"
+            continue
+        applied[day] = {
+            "original_import_pence": imported,
+            "corrected_import_pence": round(imported + import_delta[day], 6),
+            "baseline_delta_pence": round(baseline_delta[day], 6),
+            "slots": sorted(corrected[day]),
+        }
+    return {
+        "applied": applied,
+        "withheld": withheld,
+        "explicit_reference_slots": len(reference.rows),
+        "conflicting_reference_slots": len(reference.conflicts),
+        "supplier_evidenced_slots": len(candidates),
+        "supplier_settlement_verified": False,
+    }
+
+
+def merge_whole_home_review(audit, review):
+    """Replace—not add to—old gross import corrections on repriced dates."""
+    baseline = {}
+    slots = []
+    for day, row in review["applied"].items():
+        original = row["original_import_pence"]
+        corrected = row["corrected_import_pence"]
+        audit["reviewed_pairs"].setdefault(day, {})["import_cost_pence"] = [
+            original,
+            corrected,
+        ]
+        audit["applied"].setdefault(day, {})["import_cost_pence"] = round(
+            corrected - original, 6
+        )
+        audit["withheld"].get(day, {}).pop("import_cost_pence", None)
+        if not audit["withheld"].get(day):
+            audit["withheld"].pop(day, None)
+        baseline[day] = row["baseline_delta_pence"]
+        slots.extend(row["slots"])
+    audit["whole_home_tariff_review"] = review
+    audit["whole_home_corrected_slots"] = sorted(set(slots))
+    audit["whole_home_baseline_delta_by_day"] = baseline
+    imported = sum(row.get("import_cost_pence", 0) for row in audit["applied"].values())
+    exported = sum(row.get("export_income_pence", 0) for row in audit["applied"].values())
+    baseline_delta = sum(baseline.values())
+    audit["import_delta_pence"] = round(imported, 6)
+    audit["export_delta_pence"] = round(exported, 6)
+    audit["whole_home_baseline_delta_pence"] = round(baseline_delta, 6)
+    audit["actual_value_delta_pence"] = round(exported - imported + baseline_delta, 6)
+    return audit
