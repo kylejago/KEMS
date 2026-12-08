@@ -147,6 +147,22 @@ def primary_dispatch_observation(state, now):
     }
 
 
+def registered_primary_dispatch(registry, states, now):
+    """Use the same registry selection for live control and diagnostics."""
+    candidates = [
+        entity.entity_id
+        for entity in registry.entities.values()
+        if entity.platform == "octopus_intelligent"
+        and entity.domain == "binary_sensor"
+        and entity.unique_id == "octopus_intelligent_slot"
+    ]
+    if len(candidates) > 1:
+        return {"state": True, "reason": "ambiguous_primary_sources"}
+    return primary_dispatch_observation(
+        states.get(candidates[0]) if candidates else None, now
+    )
+
+
 def _fallback_end(plan, now):
     if not isinstance(plan, dict) or plan.get("recent_observation") is not True:
         return None

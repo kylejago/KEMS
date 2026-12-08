@@ -125,7 +125,7 @@ from .kems_core.shared_bus_balance import (
     summarise_shared_bus_audits,
 )
 from .kems_core.whole_home_cheap import (
-    primary_dispatch_observation,
+    registered_primary_dispatch,
     resolve_whole_home_extra,
 )
 from .lifecycle_evidence import CoreLifecycleEvidenceRecorder
@@ -794,21 +794,8 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 and snapshot.ev_charging is True
             ):
                 try:
-                    registry = er.async_get(self.hass)
-                    candidates = [
-                        entity.entity_id
-                        for entity in registry.entities.values()
-                        if entity.platform == "octopus_intelligent"
-                        and entity.domain == "binary_sensor"
-                        and entity.unique_id == "octopus_intelligent_slot"
-                    ]
-                    primary = (
-                        {"state": True, "reason": "ambiguous_primary_sources"}
-                        if len(candidates) > 1
-                        else primary_dispatch_observation(
-                            self.hass.states.get(candidates[0]) if candidates else None,
-                            snapshot.timestamp,
-                        )
+                    primary = registered_primary_dispatch(
+                        er.async_get(self.hass), self.hass.states, snapshot.timestamp
                     )
                     snapshot = resolve_whole_home_extra(
                         snapshot,
