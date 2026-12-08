@@ -715,10 +715,27 @@ def build_energy_cost_comparison(
         getattr(data, "roi", None), "historical_financial_reconciliation", {}
     )
     corrected_slots = set(review.get("whole_home_corrected_slots", []))
+    supplier_bill_days = {
+        date.fromisoformat(day)
+        for day, fields in review.get("supplier_bill_pairs", {}).items()
+        if (
+            date.fromisoformat(day) in actual
+            and "import_cost_pence" in fields
+            and abs(
+                _f(actual[date.fromisoformat(day)].get("import_cost_pence"))
+                - fields["import_cost_pence"][0]
+            ) <= 0.000001
+        )
+    }
+    # A supplier-priced day already includes the evidenced tariff; never
+    # deduct an EV-only estimate from it. Unmatched historical estimates are
+    # retained in diagnostics rather than deducted a second time.
     remaining_ev_buckets = {
         key: value
         for key, value in (ev_cost_buckets or {}).items()
         if key not in corrected_slots
+        and datetime.fromisoformat(key).astimezone(ZoneInfo("Europe/London")).date()
+        not in supplier_bill_days
     }
     baseline_ev_discounts = {}
     ev_applied, ev_pending = _ev_discount_by_day(
@@ -731,7 +748,7 @@ def build_energy_cost_comparison(
         matched_baseline_discounts=baseline_ev_discounts,
     )
     native_actual = actual
-    if review.get("reviewed_pairs"):
+    if review.get("reviewed_pairs") or review.get("supplier_bill_pairs"):
         from .kems_core.roi_history_reconciliation import project_bill_rows
 
         actual = project_bill_rows(native_actual, review)
@@ -755,6 +772,10 @@ def build_energy_cost_comparison(
             ev_discount_pending_pence=sum(ev_pending.get(day, 0.0) for day in dates),
         )
         if rows:
+            live["supplier_repriced_import_days"] = len(dates & supplier_bill_days)
+            live["supplier_repriced_import_settled"] = False
+            if dates & supplier_bill_days:
+                live["evidence"] = "Mixed native ledger and matched supplier import estimates"
             live["ev_matched_no_system_discount_pence"] = round(
                 sum(
                     baseline_ev_discounts.get(day, 0.0)
@@ -902,6 +923,7 @@ def build_energy_cost_comparison(
         "historical_roi_reviewed_days": len(review.get("applied", {})),
         "historical_roi_withheld_days": len(review.get("withheld", {})),
         "historical_roi_supplier_settled": False,
+        "supplier_repriced_import_days": len(supplier_bill_days),
         "generated_at": now.isoformat(),
         "reporting_only": True,
         "hardware_writes": "blocked",

@@ -7,7 +7,7 @@ from the incremental system value. Do not treat estimated charges as settlement.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from .supplier_charges import _finite
 from .supplier_intervals import _HALF_HOUR, _LONDON, _utc, normalise_interval
@@ -297,15 +297,196 @@ def review_whole_home_tariffs(
             "baseline_delta_pence": round(baseline_delta[day], 6),
             "slots": sorted(corrected[day]),
         }
+    supplier_bill = review_supplier_bill_days(
+        reference, automatic, energy, daily, ordered, wanted, candidates,
+        charge_conflicts=charges.conflicts,
+    )
+    for day, row in supplier_bill["baseline_rebuilt"].items():
+        applied[day] = row
+        withheld.pop(day, None)
     return {
         "applied": applied,
         "withheld": withheld,
+        "supplier_bill": supplier_bill,
         "day_evidence": day_evidence,
         "native_day_completeness_modified": False,
         "explicit_reference_slots": len(reference.rows),
         "conflicting_reference_slots": len(reference.conflicts),
         "supplier_evidenced_slots": len(candidates),
         "supplier_settlement_verified": False,
+    }
+
+
+def review_supplier_bill_days(
+    reference, automatic, energy, daily, ordered, wanted, candidates, *, charge_conflicts
+):
+    """Use the complete supplier meter day, independently of native replay.
+
+    An explicit four-rate reference supersedes nominal integration cost for
+    its exact half-hour, not an incompatible meter reading or another explicit
+    reference. Other half-hours need matching nonconflicting supplier charges.
+    No reward-bearing day is repriced by this path until attribution is known.
+    The baseline is a separate complete, bounded demand replay.
+    """
+    bill = {}
+    withheld = {}
+    baseline_rebuilt = {}
+    baseline_withheld = {}
+    rates_by_day = {}
+    for day, slots in wanted.items():
+        native = daily.get(day, {})
+        original = _finite(native.get("import_cost_pence"))
+        if original is None or original < 0:
+            withheld[day] = "native_import_missing"
+            continue
+        if (_finite(native.get("happy_hour_estimated_credit_pence")) or 0) > 0:
+            withheld[day] = "happy_hour_attribution_required"
+            continue
+        local_day = date.fromisoformat(day)
+        cursor = datetime.combine(local_day, datetime.min.time(), _LONDON).astimezone(UTC)
+        end = datetime.combine(
+            local_day + timedelta(days=1), datetime.min.time(), _LONDON
+        ).astimezone(UTC)
+        total = 0.0
+        slot_rates = {}
+        reason = None
+        while cursor < end:
+            key = cursor.isoformat()
+            physical_key = ("electricity_import", key)
+            physical = energy.rows.get(physical_key)
+            if (
+                physical is None
+                or physical_key in energy.conflicts
+                or key in reference.conflicts
+                or (key in reference.rows and key not in candidates)
+            ):
+                reason = "missing_or_conflicting_meter_or_reference"
+                break
+            kwh = physical["kwh"]
+            if key in slots:
+                rate = candidates[key][0]
+                cost = kwh * rate
+            else:
+                rows = automatic.get(key, [])
+                if not rows or any(
+                    charge_key in charge_conflicts
+                    or row["end"] != physical["end"]
+                    or abs(row["kwh"] - kwh) > 0.000001
+                    or row["charge_pence"] < 0
+                    for charge_key, row in rows
+                ):
+                    reason = "missing_or_mismatched_supplier_charge"
+                    break
+                values = [row["charge_pence"] for _, row in rows]
+                if max(values) - min(values) > 0.011:
+                    reason = "supplier_charge_sources_disagree"
+                    break
+                selected = next(
+                    (row for _, row in rows if row["source"] == "octopus_csv"),
+                    rows[0][1],
+                )
+                cost = selected["charge_pence"]
+                rate = cost / kwh if kwh > 0 else None
+            total += cost
+            slot_rates[key] = rate
+            cursor += _HALF_HOUR
+        if reason is not None:
+            withheld[day] = reason
+            continue
+        bill[day] = {
+            "original_import_pence": original,
+            "corrected_import_pence": round(total, 6),
+            "slots": sorted(slots),
+            "priced_half_hours": len(slot_rates),
+            "basis": "complete_supplier_meter_day_with_explicit_tariff_overrides",
+        }
+        rates_by_day[day] = slot_rates
+
+    # A counterfactual must not borrow the actual grid import when home demand
+    # is unavailable. Require every second of the local day to have bounded
+    # fresh demand evidence, including known EV membership when charging.
+    seconds = defaultdict(float)
+    costs = defaultdict(float)
+    bad = set()
+    for left, right in zip(ordered, ordered[1:], strict=False):
+        a, b = _utc(left.timestamp), _utc(right.timestamp)
+        if a is None or b is None or b <= a:
+            continue
+        cursor = a
+        # Never traverse an arbitrarily long historical gap.
+        end = min(b, a + _HALF_HOUR)
+        while cursor < end:
+            slot = _slot(cursor)
+            stop = min(end, slot + _HALF_HOUR)
+            key = slot.isoformat()
+            day = slot.astimezone(_LONDON).date().isoformat()
+            if day in rates_by_day:
+                stale = set(left.stale_fields)
+                house = _finite(left.house_load_kw)
+                ev = _finite(left.ev_power_kw)
+                rate = rates_by_day[day][key]
+                native_rate = _finite(left.current_import_rate)
+                if (
+                    (b - a).total_seconds() > 360
+                    or house is None
+                    or house < 0
+                    or "house_load_kw" in stale
+                    or left.ev_charging is None
+                    or (
+                        left.ev_charging is True
+                        and (
+                            ev is None
+                            or ev < 0
+                            or "ev_power_kw" in stale
+                            or left.ev_load_in_house_load is None
+                        )
+                    )
+                    or native_rate is None
+                    or native_rate < 0
+                    or "current_import_rate" in left.tariff_stale_fields
+                    or (
+                        key not in wanted[day]
+                        and rate is not None
+                        and abs(rate - native_rate) > 0.1
+                    )
+                ):
+                    bad.add(day)
+                else:
+                    demand = house
+                    if left.ev_charging is True and left.ev_load_in_house_load is False:
+                        demand += ev
+                    duration = (stop - cursor).total_seconds()
+                    seconds[day] += duration
+                    costs[day] += demand * (native_rate if rate is None else rate) * duration / 3600
+            cursor = stop
+
+    for day, row in bill.items():
+        native = daily[day]
+        original = row["original_import_pence"]
+        avoided = _finite(native.get("actual_avoided_import_value_pence"))
+        exported = _finite(native.get("export_income_pence"))
+        value = _finite(native.get("actual_system_value_pence"))
+        if (
+            day in bad
+            or abs(seconds[day] - row["priced_half_hours"] * 1800) > 0.001
+            or None in (avoided, exported, value)
+            or abs(value - avoided - exported) > 0.025
+        ):
+            baseline_withheld[day] = "complete_independent_no_system_demand_unverified"
+            continue
+        baseline_rebuilt[day] = {
+            **row,
+            "baseline_delta_pence": round(costs[day] - original - avoided, 6),
+            "rebuilt_baseline_pence": round(costs[day], 6),
+            "baseline_basis": "complete_bounded_sampled_site_demand_at_supplier_rates",
+        }
+    return {
+        "applied": bill,
+        "withheld": withheld,
+        "baseline_rebuilt": baseline_rebuilt,
+        "baseline_withheld": baseline_withheld,
+        "supplier_settlement_verified": False,
+        "native_ledger_unchanged": True,
     }
 
 
@@ -329,6 +510,13 @@ def merge_whole_home_review(audit, review):
         baseline[day] = row["baseline_delta_pence"]
         slots.extend(row["slots"])
     audit["whole_home_tariff_review"] = review
+    supplier_bill = review.get("supplier_bill", {})
+    audit["supplier_bill_pairs"] = {
+        day: {"import_cost_pence": [
+            row["original_import_pence"], row["corrected_import_pence"]
+        ]}
+        for day, row in supplier_bill.get("applied", {}).items()
+    }
     audit["whole_home_corrected_slots"] = sorted(set(slots))
     audit["whole_home_baseline_delta_by_day"] = baseline
     imported = sum(row.get("import_cost_pence", 0) for row in audit["applied"].values())
