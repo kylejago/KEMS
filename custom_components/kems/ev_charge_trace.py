@@ -576,6 +576,12 @@ def _overnight_charge_summary(records):
     return {
         "scope": "retained_regular_cheap_sampled_targets_and_physical_observations",
         "half_hours": result,
+        "post_window_samples": [
+            row
+            for row in records
+            if row.get("off_peak") is False
+            and row.get("cheap_period_confirmed") is False
+        ][-90:],
         "continuous_energy_verified": False,
         "reporting_only": True,
     }
@@ -1039,9 +1045,31 @@ class EVChargeTraceRecorder:
                         if key >= cutoff
                     }
         self._cost_previous = sample
+        # Retain the first 90 minutes after regular off-peak as well,
+        # independent of EV connection. Never extend the anchor using
+        # a post-window observation.
+        last_regular = next(
+            (
+                row
+                for row in reversed(self._overnight_records)
+                if row.get("off_peak") is True
+                and row.get("cheap_period_confirmed") is True
+            ),
+            None,
+        )
+        post_regular = bool(
+            snapshot.off_peak is False
+            and not snapshot.cheap_period_confirmed
+            and last_regular
+            and timedelta(0)
+            <= now - datetime.fromisoformat(last_regular["timestamp"])
+            <= timedelta(minutes=90)
+        )
         overnight_due = bool(
-            snapshot.off_peak is True
-            and snapshot.cheap_period_confirmed
+            (
+                (snapshot.off_peak is True and snapshot.cheap_period_confirmed)
+                or post_regular
+            )
             and not snapshot.saving_session_active
             and (
                 not self._overnight_records
@@ -1062,6 +1090,9 @@ class EVChargeTraceRecorder:
                         "cheap_period_confirmed",
                         "ev_charging",
                         "battery_soc",
+                        "grid_import_kw",
+                        "solar_power_kw",
+                        "battery_power_kw",
                         "ev_cheap_charge_cap_audit",
                     )
                 }

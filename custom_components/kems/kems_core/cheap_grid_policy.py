@@ -191,25 +191,29 @@ def qualified_dynamic_ev_charge_kw(
     connected = getattr(snapshot, "ev_connected", None)
     charging = getattr(snapshot, "ev_charging", None)
     stale = set(getattr(snapshot, "stale_fields", ()) or ())
+    if any(value is None or value < 0.0 for value in (grid, house, ev)):
+        return reject("missing_or_invalid_power")
     if (
-        any(value is None or value < 0.0 for value in (grid, house, ev))
-        or any(
+        any(
             age is None or not 0.0 <= age <= 30.0
             for age in (grid_age, house_age, ev_age)
         )
         or battery is None
-        or not (
-            (connected is True and charging is True and 0.25 < ev <= maximum_ev_kw)
-            or (
-                (connected is True or connected is False)
-                and charging is False
-                and ev <= 0.05
-            )
-        )
         or stale
         & {"grid_import_kw", "house_load_kw", "battery_power_kw", "ev_power_kw"}
     ):
-        return reject("missing_stale_or_contradictory_power")
+        return reject("stale_or_unverified_power")
+    if ev > maximum_ev_kw:
+        return reject("ev_above_declared_maximum")
+    if not (
+        (connected is True and charging is True and 0.25 < ev <= maximum_ev_kw)
+        or (
+            (connected is True or connected is False)
+            and charging is False
+            and ev <= 0.05
+        )
+    ):
+        return reject("contradictory_ev_state")
     regular_overnight = bool(
         regular_overnight
         and getattr(snapshot, "off_peak", None) is True
@@ -229,12 +233,21 @@ def qualified_dynamic_ev_charge_kw(
         and max(grid_age, house_age, battery[1]) - min(grid_age, house_age, battery[1])
         <= 5.0
     )
-    if (
+    report_skew = (
         max(grid_age, house_age, ev_age, battery[1])
         - min(grid_age, house_age, ev_age, battery[1])
         > 15.0
-        and not idle_coherent_inverter
-    ):
+    )
+    conservative_active_skew = bool(
+        regular_overnight
+        and connected is True
+        and charging is True
+        and membership is False
+        and report_skew
+        and max(grid_age, house_age, battery[1]) - min(grid_age, house_age, battery[1])
+        <= 5.0
+    )
+    if report_skew and not (idle_coherent_inverter or conservative_active_skew):
         return reject("power_report_skew")
     # The current CT is the independent overload veto, including existing
     # charging. Never increase charge against an actual overload.
@@ -261,8 +274,12 @@ def qualified_dynamic_ev_charge_kw(
         measured_load,
         grid + power,
     )
+    # For skewed EV samples never subtract an asynchronous EV reading
+    # from measured CT demand. Reserve a full further EV ramp instead.
     prospective_demand = base_demand + (
-        max(maximum_ev_kw - ev, 0.0) if connected is True else 0.0
+        maximum_ev_kw
+        if conservative_active_skew
+        else (max(maximum_ev_kw - ev, 0.0) if connected is True else 0.0)
     )
     ceiling = min(
         requested_kw,

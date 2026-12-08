@@ -123,8 +123,8 @@ def test_alpha981_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.292"
-    assert reason.startswith("Alpha9.292:")
+    assert manifest["version"] == "0.9.0-alpha9.293"
+    assert reason.startswith("Alpha9.293:")
     assert "4–5 October" in reason
     assert "10%" in reason
     assert "read back" in reason
