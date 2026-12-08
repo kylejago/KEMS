@@ -736,5 +736,9 @@ def test_overnight_exit_audit_retains_unplugged_physical_observations():
     assert state["sample_count"] == 0
     rows = state["regular_overnight_charge_summary"]["post_window_samples"]
     assert len(rows) == 2
-    assert rows[0]["ev_cheap_charge_cap_audit"]["fresh_observed_battery_charge_kw"] == 6.5
-    assert rows[1]["ev_cheap_charge_cap_audit"]["fresh_observed_battery_charge_kw"] == 0.0
+    assert (
+        rows[0]["ev_cheap_charge_cap_audit"]["fresh_observed_battery_charge_kw"] == 6.5
+    )
+    assert (
+        rows[1]["ev_cheap_charge_cap_audit"]["fresh_observed_battery_charge_kw"] == 0.0
+    )
