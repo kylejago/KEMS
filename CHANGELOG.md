@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.296
+
+- Reconstruct complete historical supplier-priced import days using matching meter intervals and explicit whole-home tariff evidence. Keep unsettled supplier bill estimates independent from ROI authority and retain the original ledger.
+- Independently reconstruct a No-KEMS demand baseline only with complete bounded observations, valid tariffs and known active EV load membership. Apply matched actual/baseline corrections once, withholding unsupported ROI changes.
+- Avoid duplicate EV-only discounts on supplier-repriced days. Preserve reward-bearing days pending attribution and reject incompatible supplier evidence. No changes to physical charging or export policies.
+
 ## 0.9.0-alpha9.295
 
 - Report individual historical whole-home repricing rejection causes, native versus replay totals, affected slot coverage and observation gaps. A simulation-incomplete flag alone no longer blocks an exactly matched financial replay; do not fill missing consumption or mark incomplete days complete.

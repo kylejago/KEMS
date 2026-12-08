@@ -212,7 +212,12 @@ def review_historical_roi_charges(
 def project_bill_rows(actual, audit):
     """Return a fresh copy with only exact reviewed original/proposed pairs."""
     projected = {day: dict(row) for day, row in actual.items()}
-    for label, fields in audit.get("reviewed_pairs", {}).items():
+    pairs = {
+        label: dict(fields) for label, fields in audit.get("reviewed_pairs", {}).items()
+    }
+    for label, fields in audit.get("supplier_bill_pairs", {}).items():
+        pairs.setdefault(label, {}).update(fields)
+    for label, fields in pairs.items():
         day = date.fromisoformat(label)
         row = projected.get(day)
         if row is None:
