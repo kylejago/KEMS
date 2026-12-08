@@ -243,9 +243,7 @@ async def async_get_config_entry_diagnostics(
         extra_slot_policy.update(
             {
                 "estimated_ev_only_discount_candidate": False,
-                "desired_extra_slot_allocation": (
-                    "shared_cheap_policy_when_qualified"
-                ),
+                "desired_extra_slot_allocation": ("shared_cheap_policy_when_qualified"),
                 "implementation_stage": "shared_whole_home_cheap_policy",
                 "note": (
                     "Qualified managed slots share overnight control. "
