@@ -7,7 +7,7 @@ from the incremental system value. Do not treat estimated charges as settlement.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from .supplier_charges import _finite
 from .supplier_intervals import _HALF_HOUR, _LONDON, _utc, normalise_interval

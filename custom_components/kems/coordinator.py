@@ -110,10 +110,6 @@ from .kems_core.historical_reward_backfill import (
 )
 from .kems_core.roi import recent_recorded_export_yield
 from .kems_core.roi_history_reconciliation import apply_historical_roi_projection
-from .kems_core.whole_home_cheap import (
-    primary_dispatch_observation,
-    resolve_whole_home_extra,
-)
 from .kems_core.roi_provisional_happy_hour import estimate_partial_reward_hours
 from .kems_core.roi_rewards import apply_reward_roi
 from .kems_core.scenario_report_gate import ScenarioReportGate
@@ -127,6 +123,10 @@ from .kems_core.settlement_reconciliation_cadence import (
 from .kems_core.shared_bus_balance import (
     assess_shared_bus_balance,
     summarise_shared_bus_audits,
+)
+from .kems_core.whole_home_cheap import (
+    primary_dispatch_observation,
+    resolve_whole_home_extra,
 )
 from .lifecycle_evidence import CoreLifecycleEvidenceRecorder
 from .lifetime import LifetimeLedgerRecorder
