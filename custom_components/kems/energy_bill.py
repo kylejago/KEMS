@@ -734,8 +734,10 @@ def build_energy_cost_comparison(
         key: value
         for key, value in (ev_cost_buckets or {}).items()
         if key not in corrected_slots
-        and datetime.fromisoformat(key).astimezone(ZoneInfo("Europe/London")).date()
-        not in supplier_bill_days
+        and (
+            (stamp := _aware(key)) is None
+            or stamp.astimezone(_LONDON).date() not in supplier_bill_days
+        )
     }
     baseline_ev_discounts = {}
     ev_applied, ev_pending = _ev_discount_by_day(

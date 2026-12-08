@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 from kems_core.models import Snapshot
+from kems_core.roi_history_reconciliation import project_bill_rows
 from kems_core.supplier_charges import SupplierChargeEvidence
 from kems_core.supplier_intervals import SupplierIntervalLedger
 from kems_core.whole_home_tariff_reconciliation import (
@@ -138,3 +139,100 @@ def test_split_rate_or_conflicting_reference_cannot_claim_uniform_tariff():
     }
     assert ref.ingest({"format": FORMAT, "rows": [changed]}, now=NOW)
     assert START.isoformat() in ref.conflicts
+
+
+def _complete_supplier_day():
+    ref, _ = _reference()
+    energy = SupplierIntervalLedger()
+    charges = SupplierChargeEvidence()
+    midnight = START.replace(hour=0)
+    rows = []
+    for i in range(48):
+        at = midnight + timedelta(minutes=30 * i)
+        rows.append(
+            {
+                "kind": "electricity_import",
+                "start": at.isoformat(),
+                "end": (at + timedelta(minutes=30)).isoformat(),
+                "kwh": 3 if at == START else 0,
+                "charge_pence": 108 if at == START else 0,
+            }
+        )
+    assert energy.ingest(rows, source="octopus_csv", now=NOW)
+    assert charges.ingest(rows, source="octopus_integration", now=NOW)
+    return ref, energy, charges, midnight
+
+
+def test_supplier_bill_can_be_corrected_without_reconstructing_roi():
+    ref, energy, charges, _ = _complete_supplier_day()
+    native = {"2026-12-05": {"import_cost_pence": 109, "__data_complete": 0}}
+    review = review_whole_home_tariffs(
+        ref,
+        charges,
+        energy,
+        native,
+        [],
+        now=NOW,
+        commissioning_date=date(2026, 10, 1),
+    )
+    bill = review["supplier_bill"]
+    assert bill["applied"]["2026-12-05"]["corrected_import_pence"] == 19.8
+    assert not bill["baseline_rebuilt"]
+    audit = merge_whole_home_review(
+        {"applied": {}, "reviewed_pairs": {}, "withheld": {}}, review
+    )
+    assert audit["actual_value_delta_pence"] == 0
+    rows = {START.date(): native["2026-12-05"]}
+    assert project_bill_rows(rows, audit)[START.date()]["import_cost_pence"] == 19.8
+    assert rows[START.date()]["import_cost_pence"] == 109
+    native["2026-12-05"]["happy_hour_estimated_credit_pence"] = 1
+    assert not review_whole_home_tariffs(
+        ref, charges, energy, native, [], now=NOW, commissioning_date=date(2026, 10, 1)
+    )["supplier_bill"]["applied"]
+
+
+def test_independent_complete_demand_rebuild_uses_corrected_rate():
+    ref, energy, charges, midnight = _complete_supplier_day()
+    history = []
+    for i in range(289):
+        at = midnight + timedelta(minutes=i * 5)
+        active = START <= at < END
+        history.append(
+            Snapshot(
+                timestamp=at,
+                house_load_kw=8 if active else 0,
+                grid_import_kw=6 if active else 0,
+                ev_charging=active,
+                ev_power_kw=4 if active else 0,
+                ev_load_in_house_load=True,
+                current_import_rate=36,
+            )
+        )
+    native = {
+        "2026-12-05": {
+            "import_cost_pence": 109,
+            "actual_avoided_import_value_pence": 35,
+            "export_income_pence": 0,
+            "actual_system_value_pence": 35,
+        }
+    }
+    review = review_whole_home_tariffs(
+        ref,
+        charges,
+        energy,
+        native,
+        history,
+        now=NOW,
+        commissioning_date=date(2026, 10, 1),
+    )
+    audit = merge_whole_home_review(
+        {"applied": {}, "reviewed_pairs": {}, "withheld": {}}, review
+    )
+    assert review["supplier_bill"]["baseline_rebuilt"]["2026-12-05"][
+        "rebuilt_baseline_pence"
+    ] == 26.4
+    assert audit["actual_value_delta_pence"] == -28.4
+    energy.conflicts.add(("electricity_import", midnight.isoformat()))
+    assert not review_whole_home_tariffs(
+        ref, charges, energy, native, history, now=NOW, commissioning_date=date(2026, 10, 1)
+    )["supplier_bill"]["applied"]

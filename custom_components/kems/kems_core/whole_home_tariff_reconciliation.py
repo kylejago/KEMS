@@ -366,6 +366,18 @@ def review_supplier_bill_days(
             if key in slots:
                 rate = candidates[key][0]
                 cost = kwh * rate
+                if any(
+                    charge_key[2] == "octopus_csv"
+                    and (
+                        charge_key in charge_conflicts
+                        or row["end"] != physical["end"]
+                        or abs(row["kwh"] - kwh) > 0.000001
+                        or abs(row["charge_pence"] - cost) > 0.011
+                    )
+                    for charge_key, row in automatic.get(key, [])
+                ):
+                    reason = "explicit_supplier_charge_disagrees"
+                    break
             else:
                 rows = automatic.get(key, [])
                 if not rows or any(
