@@ -228,11 +228,20 @@ def test_independent_complete_demand_rebuild_uses_corrected_rate():
     audit = merge_whole_home_review(
         {"applied": {}, "reviewed_pairs": {}, "withheld": {}}, review
     )
-    assert review["supplier_bill"]["baseline_rebuilt"]["2026-12-05"][
-        "rebuilt_baseline_pence"
-    ] == 26.4
+    assert (
+        review["supplier_bill"]["baseline_rebuilt"]["2026-12-05"][
+            "rebuilt_baseline_pence"
+        ]
+        == 26.4
+    )
     assert audit["actual_value_delta_pence"] == -28.4
     energy.conflicts.add(("electricity_import", midnight.isoformat()))
     assert not review_whole_home_tariffs(
-        ref, charges, energy, native, history, now=NOW, commissioning_date=date(2026, 10, 1)
+        ref,
+        charges,
+        energy,
+        native,
+        history,
+        now=NOW,
+        commissioning_date=date(2026, 10, 1),
     )["supplier_bill"]["applied"]

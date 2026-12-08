@@ -298,7 +298,13 @@ def review_whole_home_tariffs(
             "slots": sorted(corrected[day]),
         }
     supplier_bill = review_supplier_bill_days(
-        reference, automatic, energy, daily, ordered, wanted, candidates,
+        reference,
+        automatic,
+        energy,
+        daily,
+        ordered,
+        wanted,
+        candidates,
         charge_conflicts=charges.conflicts,
     )
     for day, row in supplier_bill["baseline_rebuilt"].items():
@@ -318,7 +324,15 @@ def review_whole_home_tariffs(
 
 
 def review_supplier_bill_days(
-    reference, automatic, energy, daily, ordered, wanted, candidates, *, charge_conflicts
+    reference,
+    automatic,
+    energy,
+    daily,
+    ordered,
+    wanted,
+    candidates,
+    *,
+    charge_conflicts,
 ):
     """Use the complete supplier meter day, independently of native replay.
 
@@ -343,7 +357,9 @@ def review_supplier_bill_days(
             withheld[day] = "happy_hour_attribution_required"
             continue
         local_day = date.fromisoformat(day)
-        cursor = datetime.combine(local_day, datetime.min.time(), _LONDON).astimezone(UTC)
+        cursor = datetime.combine(local_day, datetime.min.time(), _LONDON).astimezone(
+            UTC
+        )
         end = datetime.combine(
             local_day + timedelta(days=1), datetime.min.time(), _LONDON
         ).astimezone(UTC)
@@ -469,7 +485,12 @@ def review_supplier_bill_days(
                         demand += ev
                     duration = (stop - cursor).total_seconds()
                     seconds[day] += duration
-                    costs[day] += demand * (native_rate if rate is None else rate) * duration / 3600
+                    costs[day] += (
+                        demand
+                        * (native_rate if rate is None else rate)
+                        * duration
+                        / 3600
+                    )
             cursor = stop
 
     for day, row in bill.items():
@@ -524,9 +545,12 @@ def merge_whole_home_review(audit, review):
     audit["whole_home_tariff_review"] = review
     supplier_bill = review.get("supplier_bill", {})
     audit["supplier_bill_pairs"] = {
-        day: {"import_cost_pence": [
-            row["original_import_pence"], row["corrected_import_pence"]
-        ]}
+        day: {
+            "import_cost_pence": [
+                row["original_import_pence"],
+                row["corrected_import_pence"],
+            ]
+        }
         for day, row in supplier_bill.get("applied", {}).items()
     }
     audit["whole_home_corrected_slots"] = sorted(set(slots))

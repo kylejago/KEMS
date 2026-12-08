@@ -724,7 +724,8 @@ def build_energy_cost_comparison(
             and abs(
                 _f(actual[date.fromisoformat(day)].get("import_cost_pence"))
                 - fields["import_cost_pence"][0]
-            ) <= 0.000001
+            )
+            <= 0.000001
         )
     }
     # A supplier-priced day already includes the evidenced tariff; never
@@ -777,7 +778,9 @@ def build_energy_cost_comparison(
             live["supplier_repriced_import_days"] = len(dates & supplier_bill_days)
             live["supplier_repriced_import_settled"] = False
             if dates & supplier_bill_days:
-                live["evidence"] = "Mixed native ledger and matched supplier import estimates"
+                live["evidence"] = (
+                    "Mixed native ledger and matched supplier import estimates"
+                )
             live["ev_matched_no_system_discount_pence"] = round(
                 sum(
                     baseline_ev_discounts.get(day, 0.0)
