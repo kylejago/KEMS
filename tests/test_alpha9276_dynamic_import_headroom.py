@@ -566,3 +566,66 @@ def test_delayed_unplugged_ev_reserves_full_ramp_without_mode_flapping():
             ).desired_charge_power_kw
             == 0.0
         )
+
+
+def test_regular_charge_uses_matching_native_poll_not_ha_timestamp_skew():
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 8, 23, 46, 48, tzinfo=UTC)
+    config = _approved_config(approved_ev_max_charge_kw=7.4)
+    sample = _snapshot(
+        timestamp=now,
+        off_peak=True,
+        ev_connected=False,
+        ev_charging=False,
+        ev_power_kw=0.0,
+        ev_power_age_seconds=25.7,
+        house_load_kw=1.211,
+        battery_power_kw=-6.806,
+        grid_import_kw=8.041,
+        source_age_seconds={
+            "grid_import_kw": 4.0,
+            "house_load_kw": 33.0,
+            "battery_power_kw": 4.0,
+        },
+        native_poll_evidence={
+            "source": "foxess_modbus_1.16.0_KH_133",
+            "completed_at": (now - timedelta(seconds=10)).isoformat(),
+            "oldest_observation_age_seconds": 35.0,
+            "values": {
+                "grid_import_kw": 8.041,
+                "house_load_kw": 1.211,
+                "battery_power_kw": -6.806,
+            },
+        },
+    )
+    state = regular_overnight_grid_supply(sample, _regular_plan(), config)
+    assert state.desired_work_mode == "Force Charge"
+    assert state.desired_charge_power_kw == 7.0
+    assert "native_poll_full_ramp_reserved" in state.next_action
+    evidence = sample.native_poll_evidence
+    for bad in (
+        replace(sample, native_poll_evidence={}),
+        replace(
+            sample,
+            native_poll_evidence={
+                **evidence,
+                "oldest_observation_age_seconds": 61.0,
+            },
+        ),
+        replace(
+            sample,
+            native_poll_evidence={
+                **evidence,
+                "values": {**evidence["values"], "house_load_kw": 9.0},
+            },
+        ),
+        replace(sample, stale_fields=("house_load_kw",)),
+        replace(sample, grid_import_kw=18.5),
+    ):
+        assert (
+            regular_overnight_grid_supply(
+                bad, _regular_plan(), config
+            ).desired_charge_power_kw
+            == 0.0
+        )
