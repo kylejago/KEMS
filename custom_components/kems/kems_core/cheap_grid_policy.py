@@ -242,7 +242,7 @@ def qualified_dynamic_ev_charge_kw(
         regular_overnight
         and connected is True
         and charging is True
-        and membership is False
+        and membership is not True
         and report_skew
         and max(grid_age, house_age, battery[1]) - min(grid_age, house_age, battery[1])
         <= 5.0
@@ -275,7 +275,8 @@ def qualified_dynamic_ev_charge_kw(
         grid + power,
     )
     # For skewed EV samples never subtract an asynchronous EV reading
-    # from measured CT demand. Reserve a full further EV ramp instead.
+    # from measured CT demand. Unknown membership remains double-counted
+    # and reserves a full further EV ramp, just like excluded membership.
     prospective_demand = base_demand + (
         maximum_ev_kw
         if conservative_active_skew

@@ -494,10 +494,13 @@ def test_regular_overnight_active_ev_skew_conservative_full_ramp_reserve():
     # Retain that upper bound: 18.4 - (1.5 + 3) - 7.4 - 0.75.
     assert state.desired_charge_power_kw == pytest.approx(5.75)
     assert state.desired_min_soc_percent == 100.0
+    unknown = replace(sample, ev_load_in_house_load=None)
+    assert regular_overnight_grid_supply(
+        unknown, _regular_plan(), config
+    ).desired_charge_power_kw == pytest.approx(5.75)
     for bad in (
         replace(sample, ev_power_age_seconds=31.0),
         replace(sample, ev_power_kw=7.5),
-        replace(sample, ev_load_in_house_load=None),
         replace(sample, grid_import_kw=18.5),
         replace(sample, battery_power_kw=0.5),
         replace(sample, stale_fields=("grid_import_kw",)),

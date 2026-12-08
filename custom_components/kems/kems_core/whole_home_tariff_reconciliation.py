@@ -188,6 +188,7 @@ def review_whole_home_tariffs(
     slot_seconds = defaultdict(float)
     invalid = set()
     corrected = defaultdict(set)
+    unbounded_slots = set()
     ordered = sorted(history, key=lambda row: row.timestamp)
     for left, right in zip(ordered, ordered[1:], strict=False):
         a, b = _utc(left.timestamp), _utc(right.timestamp)
@@ -220,6 +221,10 @@ def review_whole_home_tariffs(
             if key in wanted[day]:
                 seconds = (stop - cursor).total_seconds()
                 slot_seconds[key] += seconds
+                # Never use a long outage interpolation as evidence for a
+                # tariff change, even if the original ledger used it.
+                if (b - a).total_seconds() > 360:
+                    unbounded_slots.add(key)
                 new_rate = candidates[key][0]
                 if new_rate > rate + 0.01:
                     invalid.add(day)
@@ -231,24 +236,60 @@ def review_whole_home_tariffs(
 
     applied = {}
     withheld = {}
+    day_evidence = {}
     for day, slots in wanted.items():
         native = daily.get(day, {})
         imported = _finite(native.get("import_cost_pence"))
         avoided = _finite(native.get("actual_avoided_import_value_pence"))
         exported = _finite(native.get("export_income_pence"))
         value = _finite(native.get("actual_system_value_pence"))
-        if (
-            _finite(native.get("__data_complete")) != 1.0
-            or None in (imported, avoided, exported, value)
-            or day in invalid
-            or abs(value - avoided - exported) > 0.025
-            or (_finite(native.get("happy_hour_estimated_credit_pence")) or 0) > 0
-            or abs(gross[day] - imported) > 0.05
-            or abs(baseline[day] - imported - avoided) > 0.05
-            or any(abs(slot_seconds[key] - 1800) > 0.001 for key in slots)
-            or imported + import_delta[day] < -0.001
-        ):
-            withheld[day] = "native_day_baseline_coverage_or_reward_unverified"
+        reasons = []
+        incomplete_slots = sorted(
+            key for key in slots if abs(slot_seconds[key] - 1800) > 0.001
+        )
+        long_gap_slots = sorted(slots & unbounded_slots)
+        # __data_complete is the simulation coverage flag, not a physical
+        # meter completion flag. Correct the retained native financial
+        # observations only if both sides replay exactly and each affected
+        # half-hour is bounded. Never fill missing energy or mark a day complete.
+        if None in (imported, avoided, exported, value):
+            reasons.append("native_financial_fields_missing")
+        else:
+            if abs(value - avoided - exported) > 0.025:
+                reasons.append("native_system_value_identity_mismatch")
+            if abs(gross[day] - imported) > 0.05:
+                reasons.append("native_import_replay_mismatch")
+            if abs(baseline[day] - imported - avoided) > 0.05:
+                reasons.append("native_no_system_replay_mismatch")
+            if imported + import_delta[day] < -0.001:
+                reasons.append("negative_corrected_import")
+        if day in invalid:
+            reasons.append("invalid_or_stale_native_observation")
+        if (_finite(native.get("happy_hour_estimated_credit_pence")) or 0) > 0:
+            reasons.append("happy_hour_overlap_unresolved")
+        if incomplete_slots:
+            reasons.append("affected_half_hour_coverage_incomplete")
+        if long_gap_slots:
+            reasons.append("affected_half_hour_observation_gap")
+        day_evidence[day] = {
+            "simulation_coverage_complete": (
+                _finite(native.get("__data_complete")) == 1.0
+            ),
+            "native_import_pence": imported,
+            "replayed_import_pence": round(gross[day], 6),
+            "native_baseline_pence": (
+                round(imported + avoided, 6)
+                if imported is not None and avoided is not None
+                else None
+            ),
+            "replayed_baseline_pence": round(baseline[day], 6),
+            "candidate_slots": len(slots),
+            "incomplete_slots": incomplete_slots,
+            "long_gap_slots": long_gap_slots,
+            "reasons": reasons,
+        }
+        if reasons:
+            withheld[day] = reasons[0]
             continue
         applied[day] = {
             "original_import_pence": imported,
@@ -259,6 +300,8 @@ def review_whole_home_tariffs(
     return {
         "applied": applied,
         "withheld": withheld,
+        "day_evidence": day_evidence,
+        "native_day_completeness_modified": False,
         "explicit_reference_slots": len(reference.rows),
         "conflicting_reference_slots": len(reference.conflicts),
         "supplier_evidenced_slots": len(candidates),

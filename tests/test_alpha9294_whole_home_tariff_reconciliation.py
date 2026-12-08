@@ -83,6 +83,30 @@ def test_repricing_changes_both_sides_and_never_double_counts_discount():
     assert audit["actual_value_delta_pence"] == -29.4
     assert audit["whole_home_corrected_slots"] == [START.isoformat()]
     assert native["2026-12-05"]["import_cost_pence"] == 108
+    native["2026-12-05"]["__data_complete"] = 0
+    incomplete = review_whole_home_tariffs(
+        ref,
+        SupplierChargeEvidence(),
+        energy,
+        native,
+        history,
+        now=NOW,
+        commissioning_date=date(2026, 10, 1),
+    )
+    assert incomplete["applied"] == result["applied"]
+    assert not incomplete["day_evidence"]["2026-12-05"]["simulation_coverage_complete"]
+    assert native["2026-12-05"]["__data_complete"] == 0
+    gap = review_whole_home_tariffs(
+        ref,
+        SupplierChargeEvidence(),
+        energy,
+        native,
+        history[::2],
+        now=NOW,
+        commissioning_date=date(2026, 10, 1),
+    )
+    assert not gap["applied"]
+    assert gap["withheld"]["2026-12-05"] == "affected_half_hour_observation_gap"
     native["2026-12-05"]["actual_avoided_import_value_pence"] = 35
     assert not review_whole_home_tariffs(
         ref,

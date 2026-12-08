@@ -36,10 +36,13 @@ from .const import (
     CONF_MANUAL_STANDING_CHARGE,
     CONF_MAX_CHARGE,
     CONF_MAX_DISCHARGE,
+    CONF_OHME_EXTRA_SLOT_TARIFF,
     CONF_SIMULATION_STRATEGY,
     CONF_SITE_IMPORT_LIMIT,
     CONF_TARIFF_MODE,
     DEFAULT_OPTIONS,
+    OHME_EXTRA_SLOT_EV_ONLY,
+    OHME_EXTRA_SLOT_WHOLE_HOME,
 )
 from .coordinator import KEMSCoordinator
 from .dashboard import async_sync_managed_dashboard
@@ -138,7 +141,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     previous_options = dict(entry.options)
-    options = _alpha876_planning_options(previous_options)
+    options = _alpha876_planning_options(dict(previous_options))
+    if options.get(CONF_OHME_EXTRA_SLOT_TARIFF) == OHME_EXTRA_SLOT_EV_ONLY:
+        options[CONF_OHME_EXTRA_SLOT_TARIFF] = OHME_EXTRA_SLOT_WHOLE_HOME
     reserve_migrated = options.get(CONF_BATTERY_RESERVE) != previous_options.get(
         CONF_BATTERY_RESERVE
     )

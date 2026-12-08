@@ -45,6 +45,7 @@ from .kems_core.operational_diagnostic_probes import (
 )
 from .kems_core.period_coverage_probe import observation_coverage_probe
 from .kems_core.supplier_charges import historical_reporting_what_if
+from .kems_core.whole_home_cheap import registered_primary_dispatch
 from .ohme_extra_slot_policy import ohme_extra_slot_evidence
 from .panel import panel_health_snapshot
 from .product_types import (
@@ -223,6 +224,34 @@ async def async_get_config_entry_diagnostics(
         power_age_seconds=data.snapshot.ev_power_age_seconds,
     )
 
+    primary = registered_primary_dispatch(
+        er.async_get(hass), hass.states, dt_util.now()
+    )
+    if primary.get("end") is not None:
+        primary["end"] = primary["end"].isoformat()
+    resolved_extra = data.snapshot.intelligent_slot_evidence or {}
+    whole_home_status = {
+        "primary": primary,
+        "fallback": coordinator._ohme_charge_plan.status,
+        "operationally_qualified": resolved_extra.get("whole_home_extra_slot") is True,
+        "active_source": resolved_extra.get("whole_home_extra_source"),
+        "qualification_reason": resolved_extra.get("whole_home_extra_reason"),
+        "allowance": resolved_extra.get("sampled_smart_charge_allowance", {}),
+        "supplier_settlement_verified": False,
+    }
+    if coordinator.settings.tariff.mode == "automatic":
+        extra_slot_policy.update(
+            {
+                "estimated_ev_only_discount_candidate": False,
+                "desired_extra_slot_allocation": ("shared_cheap_policy_when_qualified"),
+                "implementation_stage": "shared_whole_home_cheap_policy",
+                "note": (
+                    "Qualified managed slots share overnight control. "
+                    "Unqualified slots cannot authorise grid battery charging."
+                ),
+            }
+        )
+
     update_snapshot = update_orchestrator_snapshot(hass, entry)
     history_coverage = coordinator._lifetime.historical_coverage_audit
     gap_sources = observation_coverage_probe(
@@ -287,6 +316,7 @@ async def async_get_config_entry_diagnostics(
         ),
         "ohme_charge_plan_observer": coordinator._ohme_charge_plan.status,
         "ohme_extra_slot_policy": extra_slot_policy,
+        "whole_home_cheap_slot_detection": whole_home_status,
         "octopus_source_consolidation": {
             "tariff_provider": "octopus_energy",
             "regular_offpeak_entity": offpeak_entity,
@@ -299,8 +329,8 @@ async def async_get_config_entry_diagnostics(
                 for key in ("intelligent_slot", "next_offpeak_start", "offpeak_end")
             ),
             "ohme_extra_daytime_discount": (
-                "ev_only_policy_declared_session_unsettled"
-                if extra_slot_policy["supplier_policy_declared_ev_only"]
+                "shared_whole_home_policy_conditional"
+                if coordinator.settings.tariff.mode == "automatic"
                 else "not_supplier_confirmed_fail_closed"
             ),
             "ohme_charge_plan_proves_discount": False,

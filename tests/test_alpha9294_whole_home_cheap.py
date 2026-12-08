@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from kems_core.models import Snapshot
 from kems_core.whole_home_cheap import (
     primary_dispatch_observation,
+    registered_primary_dispatch,
     resolve_whole_home_extra,
     sampled_allowance,
 )
@@ -159,3 +160,28 @@ def test_primary_stale_or_at_exact_end_is_not_positive_authority():
         ]
     }
     assert primary_dispatch_observation(state, NOW)["end"] is None
+
+
+def test_registry_primary_is_observable_without_an_active_ev():
+    entity = SimpleNamespace(
+        entity_id="binary_sensor.intelligent_slot",
+        platform="octopus_intelligent",
+        domain="binary_sensor",
+        unique_id="octopus_intelligent_slot",
+    )
+    registry = SimpleNamespace(entities={"primary": entity})
+    states = {
+        entity.entity_id: SimpleNamespace(
+            state="off",
+            last_reported=NOW,
+            attributes={},
+        )
+    }
+    result = registered_primary_dispatch(registry, states, NOW)
+    assert result["state"] is False
+    assert result["reason"] == "primary_off"
+    assert registered_primary_dispatch(registry, {}, NOW)["state"] is None
+    registry.entities["duplicate"] = entity
+    assert registered_primary_dispatch(registry, states, NOW)["reason"] == (
+        "ambiguous_primary_sources"
+    )
