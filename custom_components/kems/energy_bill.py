@@ -763,7 +763,7 @@ def build_energy_cost_comparison(
                     )
                     for day in dates
                 ),
-                2
+                2,
             )
             live["ev_unmatched_baseline_discount_pence"] = round(
                 max(

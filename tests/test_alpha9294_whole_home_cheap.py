@@ -94,9 +94,7 @@ def _plan():
 
 
 def _resolve(**kw):
-    args = dict(
-        primary=_primary(), plan=_plan(), policy=_policy(), history=_history()
-    )
+    args = dict(primary=_primary(), plan=_plan(), policy=_policy(), history=_history())
     args.update(kw)
     return resolve_whole_home_extra(_sample(), **args)
 
@@ -139,9 +137,7 @@ def test_allowance_reserves_unknown_and_current_slots():
     assert result["within_sampled_allowance"]
     assert not result["supplier_allowance_verified"]
     assert not sampled_allowance([], _sample())["within_sampled_allowance"]
-    active = [
-        _sample(timestamp=row.timestamp) for row in _history()
-    ]
+    active = [_sample(timestamp=row.timestamp) for row in _history()]
     assert not sampled_allowance(active, _sample())["within_sampled_allowance"]
 
 

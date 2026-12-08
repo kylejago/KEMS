@@ -852,10 +852,14 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                     if self.settings.tariff.mode == "automatic":
                         # The supported managed extra tariff is whole-home.
                         # Unknown qualification is not an EV-only discount.
-                        extra_slot_policy["estimated_ev_only_discount_candidate"] = False
+                        extra_slot_policy["estimated_ev_only_discount_candidate"] = (
+                            False
+                        )
                         extra_slot_policy["whole_home_discount_verified"] = False
                         extra_slot_policy["whole_home_operationally_qualified"] = bool(
-                            snapshot.intelligent_slot_evidence.get("whole_home_extra_slot")
+                            snapshot.intelligent_slot_evidence.get(
+                                "whole_home_extra_slot"
+                            )
                         )
                 except Exception:
                     LOGGER.exception("Read-only Ohme tariff observation failed")

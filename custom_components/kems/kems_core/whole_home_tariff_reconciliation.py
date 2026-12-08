@@ -102,7 +102,9 @@ class WholeHomeRateEvidence:
             )
 
 
-def review_whole_home_tariffs(reference, charges, energy, daily, history, *, now, commissioning_date):
+def review_whole_home_tariffs(
+    reference, charges, energy, daily, history, *, now, commissioning_date
+):
     """Apply the same proven rate to native metered import and no-system load.
 
     A local four-rate CSV reference has explicit household and EV rates. For
@@ -173,7 +175,10 @@ def review_whole_home_tariffs(reference, charges, energy, daily, history, *, now
     for key in candidates:
         at = _utc(key)
         day = at.astimezone(_LONDON).date()
-        if commissioning_date is not None and commissioning_date < day < now.astimezone(_LONDON).date():
+        if (
+            commissioning_date is not None
+            and commissioning_date < day < now.astimezone(_LONDON).date()
+        ):
             wanted[day.isoformat()].add(key)
 
     gross = defaultdict(float)
@@ -284,7 +289,9 @@ def merge_whole_home_review(audit, review):
     audit["whole_home_corrected_slots"] = sorted(set(slots))
     audit["whole_home_baseline_delta_by_day"] = baseline
     imported = sum(row.get("import_cost_pence", 0) for row in audit["applied"].values())
-    exported = sum(row.get("export_income_pence", 0) for row in audit["applied"].values())
+    exported = sum(
+        row.get("export_income_pence", 0) for row in audit["applied"].values()
+    )
     baseline_delta = sum(baseline.values())
     audit["import_delta_pence"] = round(imported, 6)
     audit["export_delta_pence"] = round(exported, 6)

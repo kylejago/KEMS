@@ -37,7 +37,14 @@ def test_repricing_changes_both_sides_and_never_double_counts_discount():
     ref, row = _reference()
     energy = SupplierIntervalLedger()
     energy.ingest(
-        [{"kind": "electricity_import", "start": row["start"], "end": row["end"], "kwh": 3}],
+        [
+            {
+                "kind": "electricity_import",
+                "start": row["start"],
+                "end": row["end"],
+                "kwh": 3,
+            }
+        ],
         source="octopus_csv",
         now=NOW,
     )
@@ -92,7 +99,10 @@ def test_split_rate_or_conflicting_reference_cannot_claim_uniform_tariff():
     ref, row = _reference()
     other = WholeHomeRateEvidence()
     assert not other.ingest(
-        {"format": FORMAT, "rows": [{**row, "ev_rate_pence": 36, "ev_charge_pence": 72}]},
+        {
+            "format": FORMAT,
+            "rows": [{**row, "ev_rate_pence": 36, "ev_charge_pence": 72}],
+        },
         now=NOW,
     )
     changed = {

@@ -139,7 +139,9 @@ def primary_dispatch_observation(state, now):
             ends.append(end)
     return {
         "state": True,
-        "reason": "primary_active_smart_dispatch" if ends else "primary_no_active_dispatch",
+        "reason": (
+            "primary_active_smart_dispatch" if ends else "primary_no_active_dispatch"
+        ),
         "end": min(ends) if ends else None,
         "age_seconds": age,
     }
@@ -276,6 +278,12 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
         tariff_stale_fields=tuple(
             field
             for field in snapshot.tariff_stale_fields
-            if field not in {"off_peak", "intelligent_slot", "current_import_rate", "offpeak_end"}
+            if field
+            not in {
+                "off_peak",
+                "intelligent_slot",
+                "current_import_rate",
+                "offpeak_end",
+            }
         ),
     )
