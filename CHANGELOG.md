@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.297
+
+- Avoid false overnight Force Charge interruptions caused by independent HA report timestamps: reuse a matching bounded native KH7 acquisition across grid, house and battery readings, with a full additional EV ramp reserve.
+- Allow delayed unplugged zero-power Ohme evidence only within the existing 90-second policy, with the full declared EV reserve. Keep actual overload, unavailable or contradictory telemetry, grid loss, tariff expiry and all write-authority vetoes. No hardware or electrical limit changes.
+- Add regression coverage for alternating fresh and delayed readings, native poll mismatches and expired observations. No physical installation or delivery qualification is implied.
+
 ## 0.9.0-alpha9.296
 
 - Reconstruct complete historical supplier-priced import days using matching meter intervals and explicit whole-home tariff evidence. Keep unsettled supplier bill estimates independent from ROI authority and retain the original ledger.
