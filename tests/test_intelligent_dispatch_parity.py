@@ -166,6 +166,9 @@ def test_archive_retains_only_valid_historical_counts():
     }
     assert archive["counts"] == {}
     assert archive["used_for_tariff_or_control"] is False
-    assert retired_intelligent_archive_status(
-        {"both_active": True, "legacy_only": -1, "ohme_only": 10_000_001}
-    )["retained_active_daytime_samples"] == 0
+    assert (
+        retired_intelligent_archive_status(
+            {"both_active": True, "legacy_only": -1, "ohme_only": 10_000_001}
+        )["retained_active_daytime_samples"]
+        == 0
+    )

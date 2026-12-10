@@ -17,6 +17,7 @@ from .cheap_grid_policy import (
 )
 from .cheap_grid_policy import (
     apply_verified_cheap_grid_hold,
+    confirmed_whole_home_tariff,
     effective_site_import_limit_kw,
     physical_source_age,
     shared_cheap_charge_kw,
@@ -480,10 +481,7 @@ def regular_overnight_grid_supply(
     zero-charge hold without assuming EV membership.
     """
     if (
-        snapshot.off_peak is not True
-        or not snapshot.cheap_period_confirmed
-        or "off_peak" in snapshot.tariff_stale_fields
-        or snapshot.saving_session_active
+        not confirmed_whole_home_tariff(snapshot)
         or control.operating_mode != "control"
         or control.operating_reason
         not in {
@@ -605,10 +603,15 @@ def regular_overnight_grid_supply(
                 site_import_limit_exceeded=True,
                 blocked_reason="Regular cheap-period replacement demand unverified",
             )
+    battery_full = (
+        snapshot.battery_soc == 100.0 and "battery_soc" not in snapshot.stale_fields
+    )
     charge_reason: dict[str, str] = {}
     charge = shared_cheap_charge_kw(
         snapshot,
-        requested_kw=0.0 if hold_only else max(control.desired_charge_power_kw, 0.0),
+        requested_kw=(
+            0.0 if hold_only or battery_full else max(control.desired_charge_power_kw, 0.0)
+        ),
         max_charge_kw=max(config.max_charge_kw, 0.0),
         site_limit_kw=limit,
         non_charge_demand_kw=demand,
@@ -621,11 +624,11 @@ def regular_overnight_grid_supply(
         regular_overnight=True,
         reason_out=charge_reason,
     )
-    reason = (
-        "hold_only_replacement_demand"
-        if hold_only
-        else charge_reason.get("reason", "legacy_or_upstream_ceiling")
-    )
+    reason = charge_reason.get("reason", "legacy_or_upstream_ceiling")
+    if hold_only:
+        reason = "hold_only_replacement_demand"
+    elif battery_full:
+        reason = "physical_battery_full"
     held = apply_verified_cheap_grid_hold(
         control, charge_kw=round(charge, 3), hold_authorised=True
     )
@@ -655,10 +658,7 @@ def protect_fixed_overnight_grid_supply(
     the regular window, waive a failed plan, or alter Happy Hour dispatch.
     """
     if (
-        snapshot.off_peak is not True
-        or not snapshot.cheap_period_confirmed
-        or "off_peak" in snapshot.tariff_stale_fields
-        or snapshot.saving_session_active
+        not confirmed_whole_home_tariff(snapshot)
         or control.operating_mode != "control"
         or control.operating_reason
         not in {

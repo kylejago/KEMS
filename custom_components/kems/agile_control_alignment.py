@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from .kems_core import ControlConfig, ControlState, SimulationState, Snapshot
+from .kems_core.cheap_grid_policy import confirmed_whole_home_tariff
 
 
 def _number(value: Any) -> float | None:
@@ -290,10 +291,7 @@ def align_agile_control_state(
     if (
         snapshot is not None
         and control.operating_mode == "control"
-        and snapshot.off_peak is True
-        and snapshot.cheap_period_confirmed
-        and "off_peak" not in snapshot.tariff_stale_fields
-        and not snapshot.saving_session_active
+        and confirmed_whole_home_tariff(snapshot)
     ):
         return control
     rolling = _rolling_target(simulation, agile_state)

@@ -84,12 +84,22 @@ def site_capacity_profile_diagnostic(
     }
 
 
-def regular_cheap_window_expired(snapshot: Any, *, now: datetime) -> bool:
-    """Reject an elapsed resolved regular window, not an Intelligent extra.
+def confirmed_whole_home_tariff(snapshot: Any) -> bool:
+    """Accept resolved overnight or qualified whole-home Intelligent authority."""
+    return bool(
+        getattr(snapshot, "off_peak", None) is True
+        and getattr(snapshot, "cheap_period_confirmed", False)
+        and not getattr(snapshot, "saving_session_active", False)
+        and "off_peak" not in getattr(snapshot, "tariff_stale_fields", ())
+    )
 
-    The resolver supplies the regular schedule's actual end for off_peak=True.
-    A missing legacy boundary is not fabricated and the independent
-    Intelligent/Happy Hour paths keep their own authority checks.
+
+def regular_cheap_window_expired(snapshot: Any, *, now: datetime) -> bool:
+    """Reject an elapsed resolved whole-home tariff window.
+
+    The resolver supplies either the regular overnight end or the bounded
+    Intelligent extra-slot lease end for off_peak=True. Happy Hour retains
+    its independent joined reward-hour authority and expiry.
     """
     end = getattr(snapshot, "offpeak_end", None)
     return bool(
@@ -201,12 +211,7 @@ def qualified_dynamic_ev_charge_kw(
         not getattr(snapshot, "saving_session_active", False)
         and (
             verified_reward_hour is True
-            or (
-                regular_overnight
-                and getattr(snapshot, "off_peak", None) is True
-                and getattr(snapshot, "cheap_period_confirmed", False)
-                and "off_peak" not in getattr(snapshot, "tariff_stale_fields", ())
-            )
+            or (regular_overnight and confirmed_whole_home_tariff(snapshot))
         )
     )
     # A complete, matching native acquisition is stronger evidence than

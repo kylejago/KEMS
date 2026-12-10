@@ -693,3 +693,13 @@ def test_delayed_idle_without_coherent_inverter_never_credits_charge():
         ).desired_charge_power_kw
         == 0.0
     )
+
+
+def test_full_physical_battery_retains_whole_bus_hold_without_force_charge():
+    sample = _snapshot(off_peak=True, battery_soc=100.0)
+    state = regular_overnight_grid_supply(sample, _regular_plan(), _approved_config())
+    assert state.desired_charge_power_kw == 0.0
+    assert state.desired_work_mode == "Self Use"
+    assert state.desired_min_soc_percent == 100.0
+    assert state.desired_total_discharge_power_kw == 0.0
+    assert state.plan_safe
