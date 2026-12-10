@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from .kems_core import ControlConfig, ControlState, SimulationState
+from .kems_core import ControlConfig, ControlState, SimulationState, Snapshot
 
 
 def _number(value: Any) -> float | None:
@@ -273,6 +273,8 @@ def align_agile_control_state(
     simulation: SimulationState,
     agile_state: dict[str, Any],
     config: ControlConfig,
+    *,
+    snapshot: Snapshot | None = None,
 ) -> ControlState:
     """Reconcile the physical ControlState with the current rolling target.
 
@@ -281,6 +283,19 @@ def align_agile_control_state(
     deliberate export target must not override a physical no-export or island
     decision. Hardware permissions are explicitly forced closed.
     """
+    # Resolved whole-home cheap authority owns the physical policy. The
+    # counterfactual rolling plan may still be a paid house-first plan,
+    # especially at the beginning of an Intelligent extra slot. Do not
+    # overwrite the ControlEngine's cheap intent or any safety veto.
+    if (
+        snapshot is not None
+        and control.operating_mode == "control"
+        and snapshot.off_peak is True
+        and snapshot.cheap_period_confirmed
+        and "off_peak" not in snapshot.tariff_stale_fields
+        and not snapshot.saving_session_active
+    ):
+        return control
     rolling = _rolling_target(simulation, agile_state)
     if rolling is None:
         return control

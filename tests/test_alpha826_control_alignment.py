@@ -9,7 +9,7 @@ from pathlib import Path
 from types import ModuleType
 
 import kems_core
-from kems_core import ControlConfig, ControlState, SimulationState
+from kems_core import ControlConfig, ControlState, SimulationState, Snapshot
 from kems_core.shadow_validation import shadow_plan_vs_outcome
 
 ROOT = Path(__file__).parents[1]
@@ -298,3 +298,45 @@ def test_incomplete_power_down_route_does_not_replace_shadow() -> None:
         )
         assert control_view is original
         assert shadow_view is original
+
+
+def test_resolved_extra_slot_keeps_physical_cheap_plan_not_paid_rolling_target():
+    module = _alignment_module()
+    snapshot = Snapshot(
+        off_peak=True,
+        intelligent_slot=True,
+        ev_connected=True,
+        ev_charging=True,
+        ev_power_kw=3.05,
+        intelligent_slot_evidence={"whole_home_extra_slot": True},
+    )
+    control = ControlState(
+        operating_mode="control",
+        operating_reason="confirmed_cheap_charge",
+        desired_work_mode="Force Charge",
+        desired_charge_power_kw=7.0,
+        desired_grid_export_allowed=False,
+        data_fresh=True,
+        plan_safe=True,
+    )
+    rolling = _state(house_target=3.8, discharge_target=3.8)
+    for sample in (snapshot, replace(snapshot, intelligent_slot=False)):
+        assert (
+            module.align_agile_control_state(
+                control, _base_simulation(), rolling, ControlConfig(), snapshot=sample
+            )
+            is control
+        )
+        # The same precedence preserves a physical safety veto verbatim.
+        veto = replace(control, plan_safe=False, desired_charge_power_kw=0.0)
+        assert (
+            module.align_agile_control_state(
+                veto, _base_simulation(), rolling, ControlConfig(), snapshot=sample
+            )
+            is veto
+        )
+    expired = replace(snapshot, off_peak=False, intelligent_slot=False)
+    aligned = module.align_agile_control_state(
+        control, _base_simulation(), rolling, ControlConfig(), snapshot=expired
+    )
+    assert aligned.operating_reason == "agile_rolling_price_optimised"

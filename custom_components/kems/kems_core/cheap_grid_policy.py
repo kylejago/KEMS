@@ -288,11 +288,12 @@ def qualified_dynamic_ev_charge_kw(
         regular_overnight
         and connected is True
         and charging is True
-        and (membership is not True or native_coherent)
         and report_skew
         and max(grid_age, house_age, battery[1]) - min(grid_age, house_age, battery[1])
         <= 5.0
     )
+    if delayed_idle_ev and not idle_coherent_inverter:
+        return reject("power_report_skew")
     if report_skew and not (idle_coherent_inverter or conservative_active_skew):
         return reject("power_report_skew")
     # The current CT is the independent overload veto, including existing
@@ -348,6 +349,8 @@ def qualified_dynamic_ev_charge_kw(
             reason_out["reason"] += "_delayed_idle_ev_full_ramp_reserved"
         if native_coherent:
             reason_out["reason"] += "_native_poll_full_ramp_reserved"
+        if conservative_active_skew:
+            reason_out["reason"] += "_active_ev_full_ramp_reserved"
     return ceiling
 
 

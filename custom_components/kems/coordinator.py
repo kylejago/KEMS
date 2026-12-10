@@ -1506,6 +1506,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                     control_simulation,
                     agile_state,
                     self.settings.control,
+                    snapshot=snapshot,
                 )
             happy_hour_plan = agile_state.get("happy_hour_plan")
             if not isinstance(happy_hour_plan, dict):
