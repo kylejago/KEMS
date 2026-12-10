@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1]
 LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
-PATCH = KEMS / "agile_alpha741_partial_publication.py"
+PATCH = LEGACY_RUNTIME / "agile_alpha741_partial_publication.py"
 DASHBOARD = LEGACY_RUNTIME / "dashboard_alpha741_partial_publication.py"
 LOADER = KEMS / "agile_smart_export_runtime.py"
 DOC = ROOT / "docs" / "alpha741-progressive-agile-publication.md"

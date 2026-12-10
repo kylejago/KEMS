@@ -5,11 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 REGISTRY = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_bounded_partial.py"
 RUNTIME = KEMS / "agile_bounded_partial_runtime.py"
-HISTORICAL = KEMS / "agile_alpha728_bounded_partial.py"
+HISTORICAL = LEGACY_RUNTIME / "agile_alpha728_bounded_partial.py"
 DOWNSTREAM = KEMS / "agile_solar_headroom_runtime.py"
 HISTORICAL_LOADER = KEMS / "agile_smart_export_runtime.py"
 DOC = ROOT / "docs" / "alpha8-bounded-partial-canonicalisation.md"

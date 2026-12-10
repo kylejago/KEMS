@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 
 
@@ -385,7 +386,7 @@ def test_settlement_rebases_stale_day_deadline_metrics_from_current_guard() -> N
 
 def test_alpha863_preserves_frozen_runtime_and_blocks_real_hardware_writes() -> None:
     frozen = (KEMS / "agile_deadline_guard_runtime.py").read_text()
-    historical = (KEMS / "agile_alpha734_deadline_guard.py").read_text()
+    historical = (LEGACY_RUNTIME / "agile_alpha734_deadline_guard.py").read_text()
     integrity_source = (KEMS / "agile_deadline_integrity.py").read_text()
     consistency_source = (KEMS / "agile_deadline_settlement_consistency.py").read_text()
     runtime_source = (KEMS / "agile_smart_export_runtime.py").read_text()

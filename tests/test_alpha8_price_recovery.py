@@ -13,7 +13,7 @@ FACADE = KEMS / "agile_price_recovery.py"
 RUNTIME = KEMS / "agile_price_recovery_runtime.py"
 HISTORICAL = LEGACY_RUNTIME / "agile_alpha727_price_recovery.py"
 BOUNDED = KEMS / "agile_bounded_partial_runtime.py"
-BOUNDED_HISTORICAL = KEMS / "agile_alpha728_bounded_partial.py"
+BOUNDED_HISTORICAL = LEGACY_RUNTIME / "agile_alpha728_bounded_partial.py"
 
 
 def _compat_specs() -> list[tuple[str, str]]:
