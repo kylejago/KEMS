@@ -125,4 +125,7 @@ def test_sensor_live_fields_read_snapshot_not_simulated_soc() -> None:
     assert "value_fn=lambda data: data.snapshot.solar_power_kw" in sensors
     assert "value_fn=lambda data: data.simulation.simulated_battery_soc" in sensors
     assert "physical_ac_export_budget_applied" in SOURCE.read_text()
-    assert json.loads((KEMS / "manifest.json").read_text())["version"] == CURRENT_RELEASE_VERSION
+    assert (
+        json.loads((KEMS / "manifest.json").read_text())["version"]
+        == CURRENT_RELEASE_VERSION
+    )

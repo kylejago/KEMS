@@ -7,9 +7,8 @@ from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from tariff import TariffSettings, resolve_tariff
-
 from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+from tariff import TariffSettings, resolve_tariff
 
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
