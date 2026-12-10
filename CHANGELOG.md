@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.299
+
+- Optimise historical comparison fingerprint serialization with a complete Snapshot field vector. Every settled-day lookup still hashes all nested values, configuration, tariffs, carried SOC and reward inputs; prior digests migrate only after exact verification.
+- Avoid redundant canonical summary-miss lookup before replay. Live and tomorrow planning, tariff authority, reward budgets, physical writer ordering and all electrical limits remain unchanged.
+
 ## 0.9.0-alpha9.298
 
 - Preserve resolved whole-home cheap control in the paid Agile planner, including qualified Intelligent extra slots and full-battery grid hold. Share conservative physical charge authority with independently verified Happy Hour rewards; retain separate reward budget and all safety gates.
