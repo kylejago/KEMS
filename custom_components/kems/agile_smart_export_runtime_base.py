@@ -60,7 +60,9 @@ class EfficientAgileSmartExportManager(AgileSmartExportManager):
         self._panel_config: SimulationConfig | None = None
         self._panel_today_records: list[Snapshot] = []
         self._panel_tomorrow_records: list[Snapshot] = []
-        self._historical_replay_cache = HistoricalReplayCache()
+        self._historical_replay_cache = HistoricalReplayCache(
+            field_vector_fingerprints=True
+        )
 
     def _compare_day(
         self,

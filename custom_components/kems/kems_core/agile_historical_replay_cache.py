@@ -80,6 +80,14 @@ PERSISTED_REPLAY_FORMAT = "alpha9.153-historical-replay-v1"
 # using their original full SHA-256 before being upgraded in place.
 _LEGACY_FINGERPRINT_SCHEME = "binary_pickle_sha256_v1"
 _COMPACT_FINGERPRINT_SCHEME = "snapshot_fields_pickle_sha256_v1"
+_VECTOR_FINGERPRINT_SCHEME = "snapshot_field_vector_pickle_sha256_v1"
+
+
+@lru_cache(maxsize=4)
+def _snapshot_field_vector(snapshot_type: type):
+    """Return a full field vector and its explicit schema, not a subset."""
+    names = tuple(field.name for field in fields(snapshot_type))
+    return names, attrgetter(*names)
 
 
 @lru_cache(maxsize=4)
@@ -111,7 +119,9 @@ def _replay_snapshot_type(inputs: tuple[Any, ...]) -> type | None:
 class HistoricalReplayCache:
     """Cache historical day results only when every explicit input is unchanged."""
 
-    def __init__(self, max_days: int = 400) -> None:
+    def __init__(
+        self, max_days: int = 400, *, field_vector_fingerprints: bool = False
+    ) -> None:
         if max_days < 1:
             raise ValueError("max_days must be positive")
         self._max_days = max_days
@@ -139,6 +149,10 @@ class HistoricalReplayCache:
         self._legacy_fingerprints = 0
         self._compact_snapshot_fingerprints = 0
         self._legacy_digest_days: set[str] = set()
+        self._vector_digest_days: set[str] = set()
+        self._field_vector_fingerprints = field_vector_fingerprints
+        self._vector_fingerprints = 0
+        self._vector_migrations = 0
         self._legacy_migrations = 0
         self._persist_dirty = False
         self._restored_days = 0
@@ -164,6 +178,10 @@ class HistoricalReplayCache:
                 "full_sha256_compact_snapshot_pickle_with_legacy_fallback"
             ),
             "compact_snapshot_fingerprints": self._compact_snapshot_fingerprints,
+            "field_vector_enabled": self._field_vector_fingerprints,
+            "field_vector_fingerprints": self._vector_fingerprints,
+            "field_vector_migrations": self._vector_migrations,
+            "field_vector_cached_days": len(self._vector_digest_days),
             "compact_serialization_seconds_total": round(
                 self._compact_serialization_seconds, 3
             ),
@@ -261,7 +279,11 @@ class HistoricalReplayCache:
                     "fingerprint_scheme": (
                         _LEGACY_FINGERPRINT_SCHEME
                         if day in self._legacy_digest_days
-                        else _COMPACT_FINGERPRINT_SCHEME
+                        else (
+                            _VECTOR_FINGERPRINT_SCHEME
+                            if day in self._vector_digest_days
+                            else _COMPACT_FINGERPRINT_SCHEME
+                        )
                     ),
                     # Reuse the private local encoding for checkpoint copies.
                     # The persisted format stays JSON and cache-hit metrics
@@ -283,6 +305,7 @@ class HistoricalReplayCache:
         self._encoded_results.clear()
         self._encoded_summaries.clear()
         self._legacy_digest_days.clear()
+        self._vector_digest_days.clear()
         self._restored_days = 0
         self._persist_dirty = False
         if (
@@ -305,6 +328,7 @@ class HistoricalReplayCache:
             if scheme not in {
                 _LEGACY_FINGERPRINT_SCHEME,
                 _COMPACT_FINGERPRINT_SCHEME,
+                _VECTOR_FINGERPRINT_SCHEME,
             }:
                 continue
             if not isinstance(day, str) or not isinstance(digest, str):
@@ -321,6 +345,8 @@ class HistoricalReplayCache:
             self._entries[day] = (fingerprint, deepcopy(result))
             if scheme == _LEGACY_FINGERPRINT_SCHEME:
                 self._legacy_digest_days.add(day)
+            elif scheme == _VECTOR_FINGERPRINT_SCHEME:
+                self._vector_digest_days.add(day)
             self._remember_encoded_result(day, self._entries[day][1])
             self._entries.move_to_end(day)
         self._restored_days = len(self._entries)
@@ -371,21 +397,74 @@ class HistoricalReplayCache:
         self._fingerprint_seconds += perf_counter() - started
         return fingerprint
 
+    def _lookup_fingerprint(self, inputs: tuple[Any, ...]) -> tuple[bytes, bool]:
+        """Serialize every input on every hit, with fewer per-row pickle calls.
+
+        The vector is process-local only; no mutable object identity or
+        timestamp-only shortcut is trusted. The explicit version and shape
+        separate the vector from older digest schemes. Heterogeneous and
+        custom providers retain their original full-input verification.
+        """
+        snapshot_type = _replay_snapshot_type(inputs)
+        if (
+            not self._field_vector_fingerprints
+            or snapshot_type is None
+            or type(inputs[0]) not in (list, tuple)
+            or any(type(row) is not snapshot_type for row in inputs[0])
+        ):
+            return self._fingerprint(inputs), False
+        started = perf_counter()
+        try:
+            names, getter = _snapshot_field_vector(snapshot_type)
+            encoded = dumps(
+                (
+                    _VECTOR_FINGERPRINT_SCHEME,
+                    snapshot_type,
+                    type(inputs[0]),
+                    names,
+                    tuple(map(getter, inputs[0])),
+                    inputs[1:],
+                ),
+                protocol=HIGHEST_PROTOCOL,
+            )
+            digest_started = perf_counter()
+            self._compact_serialization_seconds += digest_started - started
+            fingerprint = sha256(encoded).digest()
+            self._compact_digest_seconds += perf_counter() - digest_started
+            self._vector_fingerprints += 1
+            self._pickle_fingerprints += 1
+        except (PicklingError, TypeError, AttributeError, ValueError, OverflowError):
+            self._fingerprint_seconds += perf_counter() - started
+            return self._fingerprint(inputs), False
+        self._fingerprint_seconds += perf_counter() - started
+        return fingerprint, True
+
     def _fingerprint_matches(
         self,
         key: str,
         cached: tuple[bytes, dict[str, Any]],
         inputs: tuple[Any, ...],
         fingerprint: bytes,
+        vector: bool = False,
     ) -> bool:
-        """Convert a verified old digest in place, without replaying 90 days."""
-        if key not in self._legacy_digest_days:
+        """Migrate an older entry only after verifying its original full digest."""
+        if key in self._legacy_digest_days:
+            if cached[0] != self._legacy_fingerprint(inputs):
+                return False
+            self._legacy_digest_days.discard(key)
+            self._legacy_migrations += 1
+        elif key in self._vector_digest_days:
+            # A disabled or unsupported vector path cannot validate that entry.
+            return vector and cached[0] == fingerprint
+        elif vector:
+            if cached[0] != self._fingerprint(inputs):
+                return False
+        else:
             return cached[0] == fingerprint
-        if cached[0] != self._legacy_fingerprint(inputs):
-            return False
+        if vector:
+            self._vector_digest_days.add(key)
+            self._vector_migrations += 1
         self._entries[key] = (fingerprint, cached[1])
-        self._legacy_digest_days.discard(key)
-        self._legacy_migrations += 1
         self._persist_dirty = True
         return True
 
@@ -412,9 +491,8 @@ class HistoricalReplayCache:
             return None
         # Preserve full SHA-256 validation on every historical cache hit;
         # this is cheaper than the recursive deep-snapshot comparison.
-        if not self._fingerprint_matches(
-            key, cached, inputs, self._fingerprint(inputs)
-        ):
+        fingerprint, vector = self._lookup_fingerprint(inputs)
+        if not self._fingerprint_matches(key, cached, inputs, fingerprint, vector):
             return None
         self._hits += 1
         self._entries.move_to_end(key)
@@ -450,9 +528,9 @@ class HistoricalReplayCache:
         # today's physical dispatch and tomorrow's projection always replay.
         key = day.isoformat()
         cached = self._entries.get(key)
-        fingerprint = self._fingerprint(inputs)
+        fingerprint, vector = self._lookup_fingerprint(inputs)
         if cached is not None and self._fingerprint_matches(
-            key, cached, inputs, fingerprint
+            key, cached, inputs, fingerprint, vector
         ):
             self._hits += 1
             self._entries.move_to_end(key)
@@ -464,12 +542,17 @@ class HistoricalReplayCache:
         result = calculate()
         self._entries[key] = (fingerprint, deepcopy(result))
         self._legacy_digest_days.discard(key)
+        if vector:
+            self._vector_digest_days.add(key)
+        else:
+            self._vector_digest_days.discard(key)
         self._remember_encoded_result(key, self._entries[key][1])
         self._persist_dirty = True
         self._entries.move_to_end(key)
         while len(self._entries) > self._max_days:
             evicted_day, _ = self._entries.popitem(last=False)
             self._legacy_digest_days.discard(evicted_day)
+            self._vector_digest_days.discard(evicted_day)
             self._encoded_results.pop(evicted_day, None)
             self._encoded_summaries.pop(evicted_day, None)
         if summary_only:

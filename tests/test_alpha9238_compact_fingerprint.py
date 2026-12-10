@@ -177,3 +177,87 @@ def test_today_and_tomorrow_are_never_cached_and_physical_control_untouched() ->
         cache.get_cached(day=DAY, today=TODAY, projection=True, inputs=_inputs())
         is None
     )
+
+
+def test_field_vector_migrates_only_after_exact_previous_digest_match():
+    old = HistoricalReplayCache()
+    _put(old, _inputs())
+    new = HistoricalReplayCache(field_vector_fingerprints=True)
+    new.restore_state(old.export_state())
+    assert _hit(new, _inputs(price=19.0)) is None
+    assert new.status["field_vector_migrations"] == 0
+    assert _hit(new, _inputs())["slots"][0]["value"] == 4.5
+    assert new.status["field_vector_migrations"] == 1
+    assert new.needs_persist
+    state = json.loads(json.dumps(new.export_state()))
+    assert state["entries"][0]["fingerprint_scheme"] == (
+        "snapshot_field_vector_pickle_sha256_v1"
+    )
+    restarted = HistoricalReplayCache(field_vector_fingerprints=True)
+    restarted.restore_state(state)
+    assert _hit(restarted, _inputs()) == {"slots": [{"value": 4.5}]}
+    assert restarted.status["compact_snapshot_fingerprints"] == 0
+    assert restarted.status["field_vector_fingerprints"] == 1
+    assert restarted.status["field_vector_migrations"] == 0
+    disabled = HistoricalReplayCache()
+    disabled.restore_state(state)
+    assert _hit(disabled, _inputs()) is None
+
+
+def test_field_vector_hash_covers_nested_fields_order_and_carried_inputs():
+    cache = HistoricalReplayCache(field_vector_fingerprints=True)
+    _put(cache, _inputs())
+    inputs = _inputs()
+    inputs[0][0].intelligent_slot_evidence["nested"][1]["power"] = 2.4
+    assert _hit(cache, inputs) is None
+    inputs = _inputs()
+    inputs[0][0].native_poll_evidence["unknown_future_key"] = [1, 2]
+    assert _hit(cache, inputs) is None
+    inputs = _inputs()
+    inputs[0].reverse()
+    assert _hit(cache, inputs) is None
+    inputs = list(_inputs())
+    inputs[0] = tuple(inputs[0])
+    assert _hit(cache, tuple(inputs)) is None
+    for index, value in (
+        (1, {"reserve": 16.0}),
+        (2, {"cheap": 6.7}),
+        (3, 50.1),
+        (4, 49.1),
+        (5, 1.0),
+        (6, [{"price": 19.0}]),
+        (7, "other-product"),
+        (8, "other-tariff"),
+    ):
+        inputs = list(_inputs())
+        inputs[index] = value
+        assert _hit(cache, tuple(inputs)) is None
+    result = _hit(cache, _inputs())
+    result["slots"][0]["value"] = 99
+    assert _hit(cache, _inputs())["slots"][0]["value"] == 4.5
+
+
+def test_field_vector_signed_zero_fold_and_legacy_provider_fallback():
+    cache = HistoricalReplayCache(field_vector_fingerprints=True)
+    inputs = _inputs()
+    inputs[0][0].battery_soc = -0.0
+    _put(cache, inputs)
+    inputs[0][0].battery_soc = 0.0
+    assert _hit(cache, inputs) is None
+    london = ZoneInfo("Europe/London")
+    inputs[0][0].timestamp = datetime(2026, 10, 25, 1, 30, tzinfo=london, fold=0)
+    _put(cache, inputs)
+    inputs[0][0].timestamp = datetime(2026, 10, 25, 1, 30, tzinfo=london, fold=1)
+    assert _hit(cache, inputs) is None
+    _put(cache, ({"custom": [1, 2]},))
+    assert _hit(cache, ({"custom": [1, 2]},)) is not None
+    assert cache.status["field_vector_cached_days"] == 0
+    assert _hit(cache, ({"custom": [2, 1]},)) is None
+    assert (
+        cache.get_cached(day=TODAY, today=TODAY, projection=False, inputs=_inputs())
+        is None
+    )
+    assert (
+        cache.get_cached(day=DAY, today=TODAY, projection=True, inputs=_inputs())
+        is None
+    )

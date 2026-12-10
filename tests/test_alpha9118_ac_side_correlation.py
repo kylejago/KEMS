@@ -1069,3 +1069,65 @@ def test_ac_command_comparison_requires_coherent_post_command_observation():
     result = assess_foxess_ac_side_sample(sample)
     assert result["status"] == "not_time_aligned"
     assert "force_discharge_command_comparison" not in result
+
+
+def test_precomputed_transition_checks_match_original_diagnostic():
+    before, after = _history_pair()
+    assert assess_foxess_ac_ct_transition(
+        before,
+        after,
+        previous_check=assess_foxess_ac_side_sample(before),
+        current_check=assess_foxess_ac_side_sample(after),
+    ) == assess_foxess_ac_ct_transition(before, after)
+
+
+def test_coherent_force_discharge_observations_are_deduplicated_and_read_only():
+    records = []
+    for index in range(4):
+        sample = _observation(
+            battery_kw=7.634,
+            inverter_kw=7.302,
+            ct_kw=6.099,
+            house_kw=1.203,
+            import_kw=0.0,
+            export_kw=6.099,
+        )
+        sample.timestamp = NOW + timedelta(seconds=10 * index)
+        report_at = (sample.timestamp - timedelta(seconds=1)).isoformat()
+        sample.foxess_balance_probe.update(
+            {
+                "observed_after_snapshot_at": (
+                    sample.timestamp + timedelta(seconds=1)
+                ).isoformat(),
+                "last_write_at": (NOW - timedelta(minutes=5)).isoformat(),
+                "commands_permitted_previous_cycle": True,
+                "work_mode": {"value": "Force Discharge", "status": "PASS"},
+                "force_discharge_power": {"value": 6.999, "status": "PASS"},
+            }
+        )
+        for role in ("inverter_ac_output", "grid_ct"):
+            sample.foxess_balance_probe[role]["last_reported"] = report_at
+        records.append(sample)
+    # One coherent pair and its repeat, one AC mismatch, and one
+    # PV-contaminated command comparison.
+    records[1].foxess_balance_probe["inverter_ac_output"]["last_reported"] = records[
+        0
+    ].foxess_balance_probe["inverter_ac_output"]["last_reported"]
+    records[1].foxess_balance_probe["grid_ct"]["last_reported"] = records[
+        0
+    ].foxess_balance_probe["grid_ct"]["last_reported"]
+    records[2].house_load_kw = 3.0
+    records[3].solar_power_kw = 0.5
+    evidence = assess_foxess_power_balance(
+        records, positive_is_discharge=True, minimum_samples=1
+    )
+    audit = evidence.ac_side_audit["force_discharge_ac_observation"]
+    assert audit["distinct_coherent_register_pairs"] == 1
+    assert audit["ac_minus_command_above_250w_pairs"] == 1
+    assert audit["maximum_ac_minus_command_kw"] == pytest.approx(0.303)
+    assert audit["status_counts"]["repeated_register_pair"] == 1
+    assert audit["status_counts"]["ac_cohort_not_consistent"] == 1
+    assert audit["status_counts"]["solar_or_non_discharge_excluded"] == 1
+    assert audit["command_is_verified_ac_limit"] is False
+    assert audit["hardware_write_authorised"] is False
+    assert evidence.ac_side_audit["observed_grid_export_limit_violations"] == 0

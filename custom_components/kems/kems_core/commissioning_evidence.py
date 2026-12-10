@@ -928,6 +928,10 @@ def assess_foxess_power_balance(
     transition_statuses: Counter[str] = Counter()
     transition_examples: list[dict[str, Any]] = []
     previous_eligible: Any = None
+    previous_ac_check: dict[str, Any] | None = None
+    command_statuses: Counter[str] = Counter()
+    command_samples: list[dict[str, Any]] = []
+    command_report_pairs: set[tuple[str, str]] = set()
     settling_quarantined: list[dict[str, Any]] = []
     settled_current_samples: dict[int, bool] = {}
     safe_release_samples: dict[int, Any] = {}
@@ -1006,12 +1010,52 @@ def assess_foxess_power_balance(
         # only failing DC/AC mixed-boundary samples. Never promote them to proof.
         ac_cross_check = assess_foxess_ac_side_sample(record)
         ac_statuses[str(ac_cross_check["status"])] += 1
+        comparison = ac_cross_check.get("force_discharge_command_comparison", {})
+        status = str(comparison.get("status", "unavailable"))
+        if status == "coherent_ac_to_command_observation":
+            if solar > 0.05 or discharge <= 0.0:
+                status = "solar_or_non_discharge_excluded"
+            else:
+                probe = record.foxess_balance_probe
+                ac = probe["inverter_ac_output"]
+                ct = probe["grid_ct"]
+                reports = (
+                    ac.get("last_reported") or ac.get("last_updated"),
+                    ct.get("last_reported") or ct.get("last_updated"),
+                )
+                if reports in command_report_pairs:
+                    status = "repeated_register_pair"
+                else:
+                    command_report_pairs.add(reports)
+                    command_samples.append(
+                        {
+                            "timestamp": record.timestamp.isoformat(),
+                            "inverter_report_at": reports[0],
+                            "ct_report_at": reports[1],
+                            "commanded_force_discharge_kw": comparison[
+                                "commanded_force_discharge_kw"
+                            ],
+                            "observed_inverter_ac_kw": comparison[
+                                "observed_inverter_ac_kw"
+                            ],
+                            "ac_minus_command_kw": comparison["ac_minus_command_kw"],
+                            "grid_export_kw": round(grid_export, 3),
+                            "command_write_at": comparison["command_write_at"],
+                        }
+                    )
+        command_statuses[status] += 1
         ac_transition = (
-            assess_foxess_ac_ct_transition(previous_eligible, record)
+            assess_foxess_ac_ct_transition(
+                previous_eligible,
+                record,
+                previous_check=previous_ac_check,
+                current_check=ac_cross_check,
+            )
             if previous_eligible is not None
             else None
         )
         previous_eligible = record
+        previous_ac_check = ac_cross_check
         settling = bool(
             quarantine_self_use_settling
             and _self_use_register_settling_conflict(
@@ -1213,6 +1257,30 @@ def assess_foxess_power_balance(
             "status_counts": dict(sorted(ac_statuses.items())),
             "transition_status_counts": dict(sorted(transition_statuses.items())),
             "ct_export_step_examples": transition_examples,
+            "force_discharge_ac_observation": {
+                "informational_only": True,
+                "hardware_write_authorised": False,
+                "command_is_verified_ac_limit": False,
+                "status_counts": dict(sorted(command_statuses.items())),
+                "distinct_coherent_register_pairs": len(command_samples),
+                "ac_minus_command_above_250w_pairs": sum(
+                    item["ac_minus_command_kw"] > 0.25 for item in command_samples
+                ),
+                "maximum_ac_minus_command_kw": max(
+                    (item["ac_minus_command_kw"] for item in command_samples),
+                    default=None,
+                ),
+                "minimum_ac_minus_command_kw": min(
+                    (item["ac_minus_command_kw"] for item in command_samples),
+                    default=None,
+                ),
+                "recent_pairs": command_samples[-8:],
+                "note": (
+                    "Distinct sampled register pairs, not a continuous interval "
+                    "or independent AC limit. Excludes solar above 50 W and "
+                    "non-discharge; does not alter the DNO or commissioning gates."
+                ),
+            },
             "caveat": (
                 "KH Load Power, RPower and Grid CT are distinct Modbus registers "
                 "but may be computed or filtered by FoxESS firmware; CT steps "

@@ -170,3 +170,35 @@ def test_alpha9148_manifest_and_safety_scope() -> None:
     assert "guard_paid_agile_physical_export(" in coordinator
     assert "self._foxess_control.async_update(" in coordinator
     assert "if post_shadow_settlement_changed:" in coordinator
+
+
+def test_canonical_summary_miss_does_not_repeat_same_lookup():
+    class Manager:
+        def __init__(self):
+            self.lookups = 0
+            self.replays = 0
+
+        def _historical_batch_summary(self, *args, today):
+            self._historical_summary_path = "canonical_cache_hit_only"
+            return self._historical_cached_comparison(*args, today=today)
+
+        def _historical_cached_comparison(self, *args, today):
+            self.lookups += 1
+            return None
+
+        def _compare_day(self, *args):
+            self.replays += 1
+            return {
+                "ready": True,
+                "agile_smart_export": {"ending_soc_percent": 40},
+                "full_kems_forecast": {"ending_soc_percent": 41},
+            }
+
+    manager = Manager()
+    day = date(2026, 10, 21)
+    result = _batch_method()(
+        manager, [(day, [{}])], {}, {}, 50.0, 50.0, date(2026, 10, 22)
+    )
+    assert result[day.isoformat()]["agile_smart_export"]["ending_soc_percent"] == 40
+    assert manager.lookups == 1
+    assert manager.replays == 1
