@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 SOURCE = KEMS / "agile_slots_state.py"
@@ -123,6 +125,4 @@ def test_sensor_live_fields_read_snapshot_not_simulated_soc() -> None:
     assert "value_fn=lambda data: data.snapshot.solar_power_kw" in sensors
     assert "value_fn=lambda data: data.simulation.simulated_battery_soc" in sensors
     assert "physical_ac_export_budget_applied" in SOURCE.read_text()
-    assert json.loads((KEMS / "manifest.json").read_text())["version"] == (
-        "0.9.0-alpha9.297"
-    )
+    assert json.loads((KEMS / "manifest.json").read_text())["version"] == CURRENT_RELEASE_VERSION

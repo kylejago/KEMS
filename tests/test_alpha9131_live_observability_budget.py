@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from kems_core.agile_plan_budget_reconciliation import reconcile_agile_budget
 from kems_core.shadow_validation import shadow_recorder_status
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -152,8 +153,8 @@ def test_release_scope_keeps_existing_hardware_and_auto_update_code() -> None:
         Path(__file__).resolve().parents[1]
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert bundle["maintenance"]["reason"].startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert bundle["maintenance"]["reason"].startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert (
         "all live hardware control logic unchanged" in bundle["maintenance"]["reason"]
     )

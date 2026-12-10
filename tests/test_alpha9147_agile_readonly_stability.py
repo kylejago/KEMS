@@ -10,6 +10,8 @@ from time import perf_counter, thread_time
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 
@@ -181,7 +183,7 @@ def test_release_scope_preserves_control_safety() -> None:
         Path(__file__).resolve().parents[1]
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert "Alpha9.147" in bundle["maintenance"]["reason"]
     coordinator = (KEMS / "coordinator.py").read_text()
     assert "guard_paid_agile_physical_export(" in coordinator

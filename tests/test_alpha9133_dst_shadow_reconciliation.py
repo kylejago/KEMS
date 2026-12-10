@@ -15,6 +15,7 @@ from kems_core.tomorrow_soc_handoff import (
     _cheap_window_hours,
     project_tomorrow_midnight_soc,
 )
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -163,8 +164,8 @@ def test_release_version_and_read_only_scope() -> None:
         Path(__file__).resolve().parents[1]
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     reason = bundle["maintenance"]["reason"]
-    assert reason.startswith("Alpha9.297:")
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "Alpha9.132: Run pure Agile day replays" in reason
     assert "No live FoxESS" in reason

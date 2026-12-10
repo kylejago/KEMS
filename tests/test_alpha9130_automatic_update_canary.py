@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 
@@ -17,9 +19,9 @@ def test_canary_targets_only_update_version_and_preserves_energy_safety() -> Non
         Path(__file__).resolve().parents[1]
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     reason = bundle["maintenance"]["reason"]
-    assert reason.startswith("Alpha9.297:")
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "separate physical readback" in reason
     assert "Maintain all safety deferrals" in reason
 
