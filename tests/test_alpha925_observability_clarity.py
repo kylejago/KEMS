@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from kems_core.tomorrow_soc_handoff import project_cheap_window_charge_capability
+from release_identity import CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -74,7 +75,7 @@ def test_alpha925_scope_is_observability_only_and_hardware_blocked() -> None:
         encoding="utf-8"
     )
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     reason = str(bundle["maintenance"]["reason"]).lower()
     assert "alpha9.25" in reason
     assert "observability" in reason

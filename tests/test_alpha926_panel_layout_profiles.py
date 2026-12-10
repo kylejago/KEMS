@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).parents[1]
 CONST = ROOT / "custom_components" / "kems" / "const.py"
 CONFIG_FLOW = ROOT / "custom_components" / "kems" / "config_flow.py"
@@ -79,7 +81,7 @@ def test_alpha926_versions_and_bundle_are_coordinated() -> None:
     panel = PANEL.read_text(encoding="utf-8")
     panel_health = PANEL_HEALTH.read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert bundle["components"]["panel"]["version"] == "0.9.0-alpha9-panel.4"
     assert 'panel_config_version: "0.9.0-alpha9-panel.4"' in panel
     assert 'PANEL_CONFIG_VERSION = "0.9.0-alpha9-panel.4"' in panel_health

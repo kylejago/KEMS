@@ -8,6 +8,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 CLARITY = ROOT / "custom_components" / "kems" / "agile_observability_clarity.py"
 MANIFEST = ROOT / "custom_components" / "kems" / "manifest.json"
@@ -42,7 +44,7 @@ def test_alpha927_is_reporting_only_and_keeps_panel_profile_release() -> None:
     maintenance = bundle["maintenance"]
     reason = maintenance["reason"]
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert "reporting-only" in reason.lower()
     assert "policy" in reason.lower()
     assert "15%" in reason
