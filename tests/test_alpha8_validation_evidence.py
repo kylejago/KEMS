@@ -6,13 +6,14 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_validation_evidence.py"
 VALIDATION_RUNTIME = KEMS / "agile_validation_evidence_runtime.py"
 DASHBOARD_RUNTIME = KEMS / "agile_validation_dashboard_runtime.py"
-HISTORICAL_VALIDATION = KEMS / "agile_alpha719_validation.py"
-HISTORICAL_DASHBOARD = KEMS / "agile_alpha719_dashboard.py"
+HISTORICAL_VALIDATION = LEGACY_RUNTIME / "agile_alpha719_validation.py"
+HISTORICAL_DASHBOARD = LEGACY_RUNTIME / "agile_alpha719_dashboard.py"
 PROVISIONAL_RUNTIME = KEMS / "agile_provisional_planning_runtime.py"
 HISTORICAL_LOADER = KEMS / "agile_smart_export_runtime.py"
 MANIFEST = KEMS / "manifest.json"

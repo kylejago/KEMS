@@ -8,9 +8,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 INTEGRATION = ROOT / "custom_components" / "kems"
 HORIZON = INTEGRATION / "agile_price_horizon.py"
-PATCH = INTEGRATION / "agile_alpha722_horizon.py"
+PATCH = LEGACY_RUNTIME / "agile_alpha722_horizon.py"
 LOADER = INTEGRATION / "agile_smart_export_runtime.py"
 
 spec = importlib.util.spec_from_file_location("agile_price_horizon", HORIZON)

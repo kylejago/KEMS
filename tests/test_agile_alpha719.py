@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
-VALIDATION = ROOT / "custom_components" / "kems" / "agile_alpha719_validation.py"
-DASHBOARD = ROOT / "custom_components" / "kems" / "agile_alpha719_dashboard.py"
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
+VALIDATION = LEGACY_RUNTIME / "agile_alpha719_validation.py"
+DASHBOARD = LEGACY_RUNTIME / "agile_alpha719_dashboard.py"
 RUNTIME = ROOT / "custom_components" / "kems" / "agile_smart_export_runtime.py"
 COORDINATOR = ROOT / "custom_components" / "kems" / "coordinator.py"
 SHADOW = ROOT / "custom_components" / "kems" / "shadow_validation.py"

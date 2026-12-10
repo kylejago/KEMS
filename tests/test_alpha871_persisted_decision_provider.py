@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 ACTIVE = KEMS / "agile_active_elapsed_soc_continuity.py"
 COORDINATOR = KEMS / "coordinator.py"
-ALPHA723 = KEMS / "agile_alpha723_shadow.py"
+ALPHA723 = LEGACY_RUNTIME / "agile_alpha723_shadow.py"
 
 
 class _TotalDischargeBase:

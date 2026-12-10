@@ -6,13 +6,14 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_proof_planning.py"
 NONZERO_RUNTIME = KEMS / "agile_nonzero_export_proof_runtime.py"
 PROVISIONAL_RUNTIME = KEMS / "agile_provisional_planning_runtime.py"
-HISTORICAL_NONZERO = KEMS / "agile_alpha725_nonzero.py"
-HISTORICAL_PROVISIONAL = KEMS / "agile_alpha726_provisional.py"
+HISTORICAL_NONZERO = LEGACY_RUNTIME / "agile_alpha725_nonzero.py"
+HISTORICAL_PROVISIONAL = LEGACY_RUNTIME / "agile_alpha726_provisional.py"
 PRICE_RECOVERY_RUNTIME = KEMS / "agile_price_recovery_runtime.py"
 BOUNDED_RUNTIME = KEMS / "agile_bounded_partial_runtime.py"
 HISTORICAL_LOADER = KEMS / "agile_smart_export_runtime.py"

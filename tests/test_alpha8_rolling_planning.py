@@ -82,7 +82,7 @@ def test_facade_binds_only_rolling_legacy_name() -> None:
 
 def test_frozen_consumers_keep_shared_rolling_object() -> None:
     consumers = {
-        "agile_alpha717_dispatch.py": (
+        "agile_settlement_dispatch_runtime.py": (
             "rolling._rolling_plan = rolling_plan_with_alpha717"
         ),
         "agile_bounded_partial_runtime.py": (
