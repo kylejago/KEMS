@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from release_identity import CURRENT_RELEASE_LABEL
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -71,7 +72,7 @@ def test_release_note_no_longer_embeds_old_changelog() -> None:
         Path(__file__).resolve().parents[1]
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
-    assert release["maintenance"]["reason"].startswith("Alpha9.297:")
+    assert release["maintenance"]["reason"].startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert (
         "Alpha9.131: Fix misleading shadow recorder" in release["maintenance"]["reason"]
     )

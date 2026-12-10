@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 
@@ -99,8 +101,8 @@ def test_dashboard_never_presents_overnight_projection_as_measured_soc() -> None
 def test_release_does_not_force_panel_or_pi_update() -> None:
     manifest = json.loads((KEMS / "manifest.json").read_text())
     bundle = json.loads((ROOT / "release" / "kems-bundle.template.json").read_text())
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert bundle["components"]["panel"]["version"] == "0.9.0-alpha9-panel.4"
     assert bundle["components"]["property_web"]["version"] == "0.9.0-alpha9-web.0"
     assert bundle["components"]["pi_agent"]["version"] == "0.9.0-alpha9-web.0"
-    assert bundle["maintenance"]["reason"].startswith("Alpha9.297:")
+    assert bundle["maintenance"]["reason"].startswith(f"{CURRENT_RELEASE_LABEL}:")

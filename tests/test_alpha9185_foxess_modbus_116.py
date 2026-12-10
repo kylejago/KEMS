@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import pytest
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
 
 KEMS = Path(__file__).parents[1] / "custom_components" / "kems"
 
@@ -82,8 +83,8 @@ def test_release_metadata_identity_matches_185():
             encoding="utf-8"
         )
     )["maintenance"]["reason"]
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert reason.startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     historical_reason = (
         KEMS.parents[1] / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")

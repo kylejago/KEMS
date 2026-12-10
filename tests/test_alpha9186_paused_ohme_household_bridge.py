@@ -12,6 +12,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -450,8 +451,8 @@ def test_release_metadata_pin():
     bundle = json.loads(
         (ROOT / "release" / "kems-bundle.template.json").read_text(encoding="utf-8")
     )
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert bundle["maintenance"]["reason"].startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert bundle["maintenance"]["reason"].startswith(f"{CURRENT_RELEASE_LABEL}:")
 
 
 def test_high_rollback_floor_can_prearm_existing_opt_in_bridge():

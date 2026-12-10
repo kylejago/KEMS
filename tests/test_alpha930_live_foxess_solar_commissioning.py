@@ -15,6 +15,7 @@ from kems_core.commissioning_evidence import (
     assess_foxess_telemetry_stability,
     assess_foxess_unit_contract,
 )
+from release_identity import CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 INTEGRATION = ROOT / "custom_components" / "kems"
@@ -212,7 +213,7 @@ def test_alpha930_versions_core_only_panel_remains_alpha9_panel3() -> None:
     ).read_text(encoding="utf-8")
     panel = PANEL.read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert bundle["bundle"] == "__RELEASE_VERSION__"
     assert bundle["components"]["kems_core"]["version"] == "__RELEASE_VERSION__"
     assert bundle["components"]["panel"]["version"] == "0.9.0-alpha9-panel.4"

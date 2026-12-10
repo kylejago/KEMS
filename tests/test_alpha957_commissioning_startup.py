@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 RUNTIME = KEMS / "agile_runtime_reconciliation.py"
@@ -38,7 +40,7 @@ def test_alpha957_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert (
         "Alpha9.57 fixes the first-refresh startup regression exposed immediately "
         "after installing Alpha9.56" in reason

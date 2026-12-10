@@ -1,8 +1,8 @@
 """Optional read-only observer of native Ohme planned charging sessions.
 
-Observations never enter KEMS Snapshot, commissioning, tariff resolving or
-FoxESS control. The official service only lists charger plans; the supplier
-has not independently confirmed discounted house-electricity hours.
+The official service only lists charger plans. The independent whole-home
+resolver may use this evidence for its bounded fallback, never as standalone
+tariff or hardware authority.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, STORAGE_NAMESPACE
 from .kems_core.ohme_charge_slot_plan import observe_ohme_slot_response
-from .legacy_intelligent_parity_monitor import LegacyIntelligentParityMonitor
+from .kems_core.retired_intelligent_archive import retired_intelligent_archive_status
 from .providers.entity_map import KEMSEntities
 
 POLL_INTERVAL_SECONDS = 90
@@ -45,7 +45,7 @@ class OhmeChargeSlotObserver:
         self._last_state: str = "not_yet_polled"
         self._config_entry_id: str | None = None
         self._sensor_entity_id: str | None = None
-        self._legacy_parity = LegacyIntelligentParityMonitor(hass, entities)
+        self._legacy_archive_checkpoint: Any = None
         self._parity_store = Store(
             hass, 1, f"{DOMAIN}.{entry_id}.{STORAGE_NAMESPACE}.legacy_parity"
         )
@@ -79,7 +79,7 @@ class OhmeChargeSlotObserver:
 
     @property
     def status(self) -> dict[str, Any]:
-        """Diagnostics only; never consumed by control/commissioning."""
+        """Read-only evidence; the bounded fallback qualifies slots separately."""
         now = dt_util.now()
         age = (
             max((now - self._last_success).total_seconds(), 0)
@@ -95,13 +95,9 @@ class OhmeChargeSlotObserver:
         usable = age is not None and age <= PLAN_FRESH_SECONDS
         return {
             "read_only": True,
-            "legacy_intelligent_comparison": {
-                **self._legacy_parity.status,
-                "status": "retired_archive_only",
-                "sampling_seconds": None,
-                "available_only_while_legacy_integration_installed": False,
-                "legacy_version_requirement": None,
-            },
+            "legacy_intelligent_comparison": retired_intelligent_archive_status(
+                self._legacy_archive_checkpoint
+            ),
             "legacy_comparison_error_type": None,
             "legacy_comparison_storage_error_type": self._parity_storage_error,
             "uses_service": "ohme.list_charge_slots",
@@ -127,15 +123,14 @@ class OhmeChargeSlotObserver:
             "supplier_discount_confirmed": False,
             "controls_foxess_or_ohme": False,
             "used_in_commissioning": False,
-            "used_in_tariff_resolution": False,
+            "used_in_tariff_resolution": True,
             "import_or_export_authority": False,
         }
 
     async def async_setup(self) -> None:
         """Schedule independent reads; never hold up first KEMS control scan."""
         try:
-            checkpoint = await self._parity_store.async_load()
-            self._legacy_parity.restore_active_checkpoint(checkpoint)
+            self._legacy_archive_checkpoint = await self._parity_store.async_load()
         except Exception as error:
             self._parity_storage_error = type(error).__name__
         self._unsubscribe = async_track_time_interval(

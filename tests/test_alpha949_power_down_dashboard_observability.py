@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 DASHBOARD = KEMS / "dashboard.py"
@@ -77,8 +79,8 @@ def test_alpha949_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert reason.startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "Power Down" in reason
     assert "dashboard/observability" in reason
     assert "joining" in reason

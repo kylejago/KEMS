@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo
 from kems_core import Snapshot
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
-PATCH = KEMS / "agile_alpha734_deadline_guard.py"
+PATCH = LEGACY_RUNTIME / "agile_alpha734_deadline_guard.py"
 LOADER = KEMS / "agile_smart_export_runtime.py"
 TARIFF = KEMS / "tariff.py"
 MANIFEST = KEMS / "manifest.json"

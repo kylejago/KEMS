@@ -14,7 +14,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from kems_core import ControlState, SimulationConfig, SimulationState, Snapshot
+from kems_core import (
+    ControlConfig,
+    ControlState,
+    SimulationConfig,
+    SimulationState,
+    Snapshot,
+)
 from kems_core.control_write_authority import (
     assess_foxess_control_write_authority,
     resolve_live_min_soc_on_grid,
@@ -731,3 +737,68 @@ def test_verified_reward_shadow_uses_model_soc_not_live_charge_target():
     assert missing.current_simulated_battery_to_home_power_kw is None
     assert outcome(model, now=START + timedelta(hours=1)) is model
     assert outcome(model, power_down=True) is model
+
+
+def test_reward_hour_uses_same_coherent_native_power_and_delayed_idle_reserve():
+    case = _case()
+    case["context"]["charge_target_kw"] = 7.0
+    snapshot = replace(
+        case["snapshot"],
+        battery_soc=60.0,
+        battery_power_kw=-6.806,
+        house_load_kw=1.211,
+        grid_import_kw=8.041,
+        ev_connected=False,
+        ev_charging=False,
+        ev_power_kw=0.0,
+        ev_power_age_seconds=65.0,
+        source_age_seconds={
+            "battery_soc": 4.0,
+            "grid_import_kw": 4.0,
+            "house_load_kw": 33.0,
+            "battery_power_kw": 4.0,
+        },
+        native_poll_evidence={
+            "source": "foxess_modbus_1.16.0_KH_133",
+            "completed_at": (NOW - timedelta(seconds=10)).isoformat(),
+            "oldest_observation_age_seconds": 35.0,
+            "values": {
+                "grid_import_kw": 8.041,
+                "house_load_kw": 1.211,
+                "battery_power_kw": -6.806,
+            },
+        },
+    )
+    args = {
+        "booking": case["booking"],
+        "context": case["context"],
+        "snapshot": snapshot,
+        "simulation_config": SimulationConfig(battery_capacity_kwh=48.0),
+        "control_config": ControlConfig(
+            site_import_limit_kw=18.4,
+            approved_dynamic_site_import_limit_kw=18.4,
+            approved_ev_max_charge_kw=7.4,
+            max_charge_kw=7.0,
+            inverter_limit_kw=7.0,
+        ),
+        "now": NOW,
+        "power_down_active": False,
+        "grid_available": True,
+    }
+    charge = _budget.verified_live_happy_hour_charge_kw
+    assert charge(**args) == 7.0
+    for bad in (
+        replace(snapshot, native_poll_evidence={}),
+        replace(snapshot, stale_fields=("grid_import_kw",)),
+        replace(snapshot, ev_power_age_seconds=91.0),
+        replace(snapshot, ev_connected=True),
+        replace(snapshot, ev_charging=True),
+        replace(snapshot, grid_import_kw=18.5),
+        replace(snapshot, saving_session_active=True),
+    ):
+        assert charge(**{**args, "snapshot": bad}) == 0.0
+    assert charge(**{**args, "grid_available": False}) == 0.0
+    assert charge(**{**args, "power_down_active": True}) == 0.0
+    assert charge(**{**args, "now": START + timedelta(hours=1)}) == 0.0
+    exhausted = {**case["context"], "current_reward_hour_remaining_kwh": 0.49}
+    assert charge(**{**args, "context": exhausted}) == 0.0

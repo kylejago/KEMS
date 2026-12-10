@@ -9,8 +9,16 @@ from pathlib import Path
 from types import ModuleType
 
 import kems_core
-from kems_core import ControlConfig, ControlState, SimulationState
+from kems_core import (
+    ControlConfig,
+    ControlEngine,
+    ControlState,
+    SimulationState,
+    Snapshot,
+)
+from kems_core.ev_grid_guard import regular_overnight_grid_supply
 from kems_core.shadow_validation import shadow_plan_vs_outcome
+from test_alpha9294_whole_home_cheap import _resolve
 
 ROOT = Path(__file__).parents[1]
 
@@ -298,3 +306,92 @@ def test_incomplete_power_down_route_does_not_replace_shadow() -> None:
         )
         assert control_view is original
         assert shadow_view is original
+
+
+def test_resolved_extra_slot_keeps_physical_cheap_plan_not_paid_rolling_target():
+    module = _alignment_module()
+    snapshot = Snapshot(
+        off_peak=True,
+        intelligent_slot=True,
+        ev_connected=True,
+        ev_charging=True,
+        ev_power_kw=3.05,
+        intelligent_slot_evidence={"whole_home_extra_slot": True},
+    )
+    control = ControlState(
+        operating_mode="control",
+        operating_reason="confirmed_cheap_charge",
+        desired_work_mode="Force Charge",
+        desired_charge_power_kw=7.0,
+        desired_grid_export_allowed=False,
+        data_fresh=True,
+        plan_safe=True,
+    )
+    rolling = _state(house_target=3.8, discharge_target=3.8)
+    for sample in (snapshot, replace(snapshot, intelligent_slot=False)):
+        assert (
+            module.align_agile_control_state(
+                control, _base_simulation(), rolling, ControlConfig(), snapshot=sample
+            )
+            is control
+        )
+        # The same precedence preserves a physical safety veto verbatim.
+        veto = replace(control, plan_safe=False, desired_charge_power_kw=0.0)
+        assert (
+            module.align_agile_control_state(
+                veto, _base_simulation(), rolling, ControlConfig(), snapshot=sample
+            )
+            is veto
+        )
+    expired = replace(snapshot, off_peak=False, intelligent_slot=False)
+    aligned = module.align_agile_control_state(
+        control, _base_simulation(), rolling, ControlConfig(), snapshot=expired
+    )
+    assert aligned.operating_reason == "agile_rolling_price_optimised"
+
+
+def test_qualified_primary_and_fallback_extra_slots_reach_physical_grid_hold():
+    module = _alignment_module()
+    config = ControlConfig(
+        operating_mode="control",
+        control_enabled=True,
+        commissioned=True,
+        site_import_limit_kw=18.4,
+        approved_dynamic_site_import_limit_kw=18.4,
+        approved_ev_max_charge_kw=7.4,
+        max_charge_kw=7.0,
+    )
+    rolling = _state(house_target=3.8, discharge_target=3.8)
+    simulation = replace(_base_simulation(), export_tariff_active=True)
+    view, _, _ = module.aligned_agile_control_views(simulation, rolling)
+    for qualified in (_resolve(), _resolve(primary={"state": None})):
+        sample = replace(
+            qualified,
+            battery_soc=90.0,
+            house_load_kw=4.5,
+            battery_power_kw=-2.0,
+            solar_power_kw=0.0,
+            grid_import_kw=6.5,
+            grid_export_kw=0.0,
+            ev_load_in_house_load=True,
+            source_age_seconds={
+                "grid_import_kw": 3.0,
+                "house_load_kw": 3.0,
+                "battery_power_kw": 3.0,
+            },
+        )
+        planned = ControlEngine().plan(sample, view, sample.timestamp, config)
+        assert planned.operating_reason == "confirmed_cheap_charge"
+        aligned = module.align_agile_control_state(
+            planned, view, rolling, config, snapshot=sample
+        )
+        final = regular_overnight_grid_supply(sample, aligned, config)
+        assert final.desired_charge_power_kw == 7.0
+        assert final.desired_min_soc_percent == 100.0
+        assert final.desired_total_discharge_power_kw == 0.0
+        assert final.desired_grid_export_allowed is False
+        assert final.plan_safe
+        overload = replace(sample, grid_import_kw=18.5)
+        blocked = regular_overnight_grid_supply(overload, aligned, config)
+        assert blocked.desired_charge_power_kw == 0.0
+        assert blocked.site_import_limit_exceeded

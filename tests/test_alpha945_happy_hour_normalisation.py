@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 from custom_components.kems.happy_hour_auto_join import (
     HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY,
     HappyHourCandidate,
@@ -145,8 +147,8 @@ def test_alpha945_release_identity_and_scope() -> None:
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert reason.startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "Alpha9.45" in reason
     assert "raw 6 reports 3 rewards rather than 6" in reason
     assert "two-one-hour-reward event-day limit" in reason

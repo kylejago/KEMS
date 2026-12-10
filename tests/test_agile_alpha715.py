@@ -73,7 +73,7 @@ def test_runtime_installs_alpha715_after_enhanced_backfill() -> None:
 def test_sensor_backed_diagnostics_card_is_valid_yaml() -> None:
     """Replacing the old Markdown block must preserve the dashboard YAML shape."""
     old = _string_constant(
-        INTEGRATION / "agile_alpha714_dashboard.py",
+        LEGACY_RUNTIME / "agile_alpha714_dashboard.py",
         "_BACKFILL_DIAGNOSTICS_CARD",
     )
     new = _string_constant(

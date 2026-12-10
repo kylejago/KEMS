@@ -6,6 +6,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_LABEL
+
 ROOT = Path(__file__).parents[1]
 SCRIPT = ROOT / "scripts" / "render_update_bundle.py"
 TEMPLATE = ROOT / "release" / "kems-bundle.template.json"
@@ -45,7 +47,7 @@ def test_release_bundle_renders_exact_coordinated_alpha9_targets() -> None:
     history = (ROOT / "docs/archived-release-notes-through-alpha9244.md").read_text(
         encoding="utf-8"
     )
-    assert reason.startswith("Alpha9.297:")
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "Alpha9 coordinated parity baseline" in history
     assert "hardware writes remain hard-blocked" in history
 

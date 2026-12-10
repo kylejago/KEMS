@@ -6,13 +6,14 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_shadow_outcome.py"
 SHADOW_RUNTIME = KEMS / "agile_shadow_command_runtime.py"
 OUTCOME_RUNTIME = KEMS / "agile_outcome_parity_runtime.py"
-HISTORICAL_SHADOW = KEMS / "agile_alpha723_shadow.py"
-HISTORICAL_OUTCOME = KEMS / "agile_alpha724_outcome.py"
+HISTORICAL_SHADOW = LEGACY_RUNTIME / "agile_alpha723_shadow.py"
+HISTORICAL_OUTCOME = LEGACY_RUNTIME / "agile_alpha724_outcome.py"
 PROOF_RUNTIME = KEMS / "agile_nonzero_export_proof_runtime.py"
 BOUNDED_RUNTIME = KEMS / "agile_bounded_partial_runtime.py"
 SOLAR_RUNTIME = KEMS / "agile_solar_headroom_runtime.py"

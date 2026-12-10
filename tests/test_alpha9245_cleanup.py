@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 
@@ -168,8 +170,8 @@ def test_active_release_note_is_compact_and_history_remains_auditable():
     bundle = json.loads((ROOT / "release/kems-bundle.template.json").read_text())
     current = bundle["maintenance"]["reason"]
     archive = (ROOT / "docs/archived-release-notes-through-alpha9244.md").read_text()
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert current.startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert current.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert len(current.encode("utf-8")) < 2000
     assert "alpha9.244 EV-aware 5 kW Force Charge cap" in current
     assert "15% deliberate export reserve, 10% household floor" in current

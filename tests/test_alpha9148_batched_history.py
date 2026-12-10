@@ -8,6 +8,8 @@ from copy import deepcopy
 from datetime import date
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 
@@ -162,8 +164,8 @@ def test_second_handoff_publication_retains_exact_change_gate() -> None:
 def test_alpha9148_manifest_and_safety_scope() -> None:
     manifest = json.loads((KEMS / "manifest.json").read_text())
     bundle = json.loads((ROOT / "release/kems-bundle.template.json").read_text())
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert bundle["maintenance"]["reason"].startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert bundle["maintenance"]["reason"].startswith(f"{CURRENT_RELEASE_LABEL}:")
     coordinator = (KEMS / "coordinator.py").read_text()
     assert "guard_paid_agile_physical_export(" in coordinator
     assert "self._foxess_control.async_update(" in coordinator

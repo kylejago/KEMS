@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from release_identity import CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -266,7 +267,7 @@ def test_alpha924_release_scope_remains_reporting_only() -> None:
     ).read_text(encoding="utf-8")
     source = POLICY_PARITY.read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     reason = bundle["maintenance"]["reason"].lower()
     assert "alpha9.24" in reason
     assert "flow parity" in reason

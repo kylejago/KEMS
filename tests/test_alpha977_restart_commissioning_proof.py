@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 from custom_components.kems.commissioning_restart_proof import restart_proof_matches
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,8 +114,8 @@ def test_alpha977_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert reason.startswith("Alpha9.297")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert reason.startswith(CURRENT_RELEASE_LABEL)
     assert "restart commissioning gap" in reason
     assert "WAIT" in reason
     assert "never converts FAIL to PASS" in reason

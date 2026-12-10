@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from kems_core.forecast_path_scheduler import allocate_forecast_path_exports
+from release_identity import CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 
@@ -159,7 +160,7 @@ def test_alpha913_version_and_release_scope() -> None:
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert bundle["maintenance"]["home_assistant_restart_required"] is True
     assert bundle["maintenance"]["reboot_required"] is False
     assert "forecast-aware" in bundle["maintenance"]["reason"].lower()

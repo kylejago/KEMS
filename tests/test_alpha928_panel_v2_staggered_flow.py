@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 PANEL = ROOT / "custom_components" / "kems" / "kems16x16.yaml"
 PANEL_HEALTH = ROOT / "custom_components" / "kems" / "panel.py"
@@ -47,7 +49,7 @@ def test_alpha928_versions_coordinate_core_and_panel2() -> None:
     panel_health = PANEL_HEALTH.read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"]).lower()
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert bundle["components"]["panel"]["version"] == "0.9.0-alpha9-panel.4"
     assert 'panel_config_version: "0.9.0-alpha9-panel.4"' in panel
     assert 'PANEL_CONFIG_VERSION = "0.9.0-alpha9-panel.4"' in panel_health

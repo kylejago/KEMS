@@ -6,8 +6,9 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
-PATCH = KEMS / "agile_alpha724_outcome.py"
+PATCH = LEGACY_RUNTIME / "agile_alpha724_outcome.py"
 LOADER = KEMS / "agile_smart_export_runtime.py"
 DOC = ROOT / "docs" / "agile-shadow-outcome-parity.md"
 

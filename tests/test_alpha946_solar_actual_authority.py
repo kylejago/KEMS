@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 SOURCE = KEMS / "alpha946_solar_actual.py"
@@ -52,7 +54,7 @@ def test_alpha946_installs_before_history_refresh_and_remains_reporting_only() -
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert "Alpha9.46" in reason
     assert "Solar Generation Today" in reason
     assert "telemetry gaps" in reason

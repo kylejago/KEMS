@@ -12,7 +12,7 @@ COMPAT = KEMS / "agile_alpha7_compat.py"
 FACADE = KEMS / "agile_price_publication.py"
 RUNTIME = KEMS / "agile_price_publication_runtime.py"
 DASHBOARD_RUNTIME = KEMS / "dashboard_price_publication_runtime.py"
-HISTORICAL_RUNTIME = KEMS / "agile_alpha741_partial_publication.py"
+HISTORICAL_RUNTIME = LEGACY_RUNTIME / "agile_alpha741_partial_publication.py"
 HISTORICAL_DASHBOARD = LEGACY_RUNTIME / "dashboard_alpha741_partial_publication.py"
 
 
