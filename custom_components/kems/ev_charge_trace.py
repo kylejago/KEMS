@@ -585,9 +585,11 @@ def _extra_slot_qualification_summary(records):
         source = row.get("whole_home_extra_source")
         key = (
             version if isinstance(version, str) else "unknown",
-            source
-            if source in ("octopus_intelligent_tariff", "kems_ohme_plan_fallback")
-            else "unknown",
+            (
+                source
+                if source in ("octopus_intelligent_tariff", "kems_ohme_plan_fallback")
+                else "unknown"
+            ),
         )
         group = groups.setdefault(
             key,
