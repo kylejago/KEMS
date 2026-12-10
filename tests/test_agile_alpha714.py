@@ -129,7 +129,9 @@ def test_runtime_installs_deadline_and_history_before_live_dashboard() -> None:
 
 def test_energy_dashboard_source_mapping_and_house_equation_are_explicit() -> None:
     """Energy fallback must cover grid, solar and battery flows."""
-    source = (LEGACY_RUNTIME / "agile_history_backfill_v2.py").read_text(encoding="utf-8")
+    source = (LEGACY_RUNTIME / "agile_history_backfill_v2.py").read_text(
+        encoding="utf-8"
+    )
     assert 'source.get("stat_energy_from")' in source
     assert 'source.get("stat_energy_to")' in source
     assert 'source.get("stat_soc")' in source
@@ -143,7 +145,9 @@ def test_energy_dashboard_source_mapping_and_house_equation_are_explicit() -> No
 
 def test_alpha714_dashboard_patch_keeps_yaml_shape_valid() -> None:
     """The new deadline/history cards must stay nested inside dashboard views."""
-    source = (LEGACY_RUNTIME / "agile_alpha714_dashboard.py").read_text(encoding="utf-8")
+    source = (LEGACY_RUNTIME / "agile_alpha714_dashboard.py").read_text(
+        encoding="utf-8"
+    )
     assert "10% battery target — cheap-window deadline" in source
     assert "Historical backfill diagnostics" in source
     assert "Replay coverage including today" in source

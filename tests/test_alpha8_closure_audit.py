@@ -230,3 +230,22 @@ def test_closure_audit_documentation_records_the_repaired_residuals() -> None:
     assert "5321a95a4954a47ba6eb8511c41f44c2aed8fdfd" in source
     assert "zero accidental residual historical dependencies" in source
     assert "real hardware writes remain blocked" in source
+
+
+def test_later_deadline_owner_imports_after_historical_module_identity_is_bound():
+    tree = _tree(KEMS / "agile_smart_export_runtime.py")
+    boundary = next(
+        node.lineno
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "install_alpha7_compatibility"
+    )
+    owner = next(
+        node.lineno
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "agile_deadline_integrity"
+    )
+    assert boundary < owner

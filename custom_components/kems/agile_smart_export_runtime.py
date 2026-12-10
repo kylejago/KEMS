@@ -8,7 +8,6 @@ not in additional version-named monkey-patch layers.
 from __future__ import annotations
 
 from .agile_alpha7_compat import install_alpha7_compatibility
-from .agile_deadline_integrity import install_deadline_integrity
 from .agile_shadow_charge_truth import install_shadow_charge_truth
 
 # Non-executable compatibility metadata for the historical Alpha7 regression
@@ -84,6 +83,11 @@ EfficientAgileSmartExportManager = RestartSocAnchorAgileSmartExportManager
 """
 
 _base = install_alpha7_compatibility()
+
+# The compatibility registry binds historical imports to the canonical
+# modules before any later owner captures those module objects.
+from .agile_deadline_integrity import install_deadline_integrity  # noqa: E402
+
 install_shadow_charge_truth()
 install_deadline_integrity()
 
