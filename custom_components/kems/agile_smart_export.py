@@ -180,8 +180,17 @@ class AgileSmartExportManager:
         summary = getattr(self, "_historical_batch_summary", None)
         for day, day_records in ordered_days:
             compare_args = (day_records, config, tariff, agile_soc, full_soc, None)
+            # A canonical summary-only cache miss has already checked the
+            # same full input digest. Do not immediately repeat that exact
+            # lookup for the full result. Unknown compatibility owners keep
+            # their original fallback; numerical replay still runs on a miss.
+            self._historical_summary_path = "not_attempted"
             result = summary(*compare_args, today=today) if callable(summary) else None
-            if result is None and callable(lookup):
+            if (
+                result is None
+                and callable(lookup)
+                and self._historical_summary_path != "canonical_cache_hit_only"
+            ):
                 result = lookup(*compare_args, today=today)
             if result is None:
                 result = self._compare_day(*compare_args)
