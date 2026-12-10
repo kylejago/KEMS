@@ -17,6 +17,7 @@ from kems_core import (
     Snapshot,
 )
 from kems_core.control_write_authority import assess_foxess_control_write_authority
+from release_identity import CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -243,7 +244,7 @@ def test_alpha960_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert "Alpha9.60 fixes no-paid-export cheap-period target authority" in reason
     assert "Full KEMS" in reason
     assert "solar-aware overnight target" in reason

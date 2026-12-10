@@ -24,6 +24,7 @@ from kems_core.no_export_cheap import (
     route_no_export_cheap,
     split_no_export_demand,
 )
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
 
 UK = ZoneInfo("Europe/London")
 OVERNIGHT = datetime(2026, 9, 26, 23, 45, tzinfo=UK)
@@ -721,8 +722,8 @@ def test_alpha969_release_identity_is_explicitly_shadow_only() -> None:
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
     reason = bundle["maintenance"]["reason"]
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert reason.startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "Alpha9.68 Control-mode cheap-period planner" in reason
     assert "No new KH7 output control" in reason
     assert bundle["components"]["property_web"]["version"] == "0.9.0-alpha9-web.0"

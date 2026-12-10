@@ -7,6 +7,7 @@ from pathlib import Path
 
 from kems_core import ControlState
 from kems_core.control_write_authority import assess_foxess_control_write_authority
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -123,8 +124,8 @@ def test_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert reason.startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "Alpha9.68 adds date-aware electricity tariff fallbacks" in reason
     assert "Self Use outside confirmed cheap periods" in reason
     assert "confirmed-cheap Force Charge" in reason

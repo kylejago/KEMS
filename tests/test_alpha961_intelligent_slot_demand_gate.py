@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 
 from tariff import TariffSettings, resolve_tariff
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 MANIFEST = KEMS / "manifest.json"
@@ -105,8 +107,8 @@ def test_alpha961_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert reason.startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "Alpha9.62 promotes the optional Grid import prevention bias" in reason
     assert "Alpha9.61 fixes Intelligent extra-slot confirmation" in reason
     assert "Grid-demand corroboration" in reason

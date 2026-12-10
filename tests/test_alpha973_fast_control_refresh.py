@@ -9,6 +9,7 @@ from kems_core import (
     critical_control_refresh_entity_ids,
     meaningful_control_state_transition,
 )
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,8 +55,8 @@ def test_alpha973_release_identity_and_scope() -> None:
     ).read_text(encoding="utf-8")
     reason = str(bundle["maintenance"]["reason"])
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert reason.startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "Alpha9.75 requires a physically verified FoxESS MinSOC readback" in reason
     assert (
         "Alpha9.73 removes the normal coordinator-poll delay from EV battery protection"
