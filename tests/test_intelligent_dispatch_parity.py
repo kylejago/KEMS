@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import runpy
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from kems_core.intelligent_dispatch_parity import (
-    compare_intelligent_and_ohme,
-    fixed_overnight_offpeak,
-)
+from kems_core.retired_intelligent_archive import retired_intelligent_archive_status
 
+ROOT = Path(__file__).parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
+_historical = runpy.run_path(str(LEGACY_RUNTIME / "intelligent_dispatch_parity.py"))
+compare_intelligent_and_ohme = _historical["compare_intelligent_and_ohme"]
+fixed_overnight_offpeak = _historical["fixed_overnight_offpeak"]
 LONDON = ZoneInfo("Europe/London")
 
 
@@ -93,8 +96,9 @@ def test_ohme_charge_plan_is_not_a_discount_authority() -> None:
 
 
 def test_comparison_is_not_wired_into_control() -> None:
-    root = Path(__file__).parents[1] / "custom_components" / "kems"
-    source = (root / "legacy_intelligent_parity_monitor.py").read_text(encoding="utf-8")
+    source = (LEGACY_RUNTIME / "legacy_intelligent_parity_monitor.py").read_text(
+        encoding="utf-8"
+    )
     assert "services.async_call(" not in source
     assert "async_apply_pending(" not in source
     assert "ControlEngine.plan" not in source
@@ -132,10 +136,36 @@ def test_unplugged_does_not_hide_conflicting_or_missing_evidence() -> None:
 def test_retired_parity_archive_does_not_poll_legacy_entities() -> None:
     root = Path(__file__).parents[1] / "custom_components" / "kems"
     source = (root / "ohme_charge_slot_observer.py").read_text(encoding="utf-8")
-    assert '"status": "retired_archive_only"' in source
-    assert "self._legacy_parity.restore_active_checkpoint(checkpoint)" in source
+    assert "retired_intelligent_archive_status(" in source
+    assert (
+        "self._legacy_archive_checkpoint = await self._parity_store.async_load()"
+        in source
+    )
+    assert "LegacyIntelligentParityMonitor" not in source
     assert "self._legacy_parity.observe(" not in source
     assert "self._parity_store.async_delay_save(" not in source
     assert "self._parity_store.async_save(" not in source
     assert 'self._hass.services.has_service("ohme", "list_charge_slots")' in source
     assert "self._hass.async_create_task(self._async_poll())" in source
+
+
+def test_archive_retains_only_valid_historical_counts():
+    checkpoint = {
+        "both_active": 22,
+        "legacy_only": 36,
+        "ohme_only": 4,
+        "unexpected": 100,
+    }
+    archive = retired_intelligent_archive_status(checkpoint)
+    assert archive["status"] == "retired_archive_only"
+    assert archive["retained_active_daytime_samples"] == 62
+    assert archive["retained_active_daytime_counts"] == {
+        "both_active": 22,
+        "legacy_only": 36,
+        "ohme_only": 4,
+    }
+    assert archive["counts"] == {}
+    assert archive["used_for_tariff_or_control"] is False
+    assert retired_intelligent_archive_status(
+        {"both_active": True, "legacy_only": -1, "ohme_only": 10_000_001}
+    )["retained_active_daytime_samples"] == 0

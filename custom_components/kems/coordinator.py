@@ -785,6 +785,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
 
         try:
             snapshot = self._collector.collect()
+            extra_slot_policy = None
             # One resolved cheap policy for fixed and qualified managed slots.
             # The optional legacy registry lookup and native plan never write
             # entities or grant hardware authority independently.
@@ -797,13 +798,14 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                     primary = registered_primary_dispatch(
                         er.async_get(self.hass), self.hass.states, snapshot.timestamp
                     )
+                    extra_slot_policy = observe_extra_slot_policy(
+                        self.hass, self.entities, self.entry.options, snapshot
+                    )
                     snapshot = resolve_whole_home_extra(
                         snapshot,
                         primary=primary,
                         plan=self._ohme_charge_plan.status,
-                        policy=observe_extra_slot_policy(
-                            self.hass, self.entities, self.entry.options, snapshot
-                        ),
+                        policy=extra_slot_policy,
                         history=self._history.records,
                     )
                 except Exception:
@@ -830,12 +832,12 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                     LOGGER.exception("Ohme outage pause could not be processed")
             # Capture mode and tariff evidence alongside the physical snapshot,
             # before the asynchronous control and reporting stages.
-            extra_slot_policy = None
             if snapshot.ev_charging is True:
                 try:
-                    extra_slot_policy = observe_extra_slot_policy(
-                        self.hass, self.entities, self.entry.options, snapshot
-                    )
+                    if extra_slot_policy is None:
+                        extra_slot_policy = observe_extra_slot_policy(
+                            self.hass, self.entities, self.entry.options, snapshot
+                        )
                     if self.settings.tariff.mode == "automatic":
                         # The supported managed extra tariff is whole-home.
                         # Unknown qualification is not an EV-only discount.
