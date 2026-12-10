@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
 KEMS = ROOT / "custom_components" / "kems"
 COMPAT = KEMS / "agile_alpha7_compat.py"
 MANIFEST = KEMS / "manifest.json"
@@ -146,6 +147,8 @@ def test_every_versioned_bridge_points_to_byte_identical_historical_runtime() ->
     assert bridges
     for legacy, (owner, runtime_module) in bridges.items():
         historical = KEMS / f"{legacy}.py"
+        if not historical.is_file():
+            historical = LEGACY_RUNTIME / f"{legacy}.py"
         runtime = KEMS / f"{runtime_module}.py"
         assert historical.is_file(), f"Missing historical evidence for {legacy}"
         assert (

@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
-LIVE = ROOT / "custom_components" / "kems" / "agile_smart_export_live.py"
+LEGACY_RUNTIME = ROOT / "tests" / "fixtures" / "legacy_runtime"
+LIVE = LEGACY_RUNTIME / "agile_smart_export_live.py"
 RUNTIME = ROOT / "custom_components" / "kems" / "agile_smart_export_runtime.py"
 
 
