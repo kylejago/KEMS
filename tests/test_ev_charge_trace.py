@@ -742,3 +742,53 @@ def test_overnight_exit_audit_retains_unplugged_physical_observations():
     assert (
         rows[1]["ev_cheap_charge_cap_audit"]["fresh_observed_battery_charge_kw"] == 0.0
     )
+
+
+def test_extra_slot_evidence_separates_release_and_source_from_regular_summary():
+    module, _ = _load_trace_module()
+    regular = _snapshot(connected=True, charging=True, cheap=True)
+    extra = replace(
+        regular,
+        intelligent_slot_confirmation="qualified_sampled_whole_home_cheap",
+        intelligent_slot_evidence={
+            "whole_home_extra_source": "octopus_intelligent_tariff"
+        },
+    )
+    plan = SimpleNamespace(
+        desired_min_soc_percent=100.0,
+        desired_total_discharge_power_kw=0.0,
+        desired_grid_export_allowed=False,
+        desired_charge_power_kw=7.0,
+    )
+    old = module.build_ev_trace_sample(extra, event="scan")
+    sample = module.build_ev_trace_sample(
+        extra,
+        event="scan",
+        planned_control=plan,
+        foxess_control={"observed_min_soc_on_grid": 100.0},
+        manifest_version_at_setup="test-release",
+    )
+    fallback = {**sample, "whole_home_extra_source": "kems_ohme_plan_fallback"}
+    standard = module.build_ev_trace_sample(
+        regular, event="scan", manifest_version_at_setup="test-release"
+    )
+    legacy = {
+        "timestamp": standard["timestamp"],
+        "off_peak": True,
+        "cheap_period_confirmed": True,
+    }
+    audit = module._extra_slot_qualification_summary(
+        [old, sample, fallback, standard, legacy]
+    )
+    assert len(audit["groups"]) == 3
+    assert sum(row["hold_intent_samples"] for row in audit["groups"]) == 2
+    assert (
+        sum(row["backend_observed_100_percent_samples"] for row in audit["groups"]) == 2
+    )
+    assert audit["continuous_grid_supply_verified"] is False
+    assert audit["hardware_write_authorised"] is False
+    summary = module._overnight_charge_summary(
+        [old, sample, fallback, standard, legacy]
+    )
+    assert summary["half_hours"][0]["samples"] == 2
+    assert summary["half_hours"][0]["legacy_unspecified_samples"] == 1

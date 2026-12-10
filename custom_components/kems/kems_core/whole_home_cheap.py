@@ -158,9 +158,10 @@ def registered_primary_dispatch(registry, states, now):
     ]
     if len(candidates) > 1:
         return {"state": True, "reason": "ambiguous_primary_sources"}
-    return primary_dispatch_observation(
+    result = primary_dispatch_observation(
         states.get(candidates[0]) if candidates else None, now
     )
+    return {**result, "registered_entity_id": candidates[0] if candidates else None}
 
 
 def _fallback_end(plan, now):
@@ -233,6 +234,8 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
         or "ev_power_kw" in snapshot.stale_fields
     ):
         reason = "fresh_smart_charge_and_savings_declaration_required"
+    elif policy.get("declared_extra_slot_tariff") != "whole_home":
+        reason = "whole_home_tariff_declaration_required"
     elif primary.get("state") is False:
         reason = "primary_off_veto"
     else:
@@ -259,6 +262,7 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
             "whole_home_extra_reason": reason,
             "primary_slot_state": primary.get("state"),
             "primary_slot_reason": primary.get("reason"),
+            "primary_slot_registered_entity_id": primary.get("registered_entity_id"),
             "sampled_smart_charge_allowance": allowance,
             "whole_home_rate_supplier_settled": False,
             "large_import_permitted": qualified,

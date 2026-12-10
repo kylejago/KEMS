@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
+from json import loads
 from math import isfinite
+from pathlib import Path
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -43,6 +45,35 @@ _READBACK_KEYS = (
 )
 
 
+def _manifest_version_at_setup() -> str | None:
+    """Read packaged identity once in the executor; not a live code checksum."""
+    try:
+        version = loads(Path(__file__).with_name("manifest.json").read_text("utf-8"))[
+            "version"
+        ]
+        return version if isinstance(version, str) else None
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _cheap_trace_scope(row):
+    """Separate normalized extra authority from the regular schedule.
+
+    Older compact rows lack provenance and must not be relabelled as proven
+    regular observations. Full historic extra rows retain their confirmation.
+    """
+    if row.get("cheap_period_confirmed") is not True or row.get("off_peak") is not True:
+        return "not_confirmed"
+    if (
+        row.get("intelligent_slot_confirmation") == "qualified_sampled_whole_home_cheap"
+        or row.get("cheap_trace_scope") == "intelligent_extra"
+    ):
+        return "intelligent_extra"
+    if row.get("cheap_trace_scope") == "regular":
+        return "regular"
+    return "legacy_unspecified"
+
+
 def build_ev_trace_sample(
     snapshot: Snapshot,
     *,
@@ -53,6 +84,7 @@ def build_ev_trace_sample(
     control_config: ControlConfig | None = None,
     extra_slot_policy: dict[str, Any] | None = None,
     reward_event_active: bool = False,
+    manifest_version_at_setup: str | None = None,
 ) -> dict[str, Any]:
     """Create one compact observation, with labelled *observed* readbacks."""
     command_shadow = command_shadow or {}
@@ -111,10 +143,27 @@ def build_ev_trace_sample(
             observed[0] if config.battery_power_positive_is_discharge else -observed[0]
         )
         observed_charge = max(-signed, 0.0)
+    evidence = snapshot.intelligent_slot_evidence or {}
+    extra = (
+        snapshot.intelligent_slot_confirmation == "qualified_sampled_whole_home_cheap"
+    )
     charging_audit = {
         "confirmed_cheap_ev_charging": confirmed_ev_cheap,
         "fresh_observed_battery_charge_kw": observed_charge,
         "desired_battery_charge_power_kw": charge_target,
+        "desired_min_soc_percent": getattr(
+            planned_control, "desired_min_soc_percent", None
+        ),
+        "desired_total_discharge_power_kw": getattr(
+            planned_control, "desired_total_discharge_power_kw", None
+        ),
+        "desired_grid_export_allowed": getattr(
+            planned_control, "desired_grid_export_allowed", None
+        ),
+        "desired_work_mode": getattr(planned_control, "desired_work_mode", None),
+        "operating_reason": getattr(planned_control, "operating_reason", None),
+        "backend_observed_min_soc_percent": control.get("observed_min_soc_on_grid"),
+        "backend_commands_permitted": control.get("commands_permitted"),
         "control_next_action": getattr(planned_control, "next_action", None),
         "control_blocked_reason": getattr(planned_control, "blocked_reason", None),
         "ev_grid_guard_status": getattr(planned_control, "ev_grid_guard_status", None),
@@ -145,6 +194,19 @@ def build_ev_trace_sample(
     return {
         "timestamp": snapshot.timestamp.isoformat(),
         "event": event,
+        "manifest_version_at_setup": manifest_version_at_setup,
+        "cheap_trace_scope": (
+            "intelligent_extra"
+            if extra
+            else (
+                "regular"
+                if snapshot.off_peak is True and snapshot.cheap_period_confirmed
+                else "not_confirmed"
+            )
+        ),
+        "whole_home_extra_source": evidence.get("whole_home_extra_source"),
+        "primary_slot_reason": evidence.get("primary_slot_reason"),
+        "reward_event_active": reward_event_active,
         "ev_connected": snapshot.ev_connected,
         "ev_charging": snapshot.ev_charging,
         "ev_power_kw": snapshot.ev_power_kw,
@@ -508,6 +570,75 @@ _COST_TOTAL_FIELDS = (
 )
 
 
+def _extra_slot_qualification_summary(records):
+    """Report bounded sample evidence, never declare physical qualification."""
+    groups = {}
+    for row in records:
+        if _cheap_trace_scope(row) != "intelligent_extra":
+            continue
+        if (
+            row.get("saving_session_active") is True
+            or row.get("reward_event_active") is True
+        ):
+            continue
+        version = row.get("manifest_version_at_setup")
+        source = row.get("whole_home_extra_source")
+        key = (
+            version if isinstance(version, str) else "unknown",
+            source
+            if source in ("octopus_intelligent_tariff", "kems_ohme_plan_fallback")
+            else "unknown",
+        )
+        group = groups.setdefault(
+            key,
+            {
+                "manifest_version_at_setup": key[0],
+                "source": key[1],
+                "samples": 0,
+                "zero_target_samples": 0,
+                "hold_intent_samples": 0,
+                "backend_observed_100_percent_samples": 0,
+                "reported_discharge_samples": 0,
+                "reduced_target_reasons": Counter(),
+            },
+        )
+        group["samples"] += 1
+        audit = row.get("ev_cheap_charge_cap_audit") or {}
+        if not isinstance(audit, dict):
+            continue
+        target = audit.get("desired_battery_charge_power_kw")
+        if _finite_number(target) and target <= 0.001:
+            group["zero_target_samples"] += 1
+            reason = audit.get("control_next_action") or audit.get(
+                "control_blocked_reason"
+            )
+            group["reduced_target_reasons"][str(reason or "not_recorded")] += 1
+        if (
+            audit.get("desired_min_soc_percent") == 100.0
+            and audit.get("desired_total_discharge_power_kw") == 0.0
+            and audit.get("desired_grid_export_allowed") is False
+        ):
+            group["hold_intent_samples"] += 1
+        if audit.get("backend_observed_min_soc_percent") == 100.0:
+            group["backend_observed_100_percent_samples"] += 1
+        if audit.get("battery_discharging_during_ev_charge") is True:
+            group["reported_discharge_samples"] += 1
+    return {
+        "groups": [
+            {**group, "reduced_target_reasons": dict(group["reduced_target_reasons"])}
+            for _, group in sorted(groups.items())
+        ],
+        "continuous_grid_supply_verified": False,
+        "supplier_settlement_verified": False,
+        "hardware_write_authorised": False,
+        "note": (
+            "Physical power is sampled before backend writes; observed MinSOC "
+            "is the backend's separate readback. Older records lack release "
+            "or source attribution. No continuous qualification inferred."
+        ),
+    }
+
+
 def _overnight_charge_summary(records):
     """Bounded sampled target/delivery evidence, not integrated energy."""
     slots = defaultdict(list)
@@ -515,6 +646,7 @@ def _overnight_charge_summary(records):
         if (
             row.get("off_peak") is not True
             or row.get("cheap_period_confirmed") is not True
+            or _cheap_trace_scope(row) == "intelligent_extra"
         ):
             continue
         try:
@@ -556,6 +688,15 @@ def _overnight_charge_summary(records):
             {
                 "slot": slot,
                 "samples": len(rows),
+                "legacy_unspecified_samples": sum(
+                    _cheap_trace_scope(row) == "legacy_unspecified" for row in rows
+                ),
+                "manifest_version_counts": dict(
+                    Counter(
+                        str(row.get("manifest_version_at_setup") or "unknown")
+                        for row in rows
+                    )
+                ),
                 "ev_charging_samples": sum(
                     row.get("ev_charging") is True for row in rows
                 ),
@@ -785,6 +926,8 @@ class EVChargeTraceRecorder:
     """Keep prelude, charging and stop samples without changing hardware."""
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._hass = hass
+        self._manifest_version_at_setup: str | None = None
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}.{STORAGE_NAMESPACE}.ev_trace"
         )
@@ -875,6 +1018,15 @@ class EVChargeTraceRecorder:
                 self._overnight_records or self._records
             ),
             "overnight_independent_sample_count": len(self._overnight_records),
+            "extra_slot_physical_qualification": _extra_slot_qualification_summary(
+                list(
+                    {
+                        row["timestamp"]: row
+                        for row in (*self._overnight_records, *self._records)
+                        if isinstance(row.get("timestamp"), str)
+                    }.values()
+                )
+            ),
             "ev_cheap_charge_cap_summary": {
                 "status": (
                     "not_yet_observed"
@@ -942,6 +1094,9 @@ class EVChargeTraceRecorder:
 
     async def async_load(self) -> None:
         """Recover retained evidence across Home Assistant restart."""
+        executor = getattr(self._hass, "async_add_executor_job", None)
+        if callable(executor):
+            self._manifest_version_at_setup = await executor(_manifest_version_at_setup)
         data = await self._store.async_load() or {}
         self._cost_buckets = _restore_cost_buckets(
             data.get("extra_slot_cost_buckets"), now=datetime.now(UTC)
@@ -1026,6 +1181,7 @@ class EVChargeTraceRecorder:
             control_config=control_config,
             extra_slot_policy=extra_slot_policy,
             reward_event_active=reward_event_active,
+            manifest_version_at_setup=self._manifest_version_at_setup,
         )
         cost_changed = False
         if self._cost_previous is not None:
@@ -1086,6 +1242,13 @@ class EVChargeTraceRecorder:
                     key: sample[key]
                     for key in (
                         "timestamp",
+                        "manifest_version_at_setup",
+                        "cheap_trace_scope",
+                        "whole_home_extra_source",
+                        "primary_slot_reason",
+                        "reward_event_active",
+                        "intelligent_slot_confirmation",
+                        "saving_session_active",
                         "off_peak",
                         "cheap_period_confirmed",
                         "ev_charging",

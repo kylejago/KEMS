@@ -47,6 +47,7 @@ def _history():
 def _policy(**kw):
     return {
         "prioritise_savings_declared": True,
+        "declared_extra_slot_tariff": "whole_home",
         "input_fresh": True,
         "observed_charge_mode": "Smart Charge",
         "observed_charger_status": "charging",
@@ -185,3 +186,17 @@ def test_registry_primary_is_observable_without_an_active_ev():
     assert registered_primary_dispatch(registry, states, NOW)["reason"] == (
         "ambiguous_primary_sources"
     )
+
+
+def test_extra_whole_home_charge_requires_explicit_whole_home_declaration():
+    for primary in (_primary(), {"state": None}):
+        for treatment in (None, "unconfirmed", "ev_only"):
+            result = _resolve(
+                primary=primary, policy=_policy(declared_extra_slot_tariff=treatment)
+            )
+            assert result.off_peak is False
+            assert not result.cheap_period_confirmed
+            assert result.intelligent_slot_confirmation == (
+                "whole_home_tariff_declaration_required"
+            )
+            assert result.current_import_rate == 35.8828
