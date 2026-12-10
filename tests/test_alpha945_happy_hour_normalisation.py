@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 from custom_components.kems.happy_hour_auto_join import (
     HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY,
     HappyHourCandidate,
@@ -13,7 +15,6 @@ from custom_components.kems.happy_hour_auto_join import (
     _weekend_happy_hour_count,
     discover_available_happy_hours,
 )
-from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
 
 
 class _States:

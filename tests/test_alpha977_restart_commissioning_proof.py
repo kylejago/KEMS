@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from custom_components.kems.commissioning_restart_proof import restart_proof_matches
 from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
+from custom_components.kems.commissioning_restart_proof import restart_proof_matches
 
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
