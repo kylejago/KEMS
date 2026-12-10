@@ -252,7 +252,13 @@ def paid_export_stage_ct_conflict(
     )
 
 
-def assess_foxess_ac_ct_transition(previous: Any, current: Any) -> dict[str, Any]:
+def assess_foxess_ac_ct_transition(
+    previous: Any,
+    current: Any,
+    *,
+    previous_check: dict[str, Any] | None = None,
+    current_check: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Compare adjacent valid KH register cohorts without asserting CT fault.
 
     Only a formerly consistent grid-export reading followed by a contradictory,
@@ -280,8 +286,18 @@ def assess_foxess_ac_ct_transition(previous: Any, current: Any) -> dict[str, Any
     seconds = (current_at - prior_at).total_seconds()
     if not 0.0 < seconds <= 100.0:
         return result
-    prior = assess_foxess_ac_side_sample(previous)
-    now = assess_foxess_ac_side_sample(current)
+    # The rolling diagnostic owner has already assessed the same observations.
+    # Reuse those results within this synchronous read-only pass only.
+    prior = (
+        previous_check
+        if previous_check is not None
+        else assess_foxess_ac_side_sample(previous)
+    )
+    now = (
+        current_check
+        if current_check is not None
+        else assess_foxess_ac_side_sample(current)
+    )
     if prior["status"] not in ("ac_cross_check_pass", "ac_load_mismatch"):
         return result
     if now["status"] != "ac_load_mismatch":

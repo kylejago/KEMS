@@ -1,7 +1,7 @@
 ## 0.9.0-alpha9.299
 
 - Optimise historical comparison fingerprint serialization with a complete Snapshot field vector. Every settled-day lookup still hashes all nested values, configuration, tariffs, carried SOC and reward inputs; prior digests migrate only after exact verification.
-- Avoid redundant canonical summary-miss lookup before replay. Live and tomorrow planning, tariff authority, reward budgets, physical writer ordering and all electrical limits remain unchanged.
+- Avoid redundant canonical summary-miss lookup before replay. Reuse exact AC correlation results for adjacent diagnostic transitions and report distinct coherent Force Discharge register pairs without treating the command as an independent AC limit. Live and tomorrow planning, tariff authority, reward budgets, physical writer ordering and all electrical limits remain unchanged.
 
 ## 0.9.0-alpha9.298
 
