@@ -11,6 +11,7 @@ from pathlib import Path
 from kems_core.settlement_publication_coalescing import (
     coalesce_identical_settlement_publications,
 )
+from release_identity import CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -198,7 +199,7 @@ def test_alpha919_release_scope_is_recorder_only() -> None:
     ).read_text(encoding="utf-8")
     hygiene = HYGIENE.read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     assert "runtime" in bundle["maintenance"]["reason"].lower()
     assert "recorder" in bundle["maintenance"]["reason"].lower()
     assert "forecast_path_scheduler" not in hygiene

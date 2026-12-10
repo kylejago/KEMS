@@ -9,6 +9,8 @@ import types
 from datetime import UTC, datetime
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 HYGIENE = KEMS / "recorder_hygiene.py"
@@ -217,7 +219,7 @@ def test_alpha920_release_scope_is_recorder_only() -> None:
     ).read_text(encoding="utf-8")
     hygiene = HYGIENE.read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     reason = bundle["maintenance"]["reason"].lower()
     assert "shadowvalidationrecorder" in reason
     assert "recorder" in reason

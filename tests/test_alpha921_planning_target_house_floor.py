@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from release_identity import CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 INTEGRATION = ROOT / "custom_components" / "kems"
@@ -256,7 +257,7 @@ def test_alpha923_release_scope_is_projection_only() -> None:
     ).read_text(encoding="utf-8")
     source = (INTEGRATION / "agile_flow_reserve_policy.py").read_text(encoding="utf-8")
 
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     reason = bundle["maintenance"]["reason"].lower()
     assert "export-floor correction" in reason
     assert "15% planning/export target" in reason

@@ -7,6 +7,8 @@ from datetime import date
 from pathlib import Path
 from runpy import run_path
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 CACHE = run_path(str(KEMS / "kems_core" / "agile_historical_replay_cache.py"))
@@ -184,8 +186,8 @@ def test_alpha9153_version_and_no_auto_install() -> None:
         Path(__file__).resolve().parents[1]
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert bundle["maintenance"]["reason"].startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert bundle["maintenance"]["reason"].startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert bundle["components"]["panel"]["version"] == "0.9.0-alpha9-panel.4"
     assert (
         "no changes to chronological soc carry"

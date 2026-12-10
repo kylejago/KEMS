@@ -6,6 +6,8 @@ import ast
 import json
 from pathlib import Path
 
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
+
 KEMS = Path(__file__).parents[1] / "custom_components" / "kems"
 ROOT = KEMS.parents[1]
 
@@ -81,9 +83,9 @@ def test_hotfix_release_explains_reversion_and_preserves_safety() -> None:
         Path(__file__).resolve().parents[1]
         / "docs/archived-release-notes-through-alpha9244.md"
     ).read_text(encoding="utf-8")
-    assert manifest["version"] == "0.9.0-alpha9.297"
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
     reason = bundle["maintenance"]["reason"]
-    assert reason.startswith("Alpha9.297:")
+    assert reason.startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert "Alpha9.158" in reason
     assert "7 kW" in reason
     assert "10%" in reason

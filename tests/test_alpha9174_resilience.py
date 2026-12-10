@@ -10,6 +10,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).parents[1] / "custom_components" / "kems"
 FORECAST = ROOT / "forecasting.py"
 UPDATER = ROOT / "update_orchestrator_reliable.py"
@@ -154,4 +156,4 @@ def test_github_metadata_retry_is_bounded_and_http_failures_remain_strict() -> N
 
 def test_release_candidate_identity() -> None:
     manifest = (ROOT / "manifest.json").read_text(encoding="utf-8")
-    assert '"version": "0.9.0-alpha9.297"' in manifest
+    assert f'"version": "{CURRENT_RELEASE_VERSION}"' in manifest

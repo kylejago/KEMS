@@ -8,6 +8,8 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+from release_identity import CURRENT_RELEASE_VERSION
+
 ROOT = Path(__file__).resolve().parents[1]
 KEMS_ROOT = ROOT / "custom_components" / "kems"
 PACKAGE = "kems_alpha9173_test"
@@ -179,4 +181,4 @@ def test_dashboard_and_bill_views_use_shared_effective_cost_without_repricing() 
     assert "live.get('total_energy_effective_cost_pence')" in presentation
     assert "happy_hour_accounting_audit" in diagnostics
     assert "sensor.kems_happy_hour_estimated_import_credit_today')" not in dash
-    assert "0.9.0-alpha9.297" in (KEMS_ROOT / "manifest.json").read_text()
+    assert CURRENT_RELEASE_VERSION in (KEMS_ROOT / "manifest.json").read_text()

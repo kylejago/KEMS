@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from kems_core.cheap_grid_policy import native_poll_observation
+from release_identity import CURRENT_RELEASE_LABEL, CURRENT_RELEASE_VERSION
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -332,6 +333,6 @@ def test_dashboard_and_diagnostics_never_confuse_twin_with_physical_flow() -> No
 def test_release_identity_and_unchanged_hardware_versions() -> None:
     manifest = json.loads((KEMS / "manifest.json").read_text())
     bundle = json.loads((ROOT / "release" / "kems-bundle.template.json").read_text())
-    assert manifest["version"] == "0.9.0-alpha9.297"
-    assert bundle["maintenance"]["reason"].startswith("Alpha9.297:")
+    assert manifest["version"] == CURRENT_RELEASE_VERSION
+    assert bundle["maintenance"]["reason"].startswith(f"{CURRENT_RELEASE_LABEL}:")
     assert bundle["components"]["panel"]["version"] == "0.9.0-alpha9-panel.4"
