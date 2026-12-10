@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.300
+
+- Require declared whole-home tariff treatment for independently qualified Intelligent additional cheap periods; explicit EV-only or unconfirmed treatment cannot authorise whole-home charging. Preserve primary veto, fallback and sampled allowance.
+- Attribute new cheap-slot evidence to the manifest at setup, selected source, final control intent and backend MinSOC observation. Separate known additional slots from overnight summaries and label legacy unclassified records. No physical qualification, settlement or hardware authority inferred from reporting.
+
 ## 0.9.0-alpha9.299
 
 - Optimise historical comparison fingerprint serialization with a complete Snapshot field vector. Every settled-day lookup still hashes all nested values, configuration, tariffs, carried SOC and reward inputs; prior digests migrate only after exact verification.
