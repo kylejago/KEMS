@@ -610,7 +610,9 @@ def regular_overnight_grid_supply(
     charge = shared_cheap_charge_kw(
         snapshot,
         requested_kw=(
-            0.0 if hold_only or battery_full else max(control.desired_charge_power_kw, 0.0)
+            0.0
+            if hold_only or battery_full
+            else max(control.desired_charge_power_kw, 0.0)
         ),
         max_charge_kw=max(config.max_charge_kw, 0.0),
         site_limit_kw=limit,

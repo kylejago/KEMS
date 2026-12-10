@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.298
+
+- Preserve resolved whole-home cheap control in the paid Agile planner, including qualified Intelligent extra slots and full-battery grid hold. Share conservative physical charge authority with independently verified Happy Hour rewards; retain separate reward budget and all safety gates.
+- Bound active-EV timestamp skew with coherent inverter readings and full additional EV reserve; reject noncoherent delayed-idle evidence.
+- Relocate 16 identical historical implementations to frozen regression fixtures, retain canonical runtime aliases in the required import order, and retire the unused live Intelligent parity monitor while preserving historical counts. Reuse the per-scan Ohme observation.
+- No electrical limits, normal tariff reserves, commissioning gates, updater installation window, or external component versions changed. Live commissioning evidence remains required.
+
 ## 0.9.0-alpha9.297
 
 - Avoid false overnight Force Charge interruptions caused by independent HA report timestamps: reuse a matching bounded native KH7 acquisition across grid, house and battery readings, with a full additional EV ramp reserve.
