@@ -892,12 +892,17 @@ def verified_live_happy_hour_charge_kw(
     soc_age = physical_source_age(snapshot, "battery_soc")
     house_age = physical_source_age(snapshot, "house_load_kw")
     ev_age = _number(getattr(snapshot, "ev_power_age_seconds", None))
+    site_limit = _number(getattr(control_config, "site_import_limit_kw", None))
+    higher_profile = site_limit is not None and site_limit > 14.5
+    # The shared higher-capacity physical policy proves coherent native
+    # power and reserves a full EV ramp for bounded delayed unplugged zero.
+    # Keep the old preconditions on the legacy capacity profile.
     if (
         house_age is None
         or house_age > 180.0
         or house_age < 0.0
         or ev_age is None
-        or not 0.0 <= ev_age <= 60.0
+        or not 0.0 <= ev_age <= (90.0 if higher_profile else 60.0)
         or getattr(snapshot, "ev_connected", None) is None
         or "house_load_kw" in (getattr(snapshot, "stale_fields", ()) or ())
         or "ev_power_kw" in (getattr(snapshot, "stale_fields", ()) or ())
@@ -907,7 +912,6 @@ def verified_live_happy_hour_charge_kw(
     capacity = _number(getattr(simulation_config, "battery_capacity_kwh", None))
     max_charge = _number(getattr(control_config, "max_charge_kw", None))
     inverter = _number(getattr(control_config, "inverter_limit_kw", None))
-    site_limit = _number(getattr(control_config, "site_import_limit_kw", None))
     house = _number(getattr(snapshot, "house_load_kw", None))
     ev = _number(getattr(snapshot, "ev_power_kw", None))
     grid = _number(getattr(snapshot, "grid_import_kw", None))
@@ -1013,7 +1017,11 @@ def verified_live_happy_hour_charge_kw(
         requested_kw=max_charge,
         max_charge_kw=min(max_charge, inverter),
         site_limit_kw=site_limit,
-        non_charge_demand_kw=max(base_grid_demand, measured_non_charge),
+        non_charge_demand_kw=(
+            measured_non_charge
+            if higher_profile
+            else max(base_grid_demand, measured_non_charge)
+        ),
         observed_grid_kw=grid,
         ev_active=ev > 0.25,
         reserve_kw=0.5,
@@ -1024,6 +1032,7 @@ def verified_live_happy_hour_charge_kw(
         positive_is_discharge=bool(
             getattr(simulation_config, "battery_power_positive_is_discharge", True)
         ),
+        verified_reward_hour=True,
     )
     # Reserve the remaining non-controllable demand without counting on
     # unobserved solar generation. The next scan re-evaluates the independent

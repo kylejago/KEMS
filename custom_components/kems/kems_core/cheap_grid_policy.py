@@ -148,6 +148,7 @@ def qualified_dynamic_ev_charge_kw(
     reserve_kw: float,
     positive_is_discharge: bool,
     regular_overnight: bool = False,
+    verified_reward_hour: bool = False,
     reason_out: dict[str, str] | None = None,
 ) -> float | None:
     """Candidate charge ceiling for an explicitly approved higher-capacity site.
@@ -193,12 +194,20 @@ def qualified_dynamic_ev_charge_kw(
     stale = set(getattr(snapshot, "stale_fields", ()) or ())
     if any(value is None or value < 0.0 for value in (grid, house, ev)):
         return reject("missing_or_invalid_power")
-    regular_overnight = bool(
-        regular_overnight
-        and getattr(snapshot, "off_peak", None) is True
-        and getattr(snapshot, "cheap_period_confirmed", False)
-        and not getattr(snapshot, "saving_session_active", False)
-        and "off_peak" not in getattr(snapshot, "tariff_stale_fields", ())
+    # Reward-hour qualification is supplied only by the caller's
+    # independent joined-event ledger gate. It does not change tariff state
+    # or grant any hardware authority here.
+    whole_bus_cheap = bool(
+        not getattr(snapshot, "saving_session_active", False)
+        and (
+            verified_reward_hour is True
+            or (
+                regular_overnight
+                and getattr(snapshot, "off_peak", None) is True
+                and getattr(snapshot, "cheap_period_confirmed", False)
+                and "off_peak" not in getattr(snapshot, "tariff_stale_fields", ())
+            )
+        )
     )
     # A complete, matching native acquisition is stronger evidence than
     # comparing unrelated HA change/report timestamps. Use one coherent
@@ -206,7 +215,7 @@ def qualified_dynamic_ev_charge_kw(
     # separately refreshed timestamps. Keep the existing native 60-second
     # witness bound and reserve a full additional EV ramp when using it.
     native_coherent = False
-    if regular_overnight:
+    if whole_bus_cheap:
         native_grid = native_poll_observation(snapshot, "grid_import_kw")
         native_house = native_poll_observation(snapshot, "house_load_kw")
         native_battery = native_poll_observation(snapshot, "battery_power_kw")
@@ -236,7 +245,7 @@ def qualified_dynamic_ev_charge_kw(
     # for its old zero reading. Never relax the physical CT, house or
     # battery freshness checks, or accept unavailable/contradictory EV data.
     delayed_idle_ev = bool(
-        regular_overnight
+        whole_bus_cheap
         and connected is False
         and charging is False
         and ev <= 0.05
@@ -272,7 +281,7 @@ def qualified_dynamic_ev_charge_kw(
     # prospective draw; a confirmed disconnected EV has no current draw.
     # Require tight alignment of all three inverter observations instead.
     idle_coherent_inverter = bool(
-        regular_overnight
+        whole_bus_cheap
         and (connected is True or connected is False)
         and charging is False
         and ev <= 0.05
@@ -285,7 +294,7 @@ def qualified_dynamic_ev_charge_kw(
         > 15.0
     )
     conservative_active_skew = bool(
-        regular_overnight
+        whole_bus_cheap
         and connected is True
         and charging is True
         and report_skew
@@ -308,7 +317,7 @@ def qualified_dynamic_ev_charge_kw(
         if ev > house + 0.05:
             return reject("ev_exceeds_reported_house_load")
         measured_load = house
-    elif membership is False or ev <= 0.05 or regular_overnight:
+    elif membership is False or ev <= 0.05 or whole_bus_cheap:
         # Unknown membership is never treated as included. The worst-case
         # load includes both meters, even if this double-counts the EV.
         measured_load = house + ev
@@ -368,6 +377,7 @@ def shared_cheap_charge_kw(
     approved_ev_max_kw: float = 0.0,
     positive_is_discharge: bool = True,
     regular_overnight: bool = False,
+    verified_reward_hour: bool = False,
     reason_out: dict[str, str] | None = None,
 ) -> float:
     """Keep the legacy ceiling unless a higher-capacity profile is approved.
@@ -398,6 +408,7 @@ def shared_cheap_charge_kw(
             reserve_kw=reserve_kw,
             positive_is_discharge=positive_is_discharge,
             regular_overnight=regular_overnight,
+            verified_reward_hour=verified_reward_hour,
             reason_out=reason_out,
         )
         return candidate if candidate is not None else 0.0
