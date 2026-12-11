@@ -241,8 +241,15 @@ def test_alpha848_is_reporting_only_and_preserves_alpha847_owner() -> None:
 
 def test_shared_slot_timestamp_parser_preserves_offsets_and_invalid_values():
     flow, _ = _load_modules()
-    parser = flow.agile.parse_slot_timestamp
-    cache = flow.agile._parse_short_slot_timestamp
+    from kems_core.slot_timestamps import (
+        _parse_short_slot_timestamp,
+        parse_slot_timestamp,
+    )
+
+    parser = parse_slot_timestamp
+    cache = _parse_short_slot_timestamp
+    # Import identity can differ in standalone tests; exercise the same
+    # source implementation and the actual flow wrapper separately.
     cache.cache_clear()
     values = (
         "2026-10-25T01:30:00+01:00",
@@ -252,6 +259,7 @@ def test_shared_slot_timestamp_parser_preserves_offsets_and_invalid_values():
     )
     for value in values:
         expected = datetime.fromisoformat(value)
+        assert parser(value) == expected
         assert parser(value) == expected
         assert parser(value).tzinfo == expected.tzinfo
         assert flow._dt(value) == (

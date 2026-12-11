@@ -6,7 +6,7 @@ import contextlib
 import math
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
-from functools import lru_cache, partial
+from functools import partial
 from time import perf_counter, thread_time
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -25,6 +25,7 @@ from .kems_core import (
     Snapshot,
     SolarForecastState,
 )
+from .kems_core.slot_timestamps import parse_slot_timestamp
 from .tariff import TariffSettings
 
 REGION = "L"
@@ -2019,19 +2020,6 @@ def _api_dt(value: datetime) -> str:
     return (
         value.astimezone(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     )
-
-
-@lru_cache(maxsize=2048)
-def _parse_short_slot_timestamp(value: str) -> datetime:
-    """Reuse only immutable timestamp parsing, never planning or safety state."""
-    return datetime.fromisoformat(value)
-
-
-def parse_slot_timestamp(value: str) -> datetime:
-    """Keep naive timestamps naive; callers retain their existing UTC policy."""
-    if len(value) <= 80:
-        return _parse_short_slot_timestamp(value)
-    return datetime.fromisoformat(value)
 
 
 def _dt(value: Any) -> datetime:

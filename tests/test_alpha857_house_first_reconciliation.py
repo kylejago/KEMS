@@ -11,6 +11,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from kems_core.slot_timestamps import parse_slot_timestamp
 
 ROOT = Path(__file__).parents[1]
 FLOW = ROOT / "custom_components" / "kems" / "agile_flow_presentation.py"
@@ -41,6 +42,7 @@ def _projection_function(*, cheap: bool = False):
         _next_cheap=lambda now, _tariff: now + timedelta(hours=12),
     )
     namespace: dict[str, Any] = {
+        "parse_slot_timestamp": parse_slot_timestamp,
         "Any": Any,
         "UTC": UTC,
         "datetime": datetime,

@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from kems_core.slot_timestamps import parse_slot_timestamp
 
 ROOT = Path(__file__).parents[1]
 KEMS = ROOT / "custom_components" / "kems"
@@ -40,6 +41,7 @@ def _base_helpers() -> dict[str, Any]:
         if isinstance(node, ast.FunctionDef) and node.name in {"_number", "_dt"}
     ]
     namespace: dict[str, Any] = {
+        "parse_slot_timestamp": parse_slot_timestamp,
         "Any": Any,
         "UTC": UTC,
         "datetime": datetime,
