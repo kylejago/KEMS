@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.301
+
+- Keep regular overnight exit observations distinct from qualified Intelligent extra periods and reward-event overlaps. Preserve EV connection, charging, power, meter membership and source age in the bounded compact trace; classify legacy missing provenance as unknown rather than unplugged.
+- Reuse only bounded exact ISO slot timestamp parsing across Agile replay, rolling allocation and flow presentation. Retain naive/aware conversion behavior, all planner passes, current physical checks and financial replay inputs. No changes to charge/discharge policy, hardware settings, reward ownership or historical settlement.
+
 ## 0.9.0-alpha9.300
 
 - Require declared whole-home tariff treatment for independently qualified Intelligent additional cheap periods; explicit EV-only or unconfirmed treatment cannot authorise whole-home charging. Preserve primary veto, fallback and sampled allowance.

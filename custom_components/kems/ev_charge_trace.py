@@ -1274,8 +1274,8 @@ class EVChargeTraceRecorder:
                 >= timedelta(seconds=MIN_INTERVAL_SECONDS)
             )
         )
+        sample["capture_scope"] = capture_scope or "outside_regular_capture"
         if overnight_due:
-            sample["capture_scope"] = capture_scope
             # Separate compact records avoid evicting extra-slot financial
             # evidence from the bounded EV-specific trace.
             self._overnight_records.append(
