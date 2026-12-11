@@ -792,3 +792,73 @@ def test_extra_slot_evidence_separates_release_and_source_from_regular_summary()
     )
     assert summary["half_hours"][0]["samples"] == 2
     assert summary["half_hours"][0]["legacy_unspecified_samples"] == 1
+
+
+def test_extra_slot_does_not_extend_regular_exit_capture_after_restart():
+    module, _ = _load_trace_module()
+    recorder = module.EVChargeTraceRecorder(object(), "separate-extra-exit")
+
+    async def exercise():
+        await recorder.async_load()
+        await recorder.async_record(_snapshot(0, cheap=True))
+        await recorder.async_record(_snapshot(1, cheap=False))
+        extra = replace(
+            _snapshot(100, connected=True, charging=True, cheap=True),
+            intelligent_slot_confirmation="qualified_sampled_whole_home_cheap",
+        )
+        await recorder.async_record(extra)
+        await recorder.async_save()
+        recovered = module.EVChargeTraceRecorder(object(), "separate-extra-exit")
+        await recovered.async_load()
+        await recovered.async_record(_snapshot(101, cheap=False))
+        return recovered.state
+
+    state = asyncio.run(exercise())
+    assert state["overnight_independent_sample_count"] == 3
+    assert len(state["regular_overnight_charge_summary"]["post_window_samples"]) == 1
+    assert state["extra_slot_physical_qualification"]["groups"][0]["samples"] == 1
+
+
+def test_regular_summary_preserves_connection_and_excludes_reward_overlap():
+    module, _ = _load_trace_module()
+    recorder = module.EVChargeTraceRecorder(object(), "connection-scope")
+
+    async def exercise():
+        await recorder.async_load()
+        await recorder.async_record(_snapshot(0, cheap=True))
+        await recorder.async_record(_snapshot(1, connected=True, cheap=True))
+        await recorder.async_record(
+            _snapshot(2, connected=True, charging=True, cheap=True)
+        )
+        await recorder.async_record(_snapshot(3, cheap=True), reward_event_active=True)
+        await recorder.async_save()
+        recovered = module.EVChargeTraceRecorder(object(), "connection-scope")
+        await recovered.async_load()
+        return recovered.state
+
+    state = asyncio.run(exercise())
+    row = state["regular_overnight_charge_summary"]["half_hours"][0]
+    assert row["samples"] == 3
+    assert row["ev_connection_scope_counts"] == {
+        "disconnected_idle": 1,
+        "connected_idle": 1,
+        "connected_charging": 1,
+    }
+    assert state["overnight_independent_sample_count"] == 3
+
+
+def test_legacy_unknown_or_reward_rows_cannot_rearm_regular_exit():
+    module, _ = _load_trace_module()
+    at = NOW.isoformat()
+    for row in (
+        {"timestamp": at, "off_peak": True, "cheap_period_confirmed": True},
+        {
+            "timestamp": at,
+            "off_peak": True,
+            "cheap_period_confirmed": True,
+            "cheap_trace_scope": "regular",
+            "reward_event_active": True,
+        },
+    ):
+        assert module._regular_capture_anchor([row], NOW) is None
+        assert module._ev_connection_scope(row) == "unknown_or_conflicting"

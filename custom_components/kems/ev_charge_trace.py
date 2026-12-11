@@ -641,6 +641,42 @@ def _extra_slot_qualification_summary(records):
     }
 
 
+def _regular_capture_anchor(records, now):
+    """Find a known regular observation, not an extra slot or reward event."""
+    for row in reversed(records):
+        if (
+            _cheap_trace_scope(row) != "regular"
+            or row.get("saving_session_active") is True
+            or row.get("reward_event_active") is True
+        ):
+            continue
+        try:
+            at = datetime.fromisoformat(row["timestamp"])
+            if at.utcoffset() is None:
+                continue
+            elapsed = now.astimezone(UTC) - at.astimezone(UTC)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if timedelta(0) <= elapsed <= timedelta(minutes=90):
+            return at
+        # Older records cannot extend the current regular exit window.
+        if elapsed > timedelta(minutes=90):
+            break
+    return None
+
+
+def _ev_connection_scope(row):
+    connected = row.get("ev_connected")
+    charging = row.get("ev_charging")
+    if connected is True and charging is True:
+        return "connected_charging"
+    if connected is True and charging is False:
+        return "connected_idle"
+    if connected is False and charging is False:
+        return "disconnected_idle"
+    return "unknown_or_conflicting"
+
+
 def _overnight_charge_summary(records):
     """Bounded sampled target/delivery evidence, not integrated energy."""
     slots = defaultdict(list)
@@ -649,6 +685,8 @@ def _overnight_charge_summary(records):
             row.get("off_peak") is not True
             or row.get("cheap_period_confirmed") is not True
             or _cheap_trace_scope(row) == "intelligent_extra"
+            or row.get("saving_session_active") is True
+            or row.get("reward_event_active") is True
         ):
             continue
         try:
@@ -702,6 +740,9 @@ def _overnight_charge_summary(records):
                 "ev_charging_samples": sum(
                     row.get("ev_charging") is True for row in rows
                 ),
+                "ev_connection_scope_counts": dict(
+                    Counter(_ev_connection_scope(row) for row in rows)
+                ),
                 "target_samples": len(targets),
                 "zero_target_samples": sum(v <= 0.001 for v in targets),
                 "reduced_target_action_counts": dict(reasons),
@@ -724,7 +765,14 @@ def _overnight_charge_summary(records):
             for row in records
             if row.get("off_peak") is False
             and row.get("cheap_period_confirmed") is False
+            and row.get("capture_scope") in (None, "regular_exit")
+            and row.get("saving_session_active") is not True
+            and row.get("reward_event_active") is not True
         ][-90:],
+        "legacy_exit_scope_note": (
+            "Older exit rows have no capture scope and are retained as "
+            "unattributed historical observations."
+        ),
         "continuous_energy_verified": False,
         "reporting_only": True,
     }
@@ -1206,29 +1254,19 @@ class EVChargeTraceRecorder:
         # Retain the first 90 minutes after regular off-peak as well,
         # independent of EV connection. Never extend the anchor using
         # a post-window observation.
-        last_regular = next(
-            (
-                row
-                for row in reversed(self._overnight_records)
-                if row.get("off_peak") is True
-                and row.get("cheap_period_confirmed") is True
-            ),
-            None,
-        )
-        post_regular = bool(
-            snapshot.off_peak is False
-            and not snapshot.cheap_period_confirmed
-            and last_regular
-            and timedelta(0)
-            <= now - datetime.fromisoformat(last_regular["timestamp"])
-            <= timedelta(minutes=90)
-        )
+        scope = _cheap_trace_scope(sample)
+        capture_scope = None
+        if not snapshot.saving_session_active and not reward_event_active:
+            if scope in ("regular", "intelligent_extra"):
+                capture_scope = scope
+            elif (
+                snapshot.off_peak is False
+                and not snapshot.cheap_period_confirmed
+                and _regular_capture_anchor(self._overnight_records, now) is not None
+            ):
+                capture_scope = "regular_exit"
         overnight_due = bool(
-            (
-                (snapshot.off_peak is True and snapshot.cheap_period_confirmed)
-                or post_regular
-            )
-            and not snapshot.saving_session_active
+            capture_scope is not None
             and (
                 not self._overnight_records
                 or now
@@ -1236,6 +1274,7 @@ class EVChargeTraceRecorder:
                 >= timedelta(seconds=MIN_INTERVAL_SECONDS)
             )
         )
+        sample["capture_scope"] = capture_scope or "outside_regular_capture"
         if overnight_due:
             # Separate compact records avoid evicting extra-slot financial
             # evidence from the bounded EV-specific trace.
@@ -1253,7 +1292,12 @@ class EVChargeTraceRecorder:
                         "saving_session_active",
                         "off_peak",
                         "cheap_period_confirmed",
+                        "capture_scope",
+                        "ev_connected",
                         "ev_charging",
+                        "ev_power_kw",
+                        "ev_power_age_seconds",
+                        "ev_load_in_house_load",
                         "battery_soc",
                         "grid_import_kw",
                         "solar_power_kw",

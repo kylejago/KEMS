@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from kems_core.slot_timestamps import parse_slot_timestamp
+
 ROOT = Path(__file__).resolve().parents[1]
 KEMS = ROOT / "custom_components" / "kems"
 EVIDENCE = KEMS / "agile_decision_evidence.py"
@@ -35,6 +37,7 @@ def _load_functions(path: Path, names: set[str], constants: set[str] | None = No
         if isinstance(node, ast.FunctionDef) and node.name in names:
             body.append(node)
     namespace = {
+        "parse_slot_timestamp": parse_slot_timestamp,
         "Any": Any,
         "UTC": UTC,
         "datetime": datetime,

@@ -27,6 +27,7 @@ from .kems_core import (
     SolarForecastState,
 )
 from .kems_core.slot_flow import build_slot_flow
+from .kems_core.slot_timestamps import parse_slot_timestamp
 from .tariff import TariffSettings
 
 _EPSILON = 1e-6
@@ -49,7 +50,7 @@ def _dt(value: Any) -> datetime | None:
         parsed = value
     else:
         try:
-            parsed = datetime.fromisoformat(str(value))
+            return parse_slot_timestamp(str(value), assume_utc=True)
         except (TypeError, ValueError):
             return None
     if parsed.tzinfo is None:

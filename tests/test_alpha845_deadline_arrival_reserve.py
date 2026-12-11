@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from kems_core.slot_timestamps import parse_slot_timestamp
 from kems_core.tomorrow_soc_handoff import (
     project_tomorrow_midnight_soc,
     reconcile_precheap_projection,
@@ -199,6 +200,7 @@ def _rolling_plan_function():
             return datetime(2026, 8, 28, 22, 30, tzinfo=UTC)
 
     namespace: dict[str, Any] = {
+        "parse_slot_timestamp": parse_slot_timestamp,
         "Any": Any,
         "UTC": UTC,
         "datetime": datetime,

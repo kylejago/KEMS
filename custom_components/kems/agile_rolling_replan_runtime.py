@@ -23,6 +23,7 @@ from .agile_physical_planning import (
     physical_planning_soc,
 )
 from .kems_core import SimulationConfig
+from .kems_core.slot_timestamps import parse_slot_timestamp
 from .tariff import TariffSettings
 
 SAFETY_HEADROOM_MINUTES = 30
@@ -52,7 +53,7 @@ def _datetime(value: Any) -> datetime | None:
     if value is None:
         return None
     try:
-        return datetime.fromisoformat(str(value)).astimezone(UTC)
+        return parse_slot_timestamp(str(value))
     except ValueError:
         return None
 

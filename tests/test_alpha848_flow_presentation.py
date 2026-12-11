@@ -237,3 +237,37 @@ def test_alpha848_is_reporting_only_and_preserves_alpha847_owner() -> None:
     assert "async_call(" not in module
     assert 'hardware_writes": "blocked' in module
     assert "providers.foxess" not in module
+
+
+def test_shared_slot_timestamp_parser_preserves_offsets_and_invalid_values():
+    flow, _ = _load_modules()
+    from kems_core.slot_timestamps import (
+        _parse_short_slot_timestamp,
+        parse_slot_timestamp,
+    )
+
+    parser = parse_slot_timestamp
+    cache = _parse_short_slot_timestamp
+    # Import identity can differ in standalone tests; exercise the same
+    # source implementation and the actual flow wrapper separately.
+    cache.cache_clear()
+    values = (
+        "2026-10-25T01:30:00+01:00",
+        "2026-10-25T01:30:00+00:00",
+        "2026-12-11T18:00:00Z",
+        "2026-12-11T18:00:00",
+    )
+    for value in values:
+        expected = datetime.fromisoformat(value)
+        normalized = (
+            expected if expected.tzinfo else expected.replace(tzinfo=UTC)
+        ).astimezone(UTC)
+        assert parser(value, assume_utc=True) == normalized
+        assert parser(value, assume_utc=True).tzinfo is UTC
+        assert parser(value) == expected.astimezone(UTC)
+        assert flow._dt(value) == normalized
+    assert cache.cache_info().hits >= len(values)
+    assert cache.cache_info().maxsize == 2048
+    assert flow._dt("invalid") is None
+    assert flow._dt(None) is None
+    assert flow._dt(values[0]) != flow._dt(values[1])
