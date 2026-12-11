@@ -830,9 +830,7 @@ def test_regular_summary_preserves_connection_and_excludes_reward_overlap():
         await recorder.async_record(
             _snapshot(2, connected=True, charging=True, cheap=True)
         )
-        await recorder.async_record(
-            _snapshot(3, cheap=True), reward_event_active=True
-        )
+        await recorder.async_record(_snapshot(3, cheap=True), reward_event_active=True)
         await recorder.async_save()
         recovered = module.EVChargeTraceRecorder(object(), "connection-scope")
         await recovered.async_load()
