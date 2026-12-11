@@ -2023,12 +2023,9 @@ def _api_dt(value: datetime) -> str:
 
 
 def _dt(value: Any) -> datetime:
-    parsed = (
-        value
-        if isinstance(value, datetime)
-        else parse_slot_timestamp(str(value).replace("Z", "+00:00"))
-    )
-    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC)
+    return parse_slot_timestamp(str(value).replace("Z", "+00:00"), assume_utc=True)
 
 
 def _maybe_dt(value: Any) -> datetime | None:

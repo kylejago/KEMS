@@ -53,7 +53,7 @@ def _datetime(value: Any) -> datetime | None:
     if value is None:
         return None
     try:
-        return parse_slot_timestamp(str(value)).astimezone(UTC)
+        return parse_slot_timestamp(str(value))
     except ValueError:
         return None
 

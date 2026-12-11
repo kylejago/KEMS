@@ -259,12 +259,13 @@ def test_shared_slot_timestamp_parser_preserves_offsets_and_invalid_values():
     )
     for value in values:
         expected = datetime.fromisoformat(value)
-        assert parser(value) == expected
-        assert parser(value) == expected
-        assert parser(value).tzinfo == expected.tzinfo
-        assert flow._dt(value) == (
+        normalized = (
             expected if expected.tzinfo else expected.replace(tzinfo=UTC)
         ).astimezone(UTC)
+        assert parser(value, assume_utc=True) == normalized
+        assert parser(value, assume_utc=True).tzinfo is UTC
+        assert parser(value) == expected.astimezone(UTC)
+        assert flow._dt(value) == normalized
     assert cache.cache_info().hits >= len(values)
     assert cache.cache_info().maxsize == 2048
     assert flow._dt("invalid") is None

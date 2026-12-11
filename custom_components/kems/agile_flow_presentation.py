@@ -50,7 +50,7 @@ def _dt(value: Any) -> datetime | None:
         parsed = value
     else:
         try:
-            parsed = parse_slot_timestamp(str(value))
+            return parse_slot_timestamp(str(value), assume_utc=True)
         except (TypeError, ValueError):
             return None
     if parsed.tzinfo is None:
