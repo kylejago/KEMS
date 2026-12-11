@@ -237,3 +237,28 @@ def test_alpha848_is_reporting_only_and_preserves_alpha847_owner() -> None:
     assert "async_call(" not in module
     assert 'hardware_writes": "blocked' in module
     assert "providers.foxess" not in module
+
+
+def test_shared_slot_timestamp_parser_preserves_offsets_and_invalid_values():
+    flow, _ = _load_modules()
+    parser = flow.agile.parse_slot_timestamp
+    cache = flow.agile._parse_short_slot_timestamp
+    cache.cache_clear()
+    values = (
+        "2026-10-25T01:30:00+01:00",
+        "2026-10-25T01:30:00+00:00",
+        "2026-12-11T18:00:00Z",
+        "2026-12-11T18:00:00",
+    )
+    for value in values:
+        expected = datetime.fromisoformat(value)
+        assert parser(value) == expected
+        assert parser(value).tzinfo == expected.tzinfo
+        assert flow._dt(value) == (
+            expected if expected.tzinfo else expected.replace(tzinfo=UTC)
+        ).astimezone(UTC)
+    assert cache.cache_info().hits >= len(values)
+    assert cache.cache_info().maxsize == 2048
+    assert flow._dt("invalid") is None
+    assert flow._dt(None) is None
+    assert flow._dt(values[0]) != flow._dt(values[1])

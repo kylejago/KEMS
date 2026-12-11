@@ -52,7 +52,7 @@ def _datetime(value: Any) -> datetime | None:
     if value is None:
         return None
     try:
-        return datetime.fromisoformat(str(value)).astimezone(UTC)
+        return agile.parse_slot_timestamp(str(value)).astimezone(UTC)
     except ValueError:
         return None
 

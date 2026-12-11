@@ -49,7 +49,7 @@ def _dt(value: Any) -> datetime | None:
         parsed = value
     else:
         try:
-            parsed = datetime.fromisoformat(str(value))
+            parsed = agile.parse_slot_timestamp(str(value))
         except (TypeError, ValueError):
             return None
     if parsed.tzinfo is None:

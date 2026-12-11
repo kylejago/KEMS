@@ -6,7 +6,7 @@ import contextlib
 import math
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
-from functools import partial
+from functools import lru_cache, partial
 from time import perf_counter, thread_time
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -2021,11 +2021,24 @@ def _api_dt(value: datetime) -> str:
     )
 
 
+@lru_cache(maxsize=2048)
+def _parse_short_slot_timestamp(value: str) -> datetime:
+    """Reuse only immutable timestamp parsing, never planning or safety state."""
+    return datetime.fromisoformat(value)
+
+
+def parse_slot_timestamp(value: str) -> datetime:
+    """Keep naive timestamps naive; callers retain their existing UTC policy."""
+    if len(value) <= 80:
+        return _parse_short_slot_timestamp(value)
+    return datetime.fromisoformat(value)
+
+
 def _dt(value: Any) -> datetime:
     parsed = (
         value
         if isinstance(value, datetime)
-        else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        else parse_slot_timestamp(str(value).replace("Z", "+00:00"))
     )
     return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
 
