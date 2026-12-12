@@ -163,6 +163,9 @@ def test_controller_rechecks_price_after_await_and_never_calls_supplier(monkeypa
         ),
     )
     hass, states, provider = _fixture(balance=5)
+    for row in states[0].attributes["available_events"]:
+        row["start"] = row["start"].isoformat()
+        row["end"] = row["end"].isoformat()
     hass.services = SimpleNamespace(
         has_service=lambda *args: True, async_call=AsyncMock()
     )
