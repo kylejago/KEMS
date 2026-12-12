@@ -111,9 +111,7 @@ def test_conflicting_and_unavailable_modern_balances_fail_closed():
 def test_balance_and_events_cannot_be_borrowed_from_another_account():
     hass, states, data = _fixture()
     states[1].entity_id = TOKEN.replace("a_test", "a_other")
-    hass.data["octopus_energy"]["A-OTHER"] = hass.data["octopus_energy"].pop(
-        "A-TEST"
-    )
+    hass.data["octopus_energy"]["A-OTHER"] = hass.data["octopus_energy"].pop("A-TEST")
     assert _discover(hass)[1]["weekend_happy_hours_tokens"] is None
     assert data.token_balance == 5
 
@@ -121,9 +119,10 @@ def test_balance_and_events_cannot_be_borrowed_from_another_account():
 def test_pair_reoptimises_for_value_per_token_not_stale_preference():
     hass, _, _ = _fixture(balance=8, costs=(2, 2, 6))
     candidates, _ = _discover(hass)
-    assert _choose(
-        candidates, 8, [100, 100, 150], preferred_codes=["E2", "E1"]
-    ) == ["E0", "E1"]
+    assert _choose(candidates, 8, [100, 100, 150], preferred_codes=["E2", "E1"]) == [
+        "E0",
+        "E1",
+    ]
     assert _choose(candidates, 2, [100, 110, 150]) == ["E1"]
 
 
