@@ -140,7 +140,7 @@ def _number(value: Any) -> float | None:
         return None
     try:
         output = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return output if math.isfinite(output) else None
 
@@ -283,6 +283,14 @@ def _octopus_token_evidence(
     domain = getattr(hass, "data", {}).get("octopus_energy", {})
     data = None
     if isinstance(domain, Mapping):
+        # Preserve the existing single-provider-account booking boundary.
+        provider_accounts = [
+            value
+            for value in domain.values()
+            if isinstance(value, Mapping) and "POWER_UP_DOWN_COORDINATOR" in value
+        ]
+        if len(provider_accounts) > 1:
+            return None, "ambiguous_coordinator_account", None
         accounts = [
             value
             for key, value in domain.items()
@@ -313,8 +321,14 @@ def _octopus_token_evidence(
         balance, basis = old, "legacy_coordinator_raw_tokens"
     if balance is None:
         return None, "token_balance_unavailable", raw
+    if hasattr(data, "token_balance") and modern is None:
+        return None, "token_balance_unavailable", raw
     if raw is not None and balance != raw:
         return None, "token_balance_conflict", raw
+    if public and legacy and "token_balance" in _state_attributes(legacy[0]):
+        legacy_balance = _token_count(_state_attributes(legacy[0])["token_balance"])
+        if legacy_balance is not None and balance != legacy_balance:
+            return None, "token_balance_conflict", raw
     return balance, basis, raw
 
 
@@ -441,7 +455,9 @@ def discover_available_happy_hours(
             if token_balance is not None
             else "no_authoritative_octopus_token_balance"
         ),
-        "weekend_happy_hours_booking_eligibility": "explicit_token_budget_and_supplier_join",
+        "weekend_happy_hours_booking_eligibility": (
+            "explicit_token_budget_and_supplier_join"
+        ),
         "service_target_available": bool(source_entity),
     }
 
@@ -1407,7 +1423,9 @@ class HappyHourAutoJoinController:
             scored=scored,
             target_count=target_count,
             preferred_codes=preferred if isinstance(preferred, list) else None,
-            token_budget=int(tokens) if discovery.get("token_cost_required") else None,
+            token_budget=(
+                int(tokens) if discovery.get("token_cost_required") else None
+            ),
         )
         if not choices:
             if not day_booked:
@@ -1442,7 +1460,11 @@ class HappyHourAutoJoinController:
                 "recommended_event_codes": choices,
                 "recommended_token_cost": chosen.token_cost,
                 "recommended_total_token_cost": (
-                    sum(item.token_cost or 0 for item in day_candidates if item.code in choices)
+                    sum(
+                        item.token_cost or 0
+                        for item in day_candidates
+                        if item.code in choices
+                    )
                     if discovery.get("token_cost_required")
                     else None
                 ),
@@ -1502,6 +1524,25 @@ class HappyHourAutoJoinController:
             self.state = state
             return
 
+        last_attempt = _iso_or_none(self._persisted.get("last_attempt_at"))
+        if (
+            self._persisted.get("last_attempt_event_code") == chosen.code
+            and last_attempt is not None
+            and now - last_attempt < HAPPY_HOUR_JOIN_RETRY_COOLDOWN
+        ):
+            state["status"] = "join_retry_cooldown"
+            state["last_attempt_at"] = last_attempt.isoformat()
+            self.state = state
+            return
+
+        self._persisted.update(
+            {
+                "last_attempt_event_code": chosen.code,
+                "last_attempt_at": now.isoformat(),
+                "preferred_event_codes": choices,
+            }
+        )
+        await self._async_save()
         if discovery.get("token_cost_required"):
             # Re-read immediately before the external write. A previous pair
             # recommendation is never authority to spend the second token cost.
@@ -1528,25 +1569,6 @@ class HappyHourAutoJoinController:
                 self.state = state
                 return
 
-        last_attempt = _iso_or_none(self._persisted.get("last_attempt_at"))
-        if (
-            self._persisted.get("last_attempt_event_code") == chosen.code
-            and last_attempt is not None
-            and now - last_attempt < HAPPY_HOUR_JOIN_RETRY_COOLDOWN
-        ):
-            state["status"] = "join_retry_cooldown"
-            state["last_attempt_at"] = last_attempt.isoformat()
-            self.state = state
-            return
-
-        self._persisted.update(
-            {
-                "last_attempt_event_code": chosen.code,
-                "last_attempt_at": now.isoformat(),
-                "preferred_event_codes": choices,
-            }
-        )
-        await self._async_save()
         state["status"] = "joining"
         state["external_join_authority"] = True
         self.state = state
