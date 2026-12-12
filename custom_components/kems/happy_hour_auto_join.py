@@ -260,7 +260,29 @@ def _octopus_token_evidence(
     An unavailable or conflicting modern source must not silently fall back
     to the deprecated hours count or an unrelated account's balance.
     """
-    if not source_entity or not source_entity.endswith(_POWER_UP_SUFFIX):
+    if not source_entity:
+        # Preserve read-only legacy coordinator discovery without inventing a
+        # join-service target; ambiguous public event entities still veto.
+        if _public_power_up_sources(hass):
+            return None, "ambiguous_power_up_account", None
+        domain = getattr(hass, "data", {}).get("octopus_energy", {})
+        accounts = (
+            [
+                str(key)
+                for key, value in domain.items()
+                if isinstance(value, Mapping) and "POWER_UP_DOWN_COORDINATOR" in value
+            ]
+            if isinstance(domain, Mapping)
+            else []
+        )
+        if len(accounts) != 1:
+            return None, "ambiguous_power_up_account", None
+        source_entity = (
+            "event.octopus_energy_"
+            + accounts[0].lower().replace("-", "_")
+            + _POWER_UP_SUFFIX
+        )
+    if not source_entity.endswith(_POWER_UP_SUFFIX):
         return None, "ambiguous_power_up_account", None
     prefix = source_entity.removeprefix("event.").removesuffix(_POWER_UP_SUFFIX)
     account = prefix.removeprefix("octopus_energy_").lower().replace("_", "")
@@ -404,7 +426,7 @@ def discover_available_happy_hours(
     token_balance, token_basis, coordinator_raw_count = _octopus_token_evidence(
         hass, source_entity
     )
-    if not raw:
+    if source != "public_event_entity":
         domain_data = getattr(hass, "data", {}).get("octopus_energy", {})
         coordinator_matches = []
         if isinstance(domain_data, Mapping):
