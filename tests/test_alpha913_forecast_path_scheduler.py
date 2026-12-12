@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import runpy
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from random import Random
 
 import pytest
 from kems_core.forecast_path_scheduler import allocate_forecast_path_exports
@@ -165,3 +168,55 @@ def test_alpha913_version_and_release_scope() -> None:
     assert bundle["maintenance"]["reboot_required"] is False
     assert "forecast-aware" in bundle["maintenance"]["reason"].lower()
     assert "hardware writes" in bundle["maintenance"]["reason"].lower()
+
+
+def test_trial_replay_exact_parity_with_alpha9301() -> None:
+    """Compare every field, not just rounded export or headline feasibility."""
+    original = runpy.run_path(
+        str(ROOT / "tests/fixtures/legacy_runtime/forecast_path_alpha9301.py")
+    )["allocate_forecast_path_exports"]
+    rng = Random(9302)
+    start = datetime(2026, 12, 12, 9, 33, tzinfo=UTC)
+    for index in range(24):
+        count = 3 + index % 7
+        slots = [
+            _slot(start + timedelta(minutes=30 * i), rng.uniform(-5, 40))
+            for i in range(count)
+        ]
+        segments = [
+            {
+                **segment,
+                "house_kw": rng.choice([0.0, 0.4, 1.7, 5.0]),
+            }
+            for i in range(count)
+            for segment in _half_hour_segments(
+                start + timedelta(minutes=30 * i),
+                solar_kw=rng.choice([0.0, 0.3, 3.0, 8.0]),
+                battery_kw=rng.choice([0.0, 3.5, 7.0]),
+            )
+        ]
+        kwargs = dict(
+            slots=slots,
+            capacity_segments=segments,
+            now=start + timedelta(seconds=index * 17),
+            deadline=start + timedelta(minutes=30 * count),
+            battery_capacity_kwh=rng.choice([10.0, 49.28]),
+            soc_percent=rng.choice([10.0, 16.0, 55.0, 100.0]),
+            target_soc_percent=10.0,
+            deliberate_export_floor_soc_percent=15.0,
+            charge_efficiency=rng.choice([0.95, 1.0]),
+            discharge_efficiency=rng.choice([0.95, 1.0]),
+            max_charge_kw=7.0,
+            house_kw=1.0,
+            export_limit_kw=7.0,
+            minimum_export_rate_pence=6.6,
+            safety_headroom_kwh=3.5,
+            excluded_windows=(
+                ((start + timedelta(minutes=30), start + timedelta(hours=1)),)
+                if index % 3 == 0
+                else ()
+            ),
+        )
+        assert asdict(allocate_forecast_path_exports(**kwargs)) == asdict(
+            original(**kwargs)
+        )

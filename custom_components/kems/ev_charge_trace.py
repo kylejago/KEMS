@@ -706,6 +706,7 @@ def _overnight_charge_summary(records):
         targets = []
         observed = []
         socs = []
+        soc_sample_times = []
         reasons = Counter()
         for row in rows:
             audit = row.get("ev_cheap_charge_cap_audit") or {}
@@ -724,6 +725,7 @@ def _overnight_charge_summary(records):
                 observed.append(delivered)
             if _finite_number(row.get("battery_soc")):
                 socs.append(row["battery_soc"])
+                soc_sample_times.append(row["timestamp"])
         result.append(
             {
                 "slot": slot,
@@ -755,6 +757,12 @@ def _overnight_charge_summary(records):
                 ),
                 "first_observed_soc_percent": socs[0] if socs else None,
                 "last_observed_soc_percent": socs[-1] if socs else None,
+                "first_soc_sample_at": (
+                    soc_sample_times[0] if soc_sample_times else None
+                ),
+                "last_soc_sample_at": (
+                    soc_sample_times[-1] if soc_sample_times else None
+                ),
             }
         )
     return {
