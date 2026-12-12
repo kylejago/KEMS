@@ -114,6 +114,9 @@ def test_balance_and_events_cannot_be_borrowed_from_another_account():
     hass.data["octopus_energy"]["A-OTHER"] = hass.data["octopus_energy"].pop("A-TEST")
     assert _discover(hass)[1]["weekend_happy_hours_tokens"] is None
     assert data.token_balance == 5
+    states[1].entity_id = TOKEN
+    assert _discover(hass)[1]["token_balance_source"] == "coordinator_account_mismatch"
+    assert _discover(hass)[1]["weekend_happy_hours_tokens"] is None
 
 
 def test_pair_reoptimises_for_value_per_token_not_stale_preference():
