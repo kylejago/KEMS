@@ -28,6 +28,67 @@ def _timestamp(value: Any) -> datetime | None:
         return None
 
 
+def _delivery_evidence(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarise observed power without turning sample means into energy."""
+    total = sum(row["samples"] for row in rows)
+    slots = []
+    for row in rows:
+        slot = {"slot": row["slot"], "samples": row["samples"]}
+        for count_key, mean_key in (
+            ("target_samples", "mean_target_kw"),
+            ("fresh_delivery_samples", "mean_observed_charge_kw"),
+        ):
+            count = row.get(count_key)
+            mean = _number(row.get(mean_key))
+            valid = (
+                type(count) is int
+                and 0 <= count <= row["samples"]
+                and (count == 0 or (mean is not None and mean >= 0))
+            )
+            slot[count_key] = count if valid else None
+            slot[mean_key] = mean if valid and count else None
+        slots.append(slot)
+
+    result: dict[str, Any] = {
+        "scope": "independent_sample_weighted_power_not_energy",
+        "samples": total,
+        "half_hours": slots,
+        "paired_sample_comparison_verified": False,
+        "continuous_energy_verified": False,
+        "capacity_or_efficiency_change_authorised": False,
+        "hardware_write_authorised": False,
+    }
+    for prefix, count_key, mean_key in (
+        ("target", "target_samples", "mean_target_kw"),
+        ("delivery", "fresh_delivery_samples", "mean_observed_charge_kw"),
+    ):
+        counts_known = all(slot[count_key] is not None for slot in slots)
+        count = sum(slot[count_key] for slot in slots) if counts_known else None
+        result[f"{prefix}_samples"] = count
+        result[f"{prefix}_missing_samples"] = (
+            total - count if count is not None else None
+        )
+        result[f"{prefix}_sample_weighted_mean_kw"] = (
+            round(
+                sum(
+                    slot[count_key] * slot[mean_key]
+                    for slot in slots
+                    if slot[count_key]
+                )
+                / count,
+                3,
+            )
+            if count
+            else None
+        )
+    result["note"] = (
+        "Weighted by sample counts, not elapsed time; the target and delivery "
+        "cohorts need not be paired. Rounded half-hour means are not a meter "
+        "or a capacity/efficiency estimate."
+    )
+    return result
+
+
 def overnight_recharge_model_review(
     summary: dict[str, Any],
     *,
@@ -143,6 +204,7 @@ def overnight_recharge_model_review(
             "last_soc_sample_at": last_at.isoformat(),
             "manifest_version_at_setup": next(iter(versions)),
             "samples": sum(connections.values()),
+            "sampled_power_delivery": _delivery_evidence(rows),
             "ev_connection_scope_counts": dict(connections),
             "configured_capacity_kwh": capacity,
             "configured_charge_kw": power,
