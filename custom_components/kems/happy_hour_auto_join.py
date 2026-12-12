@@ -321,6 +321,8 @@ def _octopus_token_evidence(
         ]
         if len(accounts) > 1:
             return None, "ambiguous_coordinator_account", None
+        if provider_accounts and not accounts:
+            return None, "coordinator_account_mismatch", None
         if accounts:
             coordinator = accounts[0].get("POWER_UP_DOWN_COORDINATOR")
             data = getattr(coordinator, "data", None)
