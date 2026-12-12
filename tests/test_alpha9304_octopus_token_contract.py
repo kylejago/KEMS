@@ -1,7 +1,9 @@
 """Versioned provider-contract fixtures; no Octopus account writes."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -140,3 +142,70 @@ def test_new_sensor_can_be_used_without_private_provider_data():
     hass.data = {}
     assert _discover(hass)[1]["token_balance_source"] == "public_token_sensor"
     assert _discover(hass)[1]["weekend_happy_hours_tokens"] == 5
+
+
+def test_controller_rechecks_price_after_await_and_never_calls_supplier(monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz or UTC)
+
+    monkeypatch.setattr(hh, "datetime", Clock)
+    monkeypatch.setattr(hh, "discover_octopus_rates", lambda hass: ([], []))
+    monkeypatch.setattr(hh, "day_rate_coverage", lambda rates, day: 1.0)
+    monkeypatch.setattr(
+        hh,
+        "score_candidate",
+        lambda candidate, **kwargs: SimpleNamespace(
+            candidate=candidate,
+            net_benefit_pence=100,
+            to_dict=lambda: {"token_cost": candidate.token_cost},
+        ),
+    )
+    hass, states, provider = _fixture(balance=5)
+    hass.services = SimpleNamespace(
+        has_service=lambda *args: True, async_call=AsyncMock()
+    )
+    control = SimpleNamespace(
+        operating_mode="control",
+        commissioned=True,
+        control_enabled=True,
+        emergency_stop=False,
+    )
+    simulation = SimpleNamespace(
+        export_rate_pence=0.0,
+        battery_capacity_kwh=49.28,
+        battery_reserve_percent=15.0,
+        max_charge_kw=7.0,
+        max_discharge_kw=7.0,
+        export_limit_kw=7.0,
+        charge_efficiency=0.95,
+        discharge_efficiency=0.95,
+    )
+    controller = hh.HappyHourAutoJoinController.__new__(hh.HappyHourAutoJoinController)
+    controller.hass = hass
+    controller.entry = SimpleNamespace(
+        options={"happy_hour_auto_join_enabled": True, "battery_installed": True}
+    )
+    controller.coordinator = SimpleNamespace(
+        settings=SimpleNamespace(control=control, simulation=simulation)
+    )
+    controller._persisted = {}
+    controller.state = {}
+    controller.async_load = AsyncMock()
+
+    async def save():
+        # Upstream refresh arrives while KEMS persists its attempt ledger.
+        states[1].state = "1"
+        provider.token_balance = 1
+
+    controller._async_save = save
+    asyncio.run(
+        controller.async_update(
+            SimpleNamespace(
+                snapshot=SimpleNamespace(battery_soc=91.0), forecast_plan=None
+            )
+        )
+    )
+    assert controller.state["status"] == "token_budget_or_event_changed"
+    hass.services.async_call.assert_not_awaited()
