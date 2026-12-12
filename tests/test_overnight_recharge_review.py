@@ -79,3 +79,54 @@ def test_model_comparison_withholds_incomplete_or_unattributed_windows():
     assert _review(summary, charge_efficiency=1.1)["status"] == (
         "invalid_or_unsupported_configured_model"
     )
+
+
+def test_delivery_counts_and_means_are_independent_not_energy():
+    summary = _summary()
+    for row in summary["half_hours"]:
+        row.update(
+            target_samples=28,
+            mean_target_kw=7.0,
+            fresh_delivery_samples=28,
+            mean_observed_charge_kw=6.0,
+        )
+    summary["half_hours"][-1].update(
+        fresh_delivery_samples=14, mean_observed_charge_kw=2.0
+    )
+    original = deepcopy(summary)
+    delivery = _review(summary)["sampled_power_delivery"]
+    assert summary == original
+    assert delivery["target_samples"] == 336
+    assert delivery["delivery_samples"] == 322
+    assert delivery["delivery_missing_samples"] == 14
+    assert delivery["target_sample_weighted_mean_kw"] == 7.0
+    assert delivery["delivery_sample_weighted_mean_kw"] == 5.826
+    assert delivery["half_hours"][-1]["mean_observed_charge_kw"] == 2.0
+    assert delivery["paired_sample_comparison_verified"] is False
+    assert delivery["continuous_energy_verified"] is False
+    assert delivery["capacity_or_efficiency_change_authorised"] is False
+    assert delivery["hardware_write_authorised"] is False
+
+
+def test_delivery_invalid_counts_or_means_do_not_become_zero():
+    for value in (True, -1, 29, None):
+        summary = _summary()
+        for row in summary["half_hours"]:
+            row.update(fresh_delivery_samples=28, mean_observed_charge_kw=6.0)
+        summary["half_hours"][-1]["fresh_delivery_samples"] = value
+        delivery = _review(summary)["sampled_power_delivery"]
+        assert delivery["delivery_samples"] is None
+        assert delivery["delivery_missing_samples"] is None
+        assert delivery["delivery_sample_weighted_mean_kw"] is None
+    summary = _summary()
+    for row in summary["half_hours"]:
+        row.update(fresh_delivery_samples=0, mean_observed_charge_kw=None)
+    delivery = _review(summary)["sampled_power_delivery"]
+    assert delivery["delivery_samples"] == 0
+    assert delivery["delivery_missing_samples"] == 336
+    assert delivery["delivery_sample_weighted_mean_kw"] is None
+    summary["half_hours"][-1].update(
+        fresh_delivery_samples=1, mean_observed_charge_kw=float("nan")
+    )
+    delivery = _review(summary)["sampled_power_delivery"]
+    assert delivery["delivery_samples"] is None
