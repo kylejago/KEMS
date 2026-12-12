@@ -17,6 +17,9 @@ from .commissioning import (
 from .const import (
     CONF_APPROVED_DYNAMIC_SITE_IMPORT_LIMIT,
     CONF_APPROVED_EV_MAX_CHARGE,
+    CONF_BATTERY_CAPACITY,
+    CONF_CHARGE_EFFICIENCY,
+    CONF_MAX_CHARGE,
     CONF_SITE_IMPORT_LIMIT,
     DEFAULT_OPTIONS,
 )
@@ -43,6 +46,7 @@ from .kems_core.operational_diagnostic_probes import (
     power_down_baseline_probe,
     roi_recorder_probe,
 )
+from .kems_core.overnight_recharge_review import overnight_recharge_model_review
 from .kems_core.period_coverage_probe import observation_coverage_probe
 from .kems_core.supplier_charges import historical_reporting_what_if
 from .kems_core.whole_home_cheap import registered_primary_dispatch
@@ -554,6 +558,20 @@ async def async_get_config_entry_diagnostics(
         "agile_history_backfill": coordinator.agile_history_backfill_state,
         "forecast": data.forecast.to_dict(),
         "forecast_plan": data.forecast_plan.to_dict(),
+        "overnight_recharge_model_review": overnight_recharge_model_review(
+            ev_trace.get("regular_overnight_charge_summary", {}),
+            now=data.snapshot.timestamp,
+            window_hours=data.forecast_plan.cheap_window_hours,
+            capacity_kwh=entry.options.get(
+                CONF_BATTERY_CAPACITY, DEFAULT_OPTIONS[CONF_BATTERY_CAPACITY]
+            ),
+            charge_kw=entry.options.get(
+                CONF_MAX_CHARGE, DEFAULT_OPTIONS[CONF_MAX_CHARGE]
+            ),
+            charge_efficiency=entry.options.get(
+                CONF_CHARGE_EFFICIENCY, DEFAULT_OPTIONS[CONF_CHARGE_EFFICIENCY]
+            ),
+        ),
         "forecast_validation": coordinator.forecast_validation_state.to_dict(),
         "forecast_validation_observations": [
             item.to_dict() for item in coordinator.forecast_validation_observations

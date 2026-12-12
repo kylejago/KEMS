@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.302
+
+- Separate feasibility-only chronological forecast path trials from full ledger reporting; reuse fixed segment energy conversions with unchanged binary search, arithmetic order, both SOC floors and final replay. Exact field parity against frozen Alpha9.301.
+- Report the current configured overnight recharge model against retained, attributed regular-slot SOC boundary samples. Keep historical forecast/configuration uncertainty explicit; no automatic capacity, efficiency, reserve, tariff or control changes.
+
 ## 0.9.0-alpha9.301
 
 - Keep regular overnight exit observations distinct from qualified Intelligent extra periods and reward-event overlaps. Preserve EV connection, charging, power, meter membership and source age in the bounded compact trace; classify legacy missing provenance as unknown rather than unplugged.

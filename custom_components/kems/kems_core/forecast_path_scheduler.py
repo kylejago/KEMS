@@ -336,6 +336,37 @@ def allocate_forecast_path_exports(
             (house_kw * hours, surplus_ac, min(surplus_ac, charge_limit * hours))
         )
 
+    # Binary-search trials need only the exact feasibility result. Precompute
+    # fixed stored-energy conversions, but retain the original multiplication,
+    # division, subtraction and addition order for each candidate allocation.
+    # Baseline and final replay still produce the full independent ledger.
+    feasibility_segments = [
+        (house_ac / discharge_eff, charge_ac * charge_eff, shares)
+        for (house_ac, _, charge_ac), shares in zip(
+            segment_energy, segment_shares, strict=True
+        )
+    ]
+
+    def trial_feasible(allocations: dict[datetime, float]) -> bool:
+        battery = initial_stored
+        for house_stored, charge_stored, shares in feasibility_segments:
+            export_ac = 0.0
+            for slot_key, capacity_share, slot_capacity in shares:
+                allocation = allocations.get(slot_key, 0.0)
+                export_ac += allocation * capacity_share / slot_capacity
+            battery -= house_stored
+            if battery + 1e-7 < target_stored:
+                return False
+            export_stored = export_ac / discharge_eff
+            if (
+                export_ac > _EPSILON
+                and battery - export_stored + 1e-7 < export_floor_stored
+            ):
+                return False
+            battery -= export_stored
+            battery += min(charge_stored, max(capacity - battery, 0.0))
+        return not (battery + 1e-7 < target_stored)
+
     def simulate(
         allocations: dict[datetime, float], *, capture_slot_ends: bool = False
     ) -> dict[str, Any]:
@@ -457,7 +488,7 @@ def allocate_forecast_path_exports(
             midpoint = (low + high) / 2.0
             trial = dict(allocations)
             trial[candidate["valid_from"]] = midpoint
-            if bool(simulate(trial)["feasible"]):
+            if trial_feasible(trial):
                 low = midpoint
             else:
                 high = midpoint
@@ -506,7 +537,7 @@ def allocate_forecast_path_exports(
                     trial = dict(allocations)
                     trial[donor_key] -= midpoint
                     trial[current_key] += midpoint
-                    if bool(simulate(trial)["feasible"]):
+                    if trial_feasible(trial):
                         low = midpoint
                     else:
                         high = midpoint
