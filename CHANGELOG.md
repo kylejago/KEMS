@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.303
+
+- Report independent sample-weighted requested and observed overnight charge power, per-half-hour evidence and explicit missing sample counts. Never infer metered energy, paired power differences or capacity/efficiency changes. Retain existing physical control and tariff authority.
+
 ## 0.9.0-alpha9.302
 
 - Separate feasibility-only chronological forecast path trials from full ledger reporting; reuse fixed segment energy conversions with unchanged binary search, arithmetic order, both SOC floors and final replay. Exact field parity against frozen Alpha9.301.
