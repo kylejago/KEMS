@@ -44,6 +44,7 @@ HAPPY_HOUR_COORDINATOR_SESSIONS_PER_REWARD = 2
 _LONDON = ZoneInfo("Europe/London")
 _POWER_UP_SUFFIX = "_octoplus_power_up_events"
 _WEEKEND_HAPPY_HOURS_SUFFIX = "_octoplus_weekend_happy_hours"
+_WEEKEND_TOKEN_SUFFIX = "_octoplus_weekend_happy_hour_tokens"
 _RATE_SUFFIXES = ("_current_day_rates", "_next_day_rates")
 _MODEL = "alpha9.40_conservative_counterfactual_v1"
 _CONTROLLERS: dict[tuple[int, str], HappyHourAutoJoinController] = {}
@@ -59,6 +60,7 @@ class HappyHourCandidate:
     availability: str
     source: str
     source_entity: str | None = None
+    token_cost: int | None = None
 
     @property
     def duration_hours(self) -> float:
@@ -102,6 +104,12 @@ class CandidateScore:
             "availability": self.candidate.availability,
             "source": self.candidate.source,
             "net_benefit_pence": round(self.net_benefit_pence, 2),
+            "token_cost": self.candidate.token_cost,
+            "benefit_pence_per_token": (
+                round(self.net_benefit_pence / self.candidate.token_cost, 2)
+                if self.candidate.token_cost
+                else None
+            ),
             "event_import_rate_pence": round(self.event_import_rate_pence, 4),
             "event_export_rate_pence": round(self.event_export_rate_pence, 4),
             "future_import_value_pence": round(self.future_import_value_pence, 4),
@@ -132,7 +140,7 @@ def _number(value: Any) -> float | None:
         return None
     try:
         output = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return output if math.isfinite(output) else None
 
@@ -158,6 +166,14 @@ def _field(value: Any, name: str, default: Any = None) -> Any:
     return getattr(value, name, default)
 
 
+def _token_count(value: Any, *, positive: bool = False) -> int | None:
+    """Do not coerce fractional, boolean, negative or missing token values."""
+    number = _number(value)
+    if number is None or not number.is_integer() or number < int(positive):
+        return None
+    return int(number)
+
+
 def _normalise_candidate(
     raw: Any, *, source: str, source_entity: str | None = None
 ) -> HappyHourCandidate | None:
@@ -181,6 +197,7 @@ def _normalise_candidate(
         availability=availability,
         source=source,
         source_entity=source_entity,
+        token_cost=_token_count(_field(raw, "token_cost"), positive=True),
     )
 
 
@@ -234,27 +251,115 @@ def _reward_hours_for_candidate(candidate: HappyHourCandidate) -> int:
     return min(reward_hours, HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY)
 
 
-def _octopus_weekend_token_balance(hass: Any) -> int | None:
-    """Return raw Octopus GraphQL tokens for one unambiguous account.
+def _octopus_token_evidence(
+    hass: Any, source_entity: str | None
+) -> tuple[int | None, str, int | None]:
+    """Resolve one account's explicit tokens, never its estimated hours.
 
-    The public Weekend Happy Hours sensor in upstream v19.2.1 divides the
-    balance by two. That estimate is not booking authority when token prices
-    can vary by weekend.
+    Prefer public 19.4 entities; compare a matching coordinator when present.
+    An unavailable or conflicting modern source must not silently fall back
+    to the deprecated hours count or an unrelated account's balance.
     """
-    domain_data = getattr(hass, "data", {}).get("octopus_energy", {})
-    if not isinstance(domain_data, Mapping):
-        return None
-    balances: list[int] = []
-    for account_data in domain_data.values():
-        if not isinstance(account_data, Mapping):
-            continue
-        coordinator = account_data.get("POWER_UP_DOWN_COORDINATOR")
-        raw = _number(
-            getattr(getattr(coordinator, "data", None), "weekend_happy_hours", None)
+    if not source_entity:
+        # Preserve read-only legacy coordinator discovery without inventing a
+        # join-service target; ambiguous public event entities still veto.
+        if _public_power_up_sources(hass):
+            return None, "ambiguous_power_up_account", None
+        domain = getattr(hass, "data", {}).get("octopus_energy", {})
+        accounts = (
+            [
+                str(key)
+                for key, value in domain.items()
+                if isinstance(value, Mapping) and "POWER_UP_DOWN_COORDINATOR" in value
+            ]
+            if isinstance(domain, Mapping)
+            else []
         )
-        if raw is not None and raw >= 0 and raw.is_integer():
-            balances.append(int(raw))
-    return balances[0] if len(balances) == 1 else None
+        if len(accounts) != 1:
+            return None, "ambiguous_power_up_account", None
+        source_entity = (
+            "event.octopus_energy_"
+            + accounts[0].lower().replace("-", "_")
+            + _POWER_UP_SUFFIX
+        )
+    if not source_entity.endswith(_POWER_UP_SUFFIX):
+        return None, "ambiguous_power_up_account", None
+    prefix = source_entity.removeprefix("event.").removesuffix(_POWER_UP_SUFFIX)
+    account = prefix.removeprefix("octopus_energy_").lower().replace("_", "")
+    states = getattr(getattr(hass, "states", None), "async_all", None)
+    try:
+        matches = list(states()) if callable(states) else []
+    except (TypeError, RuntimeError):
+        matches = []
+    public = [
+        item
+        for item in matches
+        if getattr(item, "entity_id", "") == f"sensor.{prefix}{_WEEKEND_TOKEN_SUFFIX}"
+    ]
+    legacy = [
+        item
+        for item in matches
+        if getattr(item, "entity_id", "")
+        == f"sensor.{prefix}{_WEEKEND_HAPPY_HOURS_SUFFIX}"
+    ]
+    domain = getattr(hass, "data", {}).get("octopus_energy", {})
+    data = None
+    if isinstance(domain, Mapping):
+        # Preserve the existing single-provider-account booking boundary.
+        provider_accounts = [
+            value
+            for value in domain.values()
+            if isinstance(value, Mapping) and "POWER_UP_DOWN_COORDINATOR" in value
+        ]
+        if len(provider_accounts) > 1:
+            return None, "ambiguous_coordinator_account", None
+        accounts = [
+            value
+            for key, value in domain.items()
+            if str(key).lower().replace("-", "").replace("_", "") == account
+            and isinstance(value, Mapping)
+        ]
+        if len(accounts) > 1:
+            return None, "ambiguous_coordinator_account", None
+        if provider_accounts and not accounts:
+            return None, "coordinator_account_mismatch", None
+        if accounts:
+            coordinator = accounts[0].get("POWER_UP_DOWN_COORDINATOR")
+            data = getattr(coordinator, "data", None)
+    modern = _token_count(getattr(data, "token_balance", None))
+    old = _token_count(getattr(data, "weekend_happy_hours", None))
+    raw = modern if hasattr(data, "token_balance") else old
+    if getattr(data, "last_error", None) is not None:
+        return None, "provider_coordinator_error", raw
+    if len(public) > 1 or len(legacy) > 1:
+        return None, "ambiguous_token_entities", raw
+    if public:
+        balance = _token_count(getattr(public[0], "state", None))
+        basis = "public_token_sensor"
+    elif legacy and "token_balance" in _state_attributes(legacy[0]):
+        balance = _token_count(_state_attributes(legacy[0])["token_balance"])
+        basis = "deprecated_sensor_token_attribute"
+    elif hasattr(data, "token_balance"):
+        balance, basis = modern, "coordinator_token_balance"
+    else:
+        balance, basis = old, "legacy_coordinator_raw_tokens"
+    if balance is None:
+        return None, "token_balance_unavailable", raw
+    if hasattr(data, "token_balance") and modern is None:
+        return None, "token_balance_unavailable", raw
+    if raw is not None and balance != raw:
+        return None, "token_balance_conflict", raw
+    if public and legacy and "token_balance" in _state_attributes(legacy[0]):
+        legacy_balance = _token_count(_state_attributes(legacy[0])["token_balance"])
+        if legacy_balance is not None and balance != legacy_balance:
+            return None, "token_balance_conflict", raw
+    return balance, basis, raw
+
+
+def _octopus_weekend_token_balance(hass: Any) -> int | None:
+    sources = _public_power_up_sources(hass)
+    entity = getattr(sources[0], "entity_id", None) if len(sources) == 1 else None
+    return _octopus_token_evidence(hass, entity)[0]
 
 
 def _weekend_start(day: date) -> date:
@@ -320,8 +425,10 @@ def discover_available_happy_hours(
             raw = list(values)
             source = "public_event_entity"
 
-    coordinator_raw_count = _octopus_weekend_token_balance(hass)
-    if not raw:
+    token_balance, token_basis, coordinator_raw_count = _octopus_token_evidence(
+        hass, source_entity
+    )
+    if source != "public_event_entity":
         domain_data = getattr(hass, "data", {}).get("octopus_energy", {})
         coordinator_matches = []
         if isinstance(domain_data, Mapping):
@@ -358,7 +465,9 @@ def discover_available_happy_hours(
         "source": source,
         "source_entity": source_entity,
         "public_source_count": len(public_sources),
-        "weekend_happy_hours_tokens": coordinator_raw_count,
+        "weekend_happy_hours_tokens": token_balance,
+        "token_cost_required": True,
+        "token_balance_source": token_basis,
         "weekend_happy_hours_raw_coordinator": coordinator_raw_count,
         "weekend_happy_hours_available": None,
         "weekend_happy_hours_legacy_estimate": legacy_hour_estimate,
@@ -367,10 +476,12 @@ def discover_available_happy_hours(
         "weekend_happy_hours_token_cost_per_hour": None,
         "weekend_happy_hours_balance_basis": (
             "octopus_token_balance_variable_token_cost"
-            if coordinator_raw_count is not None
+            if token_balance is not None
             else "no_authoritative_octopus_token_balance"
         ),
-        "weekend_happy_hours_booking_eligibility": "octopus_join_service_only",
+        "weekend_happy_hours_booking_eligibility": (
+            "explicit_token_budget_and_supplier_join"
+        ),
         "service_target_available": bool(source_entity),
     }
 
@@ -866,6 +977,7 @@ def select_reward_booking_codes(
     scored: Mapping[str, CandidateScore],
     target_count: int,
     preferred_codes: list[str] | None = None,
+    token_budget: int | None = None,
 ) -> list[str]:
     """Select up to two distinct rewards; prefer consecutive windows.
 
@@ -899,6 +1011,47 @@ def select_reward_booking_codes(
     )
     if remaining <= 0 or not eligible:
         return []
+    if token_budget is not None:
+        # Only individual one-hour rewards have independent accounting
+        # authority. Never turn an unknown cost into a free booking.
+        eligible = [
+            item
+            for item in eligible
+            if item.token_cost is not None
+            and 0 < item.token_cost <= token_budget
+            and item.end - item.start == timedelta(hours=1)
+        ]
+        if not eligible:
+            return []
+        groups = [(item,) for item in eligible]
+        if remaining >= 2:
+            groups.extend(
+                (left, right)
+                for i, left in enumerate(eligible)
+                for right in eligible[i + 1 :]
+                if left.code != right.code
+                and (left.end <= right.start or right.end <= left.start)
+                and (left.token_cost or 0) + (right.token_cost or 0) <= token_budget
+            )
+
+        def token_key(group: tuple[HappyHourCandidate, ...]):
+            ordered = sorted(group, key=lambda item: item.start)
+            cost = sum(item.token_cost or 0 for item in ordered)
+            value = sum(
+                scored[item.code].net_benefit_pence if item.code in scored else 0.0
+                for item in ordered
+            )
+            return (
+                len(group),
+                value / cost,
+                value,
+                -cost,
+                int(len(group) == 2 and ordered[0].end == ordered[1].start),
+                -ordered[0].start.timestamp(),
+            )
+
+        winner = max(groups, key=token_key)
+        return [item.code for item in sorted(winner, key=lambda item: item.start)]
     by_code = {item.code: item for item in eligible}
     if preferred_codes:
         preferred = [code for code in preferred_codes if code in by_code]
@@ -1044,6 +1197,7 @@ class HappyHourAutoJoinController:
                 "start": item.start.isoformat(),
                 "end": item.end.isoformat(),
                 "availability": item.availability,
+                "token_cost": item.token_cost,
             }
             for item in candidates
         ]
@@ -1293,10 +1447,17 @@ class HappyHourAutoJoinController:
             scored=scored,
             target_count=target_count,
             preferred_codes=preferred if isinstance(preferred, list) else None,
+            token_budget=(
+                int(tokens) if discovery.get("token_cost_required") else None
+            ),
         )
         if not choices:
             if not day_booked:
-                state["status"] = "no_available_happy_hour_slots"
+                state["status"] = (
+                    "no_affordable_priced_happy_hour_slots"
+                    if discovery.get("token_cost_required")
+                    else "no_available_happy_hour_slots"
+                )
             self.state = state
             return
         chosen = next(
@@ -1321,6 +1482,16 @@ class HappyHourAutoJoinController:
                 "recommendation": recommendation,
                 "recommended_event_code": chosen.code,
                 "recommended_event_codes": choices,
+                "recommended_token_cost": chosen.token_cost,
+                "recommended_total_token_cost": (
+                    sum(
+                        item.token_cost or 0
+                        for item in day_candidates
+                        if item.code in choices
+                    )
+                    if discovery.get("token_cost_required")
+                    else None
+                ),
                 "recommended_start": chosen.start.isoformat(),
                 "recommended_end": chosen.end.isoformat(),
                 "estimated_net_benefit_pence": (
@@ -1396,6 +1567,32 @@ class HappyHourAutoJoinController:
             }
         )
         await self._async_save()
+        if discovery.get("token_cost_required"):
+            # Re-read immediately before the external write. A previous pair
+            # recommendation is never authority to spend the second token cost.
+            current_candidates, current_evidence = discover_available_happy_hours(
+                self.hass, now=now
+            )
+            current_balance = current_evidence.get("weekend_happy_hours_tokens")
+            matching = [
+                item
+                for item in current_candidates
+                if item.code == chosen.code
+                and item.start == chosen.start
+                and item.end == chosen.end
+                and item.source_entity == chosen.source_entity
+                and item.token_cost == chosen.token_cost
+            ]
+            if (
+                len(matching) != 1
+                or current_balance is None
+                or chosen.token_cost is None
+                or chosen.token_cost > current_balance
+            ):
+                state["status"] = "token_budget_or_event_changed"
+                self.state = state
+                return
+
         state["status"] = "joining"
         state["external_join_authority"] = True
         self.state = state
@@ -1545,6 +1742,7 @@ def _install_dashboard_card() -> None:
     planner_lines = """**Automatic source:** {{ auto or 'waiting for Octopus Power Up data' }}  
           **Auto join:** {{ states('switch.kems_weekend_happy_hour_auto_join') }}  
           **Octopus tokens:** {{ state_attr('switch.kems_weekend_happy_hour_auto_join', 'weekend_happy_hours_tokens') if state_attr('switch.kems_weekend_happy_hour_auto_join', 'weekend_happy_hours_tokens') is not none else 'unknown' }}  
+          **Recommended token cost:** {{ state_attr('switch.kems_weekend_happy_hour_auto_join', 'recommended_token_cost') if state_attr('switch.kems_weekend_happy_hour_auto_join', 'recommended_token_cost') is not none else 'unknown' }}  
           **Booking status:** {{ state_attr('switch.kems_weekend_happy_hour_auto_join', 'status') or 'waiting' }}  
           **Recommended start:** {{ state_attr('switch.kems_weekend_happy_hour_auto_join', 'recommended_start') or '—' }}  
           **Expected benefit:** {{ state_attr('switch.kems_weekend_happy_hour_auto_join', 'estimated_net_benefit_pence') or 0 }} p  

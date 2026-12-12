@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.304
+
+- Support Octopus Energy 19.4 public Weekend Happy Hour Tokens, the transitional token_balance attribute and the renamed provider coordinator balance. Fail closed on ambiguous accounts, inconsistent balances and absent explicit event token costs.
+- Rank affordable individual one-hour rewards and pairs by modelled value per token, after maximising the number of affordable rewards. Recheck cost and balance at dispatch; retain existing night-before price coverage, booking confirmation and weekend cap. Display candidate and selected token costs. Older providers remain readable; unknown event cost does not authorise automatic booking.
+- Keep Power Down interval identity, tariff, reward accounting and all physical controls unchanged.
+
 ## 0.9.0-alpha9.303
 
 - Report independent sample-weighted requested and observed overnight charge power, per-half-hour evidence and explicit missing sample counts. Never infer metered energy, paired power differences or capacity/efficiency changes. Retain existing physical control and tariff authority.
