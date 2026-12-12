@@ -50,8 +50,21 @@ def test_raw_tokens_are_not_divided_into_guaranteed_hours():
     assert audit["weekend_happy_hours_available"] is None
     assert audit["weekend_happy_hours_redeemable_event_day"] is None
     assert audit["weekend_happy_hours_token_cost_per_hour"] is None
+    assert audit["token_cost_required"] is True
+    assert candidates[0].token_cost is None
+    # Older providers without explicit event prices remain observable, not
+    # authorised to spend an unknown number of tokens.
+    assert hh.select_reward_booking_codes(
+        candidates=candidates,
+        booked_codes=set(),
+        booked_windows=[],
+        scored={},
+        target_count=2,
+        token_budget=12,
+    ) == []
     assert (
-        audit["weekend_happy_hours_booking_eligibility"] == "octopus_join_service_only"
+        audit["weekend_happy_hours_booking_eligibility"]
+        == "explicit_token_budget_and_supplier_join"
     )
 
 
