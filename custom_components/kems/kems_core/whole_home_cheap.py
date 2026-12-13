@@ -44,10 +44,9 @@ def _slot(at):
 
 
 def _idle(snapshot):
-    if (
-        snapshot.ev_charging is not False
-        or (snapshot.intelligent_slot_evidence or {}).get("whole_home_extra_prestart")
-    ):
+    if snapshot.ev_charging is not False or (
+        snapshot.intelligent_slot_evidence or {}
+    ).get("whole_home_extra_prestart"):
         return False
     power = _finite(snapshot.ev_power_kw)
     if power is not None and power > 0.05:
