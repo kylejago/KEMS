@@ -7,7 +7,6 @@ from kems_core.historical_house_demand import FORMAT, HouseDemandHistory
 from kems_core.models import Snapshot
 from kems_core.supplier_gas_bill_review import project_reviewed_gas_days
 from kems_core.whole_home_tariff_reconciliation import review_whole_home_tariffs
-
 from test_alpha9294_whole_home_tariff_reconciliation import _complete_supplier_day
 
 START = datetime(2026, 12, 5, 13, tzinfo=UTC)
