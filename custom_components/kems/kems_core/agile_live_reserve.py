@@ -135,6 +135,9 @@ def allow_paid_agile_house_discharge_to_ten_percent(
     ev_age = _finite(snapshot.ev_power_age_seconds)
     if (
         control.operating_mode != "control"
+        # A verified reward-hour Self Use hold is not paid household supply.
+        # Preserve its 100% floor while discharge stops or charging is capped.
+        or control.operating_reason == "happy_hour_reward_hour"
         or control.desired_work_mode != "Self Use"
         or control.desired_battery_export_power_kw > 0.001
         or control.desired_min_soc_percent <= 10.0

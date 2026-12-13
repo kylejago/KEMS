@@ -21,6 +21,7 @@ from kems_core import (
     SimulationState,
     Snapshot,
 )
+from kems_core.agile_live_reserve import allow_paid_agile_house_discharge_to_ten_percent
 from kems_core.control_write_authority import (
     assess_foxess_control_write_authority,
     resolve_live_min_soc_on_grid,
@@ -802,3 +803,60 @@ def test_reward_hour_uses_same_coherent_native_power_and_delayed_idle_reserve():
     assert charge(**{**args, "now": START + timedelta(hours=1)}) == 0.0
     exhausted = {**case["context"], "current_reward_hour_remaining_kwh": 0.49}
     assert charge(**{**args, "context": exhausted}) == 0.0
+
+
+@pytest.mark.parametrize("soc, charge_kw", [(73.0, 0.0), (73.0, 6.0), (100.0, 0.0)])
+def test_alpha9305_reward_hold_survives_paid_household_floor(soc, charge_kw):
+    """13 Dec 09:07: discharge guard must not deadlock the reward hold."""
+    args = _case()
+    snapshot = replace(
+        args["snapshot"],
+        battery_soc=soc,
+        battery_power_kw=7.53 if soc < 100.0 and charge_kw == 0.0 else 0.0,
+        house_load_kw=11.331,
+        grid_import_kw=4.041 if soc < 100.0 and charge_kw == 0.0 else 11.331,
+        solar_power_kw=0.0,
+        ev_connected=False,
+        ev_charging=False,
+        ev_power_kw=0.0,
+        ev_power_age_seconds=5.0,
+        off_peak=False,
+    )
+    args["snapshot"] = snapshot
+    assert verified_live_happy_hour_house_grid_hold(**args)
+    context = {
+        **args["context"],
+        "physical_house_grid_hold_authorised": True,
+        "physical_charge_target_kw": charge_kw,
+    }
+    reward = apply_happy_hour_control(args["control"], snapshot, context)
+    final, lowered = allow_paid_agile_house_discharge_to_ten_percent(
+        reward, snapshot, ev_export_safe=True, power_down_active=False
+    )
+    assert not lowered
+    assert final == reward
+    assert final.desired_min_soc_percent == 100.0
+    assert final.desired_charge_power_kw == charge_kw
+    decision = _decision(final, hold=True, charge=charge_kw > 0.0)
+    assert decision.commands_permitted
+    assert decision.action == ("force_charge" if charge_kw else "self_use")
+    assert decision.min_soc_on_grid_percent == 100.0
+    assert (
+        resolve_live_min_soc_on_grid(
+            decision,
+            cheap_period_confirmed=False,
+            previous_min_soc_on_grid=10.0,
+            happy_hour_house_grid_hold_authorised=True,
+        )
+        == 100.0
+    )
+    # After independent reward authority expires, ordinary paid household
+    # supply retains its original 10% floor; no sticky 100% override.
+    assert not verified_live_happy_hour_house_grid_hold(
+        **{**args, "now": START + timedelta(hours=2)}
+    )
+    ordinary, lowered = allow_paid_agile_house_discharge_to_ten_percent(
+        args["control"], snapshot, ev_export_safe=True, power_down_active=False
+    )
+    assert lowered
+    assert ordinary.desired_min_soc_percent == 10.0

@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.305
+
+- Fix the verified Happy Hour Self Use grid hold being overwritten by the paid Agile household 10% floor. Preserve the reward-hour 100% MinSOC hold while active discharge subsides, charging is capped or the battery is full. Existing physical charge, reward ledger, grid, site-limit, commissioning and expiry checks remain unchanged. Ordinary paid household supply still returns to 10%.
+- Replay the 13 December 09:07 diagnostic control conflict through the reward overlay, paid household floor and hardware write decision.
+
 ## 0.9.0-alpha9.304
 
 - Support Octopus Energy 19.4 public Weekend Happy Hour Tokens, the transitional token_balance attribute and the renamed provider coordinator balance. Fail closed on ambiguous accounts, inconsistent balances and absent explicit event token costs.
