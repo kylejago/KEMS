@@ -15,11 +15,7 @@ def review_gas_conversion_days(pairs_by_day):
     """Same-day candidate CV, not an independent meter or future setting."""
     days = []
     for day, pairs in sorted(pairs_by_day.items()):
-        pairs = [
-            (kwh, volume)
-            for kwh, volume in pairs
-            if kwh > 0 and volume > 0
-        ]
+        pairs = [(kwh, volume) for kwh, volume in pairs if kwh > 0 and volume > 0]
         if not pairs:
             continue
         total_kwh = sum(kwh for kwh, _ in pairs)
@@ -27,7 +23,7 @@ def review_gas_conversion_days(pairs_by_day):
         cv = round(total_kwh / (_FACTOR * total_m3), 1)
         residual = max(abs(kwh - volume * _FACTOR * cv) for kwh, volume in pairs)
         agrees = all(
-            abs(kwh - volume * _FACTOR * cv) <= max(0.005, kwh * 0.01)
+            abs(kwh - volume * _FACTOR * cv) <= max(0.005, kwh * 0.002)
             for kwh, volume in pairs
         )
         qualified = len(pairs) >= 4 and 35 <= cv <= 45 and agrees
@@ -90,7 +86,10 @@ def review_gas_bill_periods(payload, csv_days, *, now):
             or cost < 0
             or cv is None
             or not 35 <= cv <= 45
-            or any(start < prior_end and end > prior_start for prior_start, prior_end, _ in parsed)
+            or any(
+                start < prior_end and end > prior_start
+                for prior_start, prior_end, _ in parsed
+            )
         ):
             raise ValueError("Invalid or overlapping gas bill periods")
         identities.add(identity)
