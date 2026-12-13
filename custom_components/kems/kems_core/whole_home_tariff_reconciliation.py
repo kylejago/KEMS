@@ -112,6 +112,7 @@ def review_whole_home_tariffs(
     now,
     commissioning_date,
     revised_csv_rows=(),
+    recovered_house=None,
 ):
     """Apply the same proven rate to native metered import and no-system load.
 
@@ -368,6 +369,7 @@ def review_whole_home_tariffs(
         wanted,
         candidates,
         charge_conflicts=charges.conflicts,
+        recovered_house=recovered_house,
     )
     for day, row in supplier_bill["baseline_rebuilt"].items():
         applied[day] = row
@@ -400,6 +402,7 @@ def review_supplier_bill_days(
     candidates,
     *,
     charge_conflicts,
+    recovered_house=None,
 ):
     """Use the complete supplier meter day, independently of native replay.
 
@@ -504,6 +507,7 @@ def review_supplier_bill_days(
     costs = defaultdict(float)
     slot_seconds = defaultdict(float)
     rejected = defaultdict(set)
+    recovered_seconds = defaultdict(float)
     bad = set()
     # No eligible supplier day means no independent baseline replay is needed.
     replay = ordered if rates_by_day else []
@@ -525,11 +529,22 @@ def review_supplier_bill_days(
                 ev = _finite(left.ev_power_kw)
                 rate = rates_by_day[day][key]
                 native_rate = _finite(left.current_import_rate)
+                duration = (stop - cursor).total_seconds()
+                house_missing = house is None or house < 0 or "house_load_kw" in stale
+                recovered_kwh = None
+                if (
+                    house_missing
+                    and recovered_house is not None
+                    and not {"ev_status", "ev_power_kw"} & stale
+                    and ev is not None
+                    and ev >= 0
+                    and (left.ev_charging is True or ev <= 0.15)
+                    and (b - a).total_seconds() <= 360
+                ):
+                    recovered_kwh = recovered_house.energy(cursor, stop)
                 if (
                     (b - a).total_seconds() > 360
-                    or house is None
-                    or house < 0
-                    or "house_load_kw" in stale
+                    or (house_missing and recovered_kwh is None)
                     or left.ev_charging is None
                     or (
                         left.ev_charging is True
@@ -552,18 +567,19 @@ def review_supplier_bill_days(
                     bad.add(day)
                     rejected[day].add(key)
                 else:
-                    demand = house
-                    if left.ev_charging is True and left.ev_load_in_house_load is False:
-                        demand += ev
-                    duration = (stop - cursor).total_seconds()
+                    applied_rate = native_rate if rate is None else rate
+                    if recovered_kwh is None:
+                        demand = house
+                        if left.ev_charging is True and left.ev_load_in_house_load is False:
+                            demand += ev
+                        costs[day] += demand * applied_rate * duration / 3600
+                    else:
+                        if left.ev_charging is True and left.ev_load_in_house_load is False:
+                            recovered_kwh += ev * duration / 3600
+                        costs[day] += recovered_kwh * applied_rate
+                        recovered_seconds[day] += duration
                     seconds[day] += duration
                     slot_seconds[key] += duration
-                    costs[day] += (
-                        demand
-                        * (native_rate if rate is None else rate)
-                        * duration
-                        / 3600
-                    )
             cursor = stop
 
     baseline_coverage = {}
@@ -577,6 +593,7 @@ def review_supplier_bill_days(
             "missing_or_incomplete_slots": missing_slots,
             "rejected_observation_slots": sorted(rejected[day]),
             "observed_seconds": round(seconds[day], 3),
+            "recovered_house_seconds": round(recovered_seconds[day], 3),
         }
         native = daily[day]
         original = row["original_import_pence"]
@@ -597,6 +614,7 @@ def review_supplier_bill_days(
             "baseline_delta_pence": round(costs[day] - original - avoided, 6),
             "rebuilt_baseline_pence": round(costs[day], 6),
             "baseline_basis": "complete_bounded_sampled_site_demand_at_supplier_rates",
+            "recovered_house_seconds": round(recovered_seconds[day], 3),
         }
     return {
         "applied": bill,

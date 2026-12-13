@@ -214,6 +214,11 @@ class HistoricalReplayCache:
     ) -> dict[str, Any]:
         """Never hand callers the cached result or a shared mutable child."""
         encoded = self._encoded_results.get(day)
+        if encoded is None:
+            # Private result already belongs to the cache. Encode lazily only
+            # on the full-result path, not when restoring every settled day.
+            self._remember_encoded_result(day, result)
+            encoded = self._encoded_results.get(day)
         if encoded is not None:
             try:
                 isolated = loads(encoded)
@@ -347,7 +352,8 @@ class HistoricalReplayCache:
                 self._legacy_digest_days.add(day)
             elif scheme == _VECTOR_FINGERPRINT_SCHEME:
                 self._vector_digest_days.add(day)
-            self._remember_encoded_result(day, self._entries[day][1])
+            # Restored entries may never be used, or need summaries only.
+            # Defer the full binary copy until an exact hit needs the full result.
             self._entries.move_to_end(day)
         self._restored_days = len(self._entries)
 

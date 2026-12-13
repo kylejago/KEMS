@@ -13,6 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_NAMESPACE
+from .kems_core.historical_house_demand import HouseDemandHistory
 from .kems_core.roi_history_reconciliation import review_historical_roi_charges
 from .kems_core.supplier_charges import (
     CHARGE_FORMAT,
@@ -29,6 +30,7 @@ from .kems_core.supplier_charges import (
 from .kems_core.supplier_csv_review import REVIEW_FORMAT, review_supplier_csv
 from .kems_core.supplier_gas_bill_review import (
     GAS_BILL_FORMAT,
+    project_reviewed_gas_days,
     review_gas_bill_periods,
 )
 from .kems_core.supplier_intervals import (
@@ -65,6 +67,7 @@ _CHARGE_FILE = "kems_supplier_charges.json"
 _REVIEW_FILE = "kems_supplier_review_intervals.json"
 _REWARD_BILL_FILE = "kems_supplier_happy_hour_bills.json"
 _GAS_BILL_FILE = "kems_supplier_gas_bills.json"
+_HOUSE_HISTORY_FILE = "kems_house_demand_history.json"
 _WHOLE_HOME_RATE_FILE = "kems_supplier_whole_home_rates.json"
 _MAX_FILE_BYTES = 10_000_000
 
@@ -112,6 +115,9 @@ class SupplierIntervalRecorder:
         self._csv_review: dict[str, Any] = {"status": "not_supplied"}
         self._csv_import_index: dict[str, Any] = {}
         self._gas_bill_review: dict[str, Any] = {"status": "not_supplied"}
+        self._house_history = None
+        self._house_history_entity = None
+        self._house_history_status: dict[str, Any] = {"status": "not_supplied"}
         self._reward_bill_reference: dict[str, Any] = {}
 
     @property
@@ -120,6 +126,7 @@ class SupplierIntervalRecorder:
             **self._status,
             "local_supplier_csv_review": dict(self._csv_review),
             "local_gas_bill_review": dict(self._gas_bill_review),
+            "local_house_demand_history": dict(self._house_history_status),
             "historical_charge_recovery": {
                 **self._history_status,
                 "next_retry_at": (
@@ -238,6 +245,7 @@ class SupplierIntervalRecorder:
             now=now,
             commissioning_date=commissioning_date,
             revised_csv_rows=self._csv_review.get("revised_import_slots", ()),
+            recovered_house=self._house_history,
         )
         audit = merge_whole_home_review(audit, whole_home)
         self._reviewed_roi_cache = (key, now + _REFRESH, audit)
@@ -247,7 +255,8 @@ class SupplierIntervalRecorder:
         return self._ledger.electricity_reconciliation(daily_records, now=now)
 
     def provisional_gas_reconciliation(self, records, *, now):
-        return self._ledger.provisional_gas_reconciliation(records, now=now)
+        result = self._ledger.provisional_gas_reconciliation(records, now=now)
+        return project_reviewed_gas_days(result, self._csv_review, self._gas_bill_review)
 
     def financial_reconciliation(
         self, daily_records, *, now, commissioning_date, include_daily_audit=False
@@ -361,6 +370,28 @@ class SupplierIntervalRecorder:
             self._csv_review = {"status": "invalid_reference"}
             self._csv_import_index = {}
             _LOGGER.warning("KEMS supplier CSV review reference not accepted")
+
+    async def _async_read_house_history_file(self, now):
+        """Only a mapped local state export may supply bounded house readings."""
+        self._house_history = None
+        self._reviewed_roi_cache = None
+        try:
+            data = await self._hass.async_add_executor_job(
+                _read_bootstrap, Path(self._hass.config.path(_HOUSE_HISTORY_FILE))
+            )
+            if data is None:
+                self._house_history_status = {"status": "not_supplied"}
+                return
+            history = await self._hass.async_add_executor_job(
+                lambda: HouseDemandHistory(
+                    data, entity_id=self._house_history_entity, now=now
+                )
+            )
+            self._house_history = history
+            self._house_history_status = history.status
+        except (OSError, TypeError, ValueError):
+            self._house_history_status = {"status": "invalid_or_unbound_reference"}
+            _LOGGER.warning("KEMS historical household reference not accepted")
 
     async def _async_read_gas_bill_file(self, now):
         """Read only explicitly dated local bill evidence; never alter ledger."""
@@ -1048,6 +1079,13 @@ class SupplierIntervalRecorder:
     ) -> None:
         if self._status.get("status") == "load_failed":
             return
+        house_entity = getattr(entities, "house_load_kw", None)
+        if house_entity != self._house_history_entity:
+            self._house_history_entity = house_entity
+            self._house_history = None
+            self._house_history_status = {"status": "source_changed"}
+            self._reviewed_roi_cache = None
+            self._next_at = None
         # Baseline attributes may disappear immediately after an event.
         # Observe them independently of the slower historical intake.
         if self._next_baseline_at is None or now >= self._next_baseline_at:
@@ -1122,6 +1160,7 @@ class SupplierIntervalRecorder:
             await self._async_read_supplier_review_file(now)
             await self._async_read_reward_bill_file()
             await self._async_read_gas_bill_file(now)
+            await self._async_read_house_history_file(now)
             for kind, candidates in found.items():
                 availability[kind] = "ambiguous_or_unmapped"
                 if len(candidates) != 1:

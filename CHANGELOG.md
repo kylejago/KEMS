@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.311
+
+- Accept an optional local high-resolution household power state reference, tied to the configured source. Only bounded adjacent observations can restore missing house power in independent supplier-day baseline replay; retained EV membership, tariff and native interval bounds still apply. No historical live-control or native ledger edits.
+- Expose reversible revised complete-day gas reporting values when all conflicting readings are bounded, their totals reconcile, and the supplied dated bill period corroborates the CSV. Keep original readings and settlement exclusions.
+- Defer full binary encoding of restored historical Agile cache entries until needed. Exact SHA-256 validation, sequential SOC carry and live planning unchanged. No claim of steady-state performance improvement without live measurements.
+
 ## 0.9.0-alpha9.310
 
 - Compare dated gas bill periods with local CSV and retained meter-day totals. Preserve missing half-hours and distinguish a rounded bill-total match from complete interval coverage. Keep billed cost as a separate reference, never distribute it across missing days or change ROI.

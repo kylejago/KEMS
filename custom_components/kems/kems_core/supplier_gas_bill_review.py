@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from collections import defaultdict
+from datetime import date, datetime, timedelta
 
 from .supplier_charges import _finite
 from .supplier_intervals import _LONDON
@@ -144,3 +145,93 @@ def review_gas_bill_periods(payload, csv_days, *, now):
         "automatic_conversion_approved": False,
         "roi_or_ledger_write_authorised": False,
     }
+
+
+def project_reviewed_gas_days(native, csv_review, bill_review):
+    """Prefer explicit revised CSV days in a reversible gas reporting view.
+
+    A rounded bill-period match supports the supplied revision, but is not
+    interval settlement. Require complete, comparable days, bounded positive
+    revisions of each differing reading, and no omitted conflict evidence.
+    Never allocate the billed total to individual intervals.
+    """
+    projected = dict(native)
+    differences = defaultdict(list)
+    for row in csv_review.get("interval_differences", ()):
+        if row["kind"] == "gas" and row["meter_conflict"]:
+            day = datetime.fromisoformat(row["start"]).astimezone(_LONDON).date()
+            differences[day.isoformat()].append(row)
+    reviewed = {}
+    if (
+        csv_review.get("status") == "reviewed"
+        and bill_review.get("status") == "reviewed"
+        and csv_review.get("interval_differences_omitted") == 0
+    ):
+        for row in csv_review.get("days", ()):
+            day = row["date"]
+            conflicts = differences[day]
+            original = row.get("retained_meter_kwh")
+            if (
+                row["kind"] != "gas"
+                or not row["complete"]
+                or original is None
+                or not conflicts
+                or len(conflicts) != row["meter_conflicting_intervals"]
+                or not any(
+                    period["start_date"] <= day < period["end_date_exclusive"]
+                    and period["rounded_bill_total_matches_observed_csv"]
+                    and day not in period["missing_days"]
+                    and day not in period["partial_days"]
+                    for period in bill_review["periods"]
+                )
+            ):
+                continue
+            if any(
+                item["retained_kwh"] is None
+                or item["retained_kwh"] <= 0
+                or item["csv_kwh"] <= 0
+                or abs(item["csv_kwh"] - item["retained_kwh"])
+                > max(0.0002, 0.03 * item["retained_kwh"])
+                for item in conflicts
+            ):
+                continue
+            if abs(
+                original
+                + sum(
+                    item["csv_kwh"] - item["retained_kwh"] for item in conflicts
+                )
+                - row["csv_kwh"]
+            ) > 0.00001:
+                continue
+            reviewed[day] = {
+                "date": day,
+                "original_kwh": original,
+                "kwh": row["csv_kwh"],
+                "delta_kwh": round(row["csv_kwh"] - original, 6),
+                "source": "revised_csv_bill_period_corroborated",
+                "estimated_usage_cost_pence": row["csv_estimated_charge_pence"],
+                "estimated_total_cost_pence": (
+                    round(
+                        row["csv_estimated_charge_pence"] + row["csv_standing_pence"],
+                        6,
+                    )
+                    if row["csv_standing_pence"] is not None
+                    else None
+                ),
+                "provisional": False,
+                "supplier_settlement_verified": False,
+            }
+    projected["reviewed_revised_days"] = list(reviewed.values())
+    projected["reviewed_revised_days_count"] = len(reviewed)
+    projected["reviewed_revision_delta_kwh"] = round(
+        sum(row["delta_kwh"] for row in reviewed.values()), 6
+    )
+    # These are alternate local CSV reporting values, not canonical ledger edits.
+    projected["recent_days"] = [
+        {**row, **reviewed[row["date"]]}
+        if row["date"] in reviewed
+        else dict(row)
+        for row in native.get("recent_days", ())
+    ]
+    projected["native_ledger_unchanged"] = True
+    return projected
