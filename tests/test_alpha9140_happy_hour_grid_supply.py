@@ -950,9 +950,7 @@ def test_alpha9306_restart_budget_never_creates_financial_coverage(monkeypatch):
     assert second["current_reward_hour_control_remaining_kwh"] == 16.0
 
 
-@pytest.mark.parametrize(
-    ("minutes", "expected"), [(0, 16.0), (30, 6.8), (55, 0.0)]
-)
+@pytest.mark.parametrize(("minutes", "expected"), [(0, 16.0), (30, 6.8), (55, 0.0)])
 def test_alpha9306_elapsed_reserve_is_independent_of_missing_samples(minutes, expected):
     now = START + timedelta(minutes=minutes)
     snapshot = replace(
@@ -975,9 +973,12 @@ def test_alpha9306_elapsed_reserve_is_independent_of_missing_samples(minutes, ex
         "records": [],
         "observed_kwh": 0.708,
     }
-    assert _budget._bounded_restart_remaining_kwh(
-        manager, config, **{**kwargs, "observed_kwh": 0.0}
-    ) == expected
+    assert (
+        _budget._bounded_restart_remaining_kwh(
+            manager, config, **{**kwargs, "observed_kwh": 0.0}
+        )
+        == expected
+    )
     manager._kems_physical_planning_context["snapshot"] = replace(
         snapshot, grid_import_kw=18.5
     )
