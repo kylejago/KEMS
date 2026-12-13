@@ -27,10 +27,6 @@ from .kems_core.supplier_charges import (
     supplier_cost_rows,
 )
 from .kems_core.supplier_csv_review import REVIEW_FORMAT, review_supplier_csv
-from .kems_core.supplier_reward_bill_review import (
-    BILL_FORMAT,
-    review_happy_hour_bill_credits,
-)
 from .kems_core.supplier_intervals import (
     _LONDON,
     FORMAT,
@@ -38,6 +34,10 @@ from .kems_core.supplier_intervals import (
     SupplierIntervalLedger,
     _utc,
     gas_calorific_value_diagnostic,
+)
+from .kems_core.supplier_reward_bill_review import (
+    BILL_FORMAT,
+    review_happy_hour_bill_credits,
 )
 from .kems_core.whole_home_tariff_reconciliation import (
     WholeHomeRateEvidence,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 
 from .supplier_charges import _finite
 from .supplier_intervals import _HALF_HOUR, _LONDON, _utc, normalise_interval
