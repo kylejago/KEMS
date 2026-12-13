@@ -275,7 +275,12 @@ def test_supplier_rounding_does_not_invalidate_low_import_baseline():
 
     def review():
         return review_whole_home_tariffs(
-            ref, charges, energy, native, history, now=NOW,
+            ref,
+            charges,
+            energy,
+            native,
+            history,
+            now=NOW,
             commissioning_date=date(2026, 10, 1),
         )["supplier_bill"]
 
@@ -288,6 +293,9 @@ def test_supplier_rounding_does_not_invalidate_low_import_baseline():
     charge["charge_pence"] = 0.12
     rejected = review()
     assert not rejected["baseline_rebuilt"]
-    assert rejected["baseline_coverage"]["2026-12-05"][
-        "rejected_seconds_by_reason_nonexclusive"
-    ]["supplier_native_tariff_disagrees"] == 1800
+    assert (
+        rejected["baseline_coverage"]["2026-12-05"][
+            "rejected_seconds_by_reason_nonexclusive"
+        ]["supplier_native_tariff_disagrees"]
+        == 1800
+    )

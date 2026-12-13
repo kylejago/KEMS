@@ -37,11 +37,13 @@ def _payload():
         "source": "ha_history_state_export",
         "series": {
             "battery_power": series(
-                "battery_power", "kW",
+                "battery_power",
+                "kW",
                 [(START + timedelta(minutes=i), -6) for i in range(101)],
             ),
             "battery_soc": series(
-                "battery_soc", "%",
+                "battery_soc",
+                "%",
                 [(START + timedelta(minutes=5 * i), 20 + i) for i in range(21)],
             ),
             "import_total": series("import_total", "kWh", counter),

@@ -291,14 +291,21 @@ def test_canonical_midnight_batch_hashes_prepared_inputs_once():
     args = (records[:2], _config(agile), _tariff(tariff_module), 18.544, 18.544, None)
     today = records[-1].timestamp.date()
     first = manager._historical_batch_summary(*args, today=today)
-    assert first["ready"]
+    # One hour of samples is intentionally an incomplete local day. Exact
+    # prepared-input reuse applies to incomplete historical results as well.
+    assert first["ready"] is False
     assert "slot_plan" not in first
     assert cache.status["pickle_fingerprints"] == 1
     assert manager._historical_batch_summary(*args, today=today) == first
     assert cache.status["pickle_fingerprints"] == 2
     assert cache.status["hits"] == 1
-    assert manager._historical_summary_path == "canonical_midnight_combined_lookup_replay"
-    assert manager._historical_cached_comparison(*args, today=today, summary_only=True) == first
+    assert (
+        manager._historical_summary_path == "canonical_midnight_combined_lookup_replay"
+    )
+    assert (
+        manager._historical_cached_comparison(*args, today=today, summary_only=True)
+        == first
+    )
     records[2].house_load_kw = 1.0
     assert manager._historical_cached_comparison(*args, today=today) is None
     manager._historical_batch_summary(*args, today=today)

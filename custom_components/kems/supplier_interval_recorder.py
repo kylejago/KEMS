@@ -435,9 +435,7 @@ class SupplierIntervalRecorder:
                     now=now,
                 )
 
-            self._physical_calibration = await self._hass.async_add_executor_job(
-                review
-            )
+            self._physical_calibration = await self._hass.async_add_executor_job(review)
         except (OSError, TypeError, ValueError, OverflowError):
             self._physical_calibration = {"status": "invalid_or_unbound_reference"}
             _LOGGER.warning("KEMS physical calibration reference not accepted")

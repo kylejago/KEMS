@@ -87,9 +87,7 @@ class TomorrowSocHandoffAgileSmartExportManager(
         self._midnight_replay_seed_applied = False
         self._midnight_replay_augmented_days: set[str] = set()
 
-    def _prepare_day_replay(
-        self, records, agile_soc, full_soc, *, projection=False
-    ):
+    def _prepare_day_replay(self, records, agile_soc, full_soc, *, projection=False):
         """Use the exact same sorted, boundary-augmented inputs for all lookups."""
         day_records = sorted(records, key=lambda item: item.timestamp)
         if not day_records or projection:
@@ -101,9 +99,7 @@ class TomorrowSocHandoffAgileSmartExportManager(
         ):
             day_records.append(boundary)
             day_records.sort(key=lambda item: item.timestamp)
-            getattr(self, "_midnight_replay_augmented_days", set()).add(
-                day.isoformat()
-            )
+            getattr(self, "_midnight_replay_augmented_days", set()).add(day.isoformat())
         if day == getattr(self, "_midnight_replay_first_day", None):
             persisted_agile = _persisted_ending_soc(
                 self._daily, day, "agile_smart_export"

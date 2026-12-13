@@ -90,8 +90,8 @@ def _charge_kwh(power, start, end):
 def _overnight_blocks(power, soc, now):
     """Find contiguous measured mid-SOC rises; no full-window extrapolation."""
     stamps, values = soc
-    day = stamps[0].astimezone(_LONDON).date()
     today = now.astimezone(_LONDON).date()
+    day = max(stamps[0].astimezone(_LONDON).date(), today - timedelta(days=30))
     results = []
     while day <= today:
         start = datetime.combine(day - timedelta(days=1), time(23, 30), _LONDON)
@@ -158,7 +158,9 @@ def _counter_days(series, complete, now):
         if not first_day <= day < last_day or day >= now.astimezone(_LONDON).date():
             continue
         start = datetime.combine(day, time.min, _LONDON).astimezone(UTC)
-        end = datetime.combine(day + timedelta(days=1), time.min, _LONDON).astimezone(UTC)
+        end = datetime.combine(day + timedelta(days=1), time.min, _LONDON).astimezone(
+            UTC
+        )
         a = bisect_right(stamps, start) - 1
         b = bisect_left(stamps, start)
         c = bisect_right(stamps, end) - 1
