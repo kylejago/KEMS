@@ -314,10 +314,7 @@ def test_diagnostics_are_bounded_and_do_not_change_control_or_publication():
             for item in ast.walk(update)
             if isinstance(item, ast.Call)
             and (
-                (
-                    isinstance(item.func, ast.Attribute)
-                    and item.func.attr == "_publish"
-                )
+                (isinstance(item.func, ast.Attribute) and item.func.attr == "_publish")
                 or (
                     isinstance(item.func, ast.Name)
                     and item.func.id == "publish_live_overlay"
