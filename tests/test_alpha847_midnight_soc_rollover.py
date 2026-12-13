@@ -317,3 +317,48 @@ def test_alpha847_runtime_scope_and_release_metadata() -> None:
         ("0.8.0-alpha8-web.", "0.9.0-alpha9-web.")
     )
     assert bundle["components"]["panel"]["version"] == "0.9.0-alpha9-panel.4"
+
+
+def test_production_rollover_cache_applies_current_seed_on_every_exact_hit():
+    agile, rollover, tariff_module = _load_modules()
+    records = _snapshots(agile)
+    manager = _manager(agile, rollover, records)
+    runtime = importlib.import_module(
+        "custom_components.kems.agile_smart_export_runtime_base"
+    )
+    manager._historical_replay_cache = runtime.HistoricalReplayCache(
+        field_vector_fingerprints=True
+    )
+    manager._product_code = "AGILE-OUTGOING-TEST"
+    manager._tariff_code = "E-1R-AGILE-OUTGOING-TEST-L"
+    manager._last_analysis = records[-1].timestamp
+    manager._settled_midnight_rollover_seed = {
+        "source_date": "2026-08-28",
+        "target_date": "2026-08-29",
+        "agile_midnight_soc_percent": 11.738,
+    }
+    args = (records[:2], _config(agile), _tariff(tariff_module), 18.544, 18.544, None)
+    today = date(2026, 8, 29)
+    cache = manager._historical_replay_cache
+    first = manager._historical_batch_summary(*args, today=today)
+    assert "slot_plan" not in first
+    assert first["agile_smart_export"]["ending_soc_percent"] == 11.738
+    assert cache.status["pickle_fingerprints"] == 1
+    manager._settled_midnight_rollover_seed["agile_midnight_soc_percent"] = 12.738
+    second = manager._historical_batch_summary(*args, today=today)
+    assert second["agile_smart_export"]["ending_soc_percent"] == 12.738
+    assert cache.status["pickle_fingerprints"] == 2
+    assert cache.status["hits"] == 1
+    assert (
+        manager._historical_summary_path == "canonical_rollover_combined_lookup_replay"
+    )
+    assert (
+        manager._historical_cached_comparison(*args, today=today, summary_only=True)
+        == second
+    )
+    manager._settled_midnight_rollover_seed = None
+    unseeded = manager._historical_batch_summary(*args, today=today)
+    assert unseeded["agile_smart_export"]["ending_soc_percent"] != 12.738
+    assert "soc_rollover_source" not in unseeded["agile_smart_export"]
+    manager._midnight_replay_boundaries[today.replace(day=28)].house_load_kw = 1
+    assert manager._historical_cached_comparison(*args, today=today) is None

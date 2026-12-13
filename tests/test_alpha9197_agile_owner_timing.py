@@ -17,6 +17,7 @@ from time import perf_counter, thread_time
 from types import SimpleNamespace
 
 import pytest
+from kems_core.settlement_publication_coalescing import publish_live_overlay
 
 ROOT = Path(__file__).parents[1] / "custom_components" / "kems"
 
@@ -155,6 +156,7 @@ def _production_classes():
 
     namespace = {
         "Base": _Base,
+        "publish_live_overlay": publish_live_overlay,
         "perf_counter": perf_counter,
         "thread_time": thread_time,
         "_future_today_projection": future,
@@ -311,8 +313,13 @@ def test_diagnostics_are_bounded_and_do_not_change_control_or_publication():
             item
             for item in ast.walk(update)
             if isinstance(item, ast.Call)
-            and isinstance(item.func, ast.Attribute)
-            and item.func.attr == "_publish"
+            and (
+                (isinstance(item.func, ast.Attribute) and item.func.attr == "_publish")
+                or (
+                    isinstance(item.func, ast.Name)
+                    and item.func.id == "publish_live_overlay"
+                )
+            )
         ]
         assert len(calls) == 1
         assert "_kems_defer_flow_live_update_publish" not in ast.unparse(update)

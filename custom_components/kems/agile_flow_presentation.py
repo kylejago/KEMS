@@ -26,6 +26,7 @@ from .kems_core import (
     Snapshot,
     SolarForecastState,
 )
+from .kems_core.settlement_publication_coalescing import publish_live_overlay
 from .kems_core.slot_flow import build_slot_flow
 from .kems_core.slot_timestamps import parse_slot_timestamp
 from .tariff import TariffSettings
@@ -706,14 +707,7 @@ class FlowPresentationAgileSmartExportManager(MidnightRolloverAgileSmartExportMa
         # HA writes for identical state+attributes within the live overlays.
         # The existing base _set comparison still writes every changed value.
         live_publish_started = perf_counter()
-        previous_identical_guard = getattr(
-            self, "_kems_suppress_identical_base_publication", False
-        )
-        self._kems_suppress_identical_base_publication = True
-        try:
-            self._publish(self._state)
-        finally:
-            self._kems_suppress_identical_base_publication = previous_identical_guard
+        publish_live_overlay(self)
         self._kems_flow_live_update_performance = {
             "projection_contract_seconds": round(
                 live_publish_started - live_phase_started, 3

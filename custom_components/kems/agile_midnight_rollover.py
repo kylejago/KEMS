@@ -27,6 +27,7 @@ from homeassistant.helpers.storage import Store
 
 from . import agile_smart_export as agile
 from .agile_current_day_settlement import SettledCurrentDayAgileSmartExportManager
+from .agile_tomorrow_soc_handoff import TomorrowSocHandoffAgileSmartExportManager
 from .const import DOMAIN
 
 ROLLOVER_STORE_VERSION = 1
@@ -139,8 +140,11 @@ class MidnightRolloverAgileSmartExportManager(SettledCurrentDayAgileSmartExportM
         full_soc,
         learned_forecast,
         projection: bool = False,
+        *,
+        historical_summary: bool = False,
     ):
         """Let accounting replay run, then keep its stale SOC out of rollover."""
+        options = {"historical_summary": True} if historical_summary else {}
         result = super()._compare_day(
             records,
             config,
@@ -149,8 +153,13 @@ class MidnightRolloverAgileSmartExportManager(SettledCurrentDayAgileSmartExportM
             full_soc,
             learned_forecast,
             projection=projection,
+            **options,
         )
-        if projection or not records:
+        return self._apply_settled_rollover(result, records, projection=projection)
+
+    def _apply_settled_rollover(self, result, records, *, projection=False):
+        """Apply the current seed to a detached replay result, not its cache."""
+        if result is None or projection or not records:
             return result
 
         seed = self._settled_midnight_rollover_seed
@@ -176,6 +185,69 @@ class MidnightRolloverAgileSmartExportManager(SettledCurrentDayAgileSmartExportM
         self._settled_midnight_seed_applied = True
         self._settled_midnight_stale_replay_soc = replay_soc
         return result
+
+    def _canonical_rollover_lookup(self):
+        owner = MidnightRolloverAgileSmartExportManager
+        return (
+            getattr(self._compare_day, "__func__", None) is owner._compare_day
+            and getattr(self._historical_cached_comparison, "__func__", None)
+            is owner._historical_cached_comparison
+            and getattr(self._apply_settled_rollover, "__func__", None)
+            is owner._apply_settled_rollover
+            and getattr(self._prepare_day_replay, "__func__", None)
+            is TomorrowSocHandoffAgileSmartExportManager._prepare_day_replay
+        )
+
+    def _historical_cached_comparison(
+        self,
+        records,
+        config,
+        tariff,
+        agile_soc,
+        full_soc,
+        learned_forecast,
+        *,
+        today,
+        summary_only=False,
+    ):
+        canonical = self._canonical_rollover_lookup()
+        if (
+            canonical
+            and records
+            and records[0].timestamp.astimezone(agile.LONDON).date() < today
+        ):
+            records, agile_soc, full_soc = self._prepare_day_replay(
+                records, agile_soc, full_soc
+            )
+        result = super()._historical_cached_comparison(
+            records,
+            config,
+            tariff,
+            agile_soc,
+            full_soc,
+            learned_forecast,
+            today=today,
+            summary_only=summary_only,
+        )
+        if canonical:
+            return self._apply_settled_rollover(result, records)
+        return result
+
+    def _historical_batch_summary(self, *args, today):
+        """Exactly one prepared replay lookup, followed by the current seed."""
+        analysis = getattr(self, "_last_analysis", None)
+        if (
+            self._canonical_rollover_lookup()
+            and getattr(self, "_historical_replay_cache", None) is not None
+            and args
+            and args[0]
+            and args[0][0].timestamp.astimezone(agile.LONDON).date() < today
+            and isinstance(analysis, datetime)
+            and analysis.astimezone(agile.LONDON).date() == today
+        ):
+            self._historical_summary_path = "canonical_rollover_combined_lookup_replay"
+            return self._compare_day(*args, historical_summary=True)
+        return super()._historical_batch_summary(*args, today=today)
 
     def _capture_active_cheap_rollover_seed(self, now: datetime) -> None:
         """Capture only a handoff grounded in current SOC inside cheap time."""

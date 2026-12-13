@@ -169,7 +169,12 @@ def test_full_publish_and_physical_control_order_remains_original():
     rolling = (ROOT / "agile_rolling_replan_runtime.py").read_text(encoding="utf-8")
     for layer in (flow, canonical, solar):
         assert "self._publish(self._state)" in layer
-        assert "self._kems_suppress_identical_base_publication = True" in layer
+        assert "publish_live_overlay(self)" in layer
+    helper = (ROOT / "kems_core" / "settlement_publication_coalescing.py").read_text(
+        encoding="utf-8"
+    )
+    assert "manager._kems_suppress_identical_base_publication = True" in helper
+    assert "manager._publish(manager._state)" in helper
     assert "_ORIGINAL_RUNTIME_PUBLISH(self, state)" in rolling
     assert "super()._publish(state)" in runtime
     assert "overlay_completed_happy_hour_flow(" in runtime

@@ -65,13 +65,19 @@ def test_three_live_publications_remain_synchronous_and_flag_scoped(
 ) -> None:
     source = (KEMS / filename).read_text(encoding="utf-8")
     assert source.count("self._publish(self._state)") >= 1
-    assert 'self, "_kems_suppress_identical_base_publication", False' in source
-    assert "self._kems_suppress_identical_base_publication = True" in source
-    assert "finally:" in source
-    assert (
-        "self._kems_suppress_identical_base_publication = previous_identical_guard"
-        in source
+    assert "publish_live_overlay(self)" in source
+    helper = (KEMS / "kems_core" / "settlement_publication_coalescing.py").read_text(
+        encoding="utf-8"
     )
+    guard = helper.split("def publish_live_overlay(", 1)[1]
+    assert (
+        'getattr(manager, "_kems_suppress_identical_base_publication", False)' in guard
+    )
+    assert "manager._kems_suppress_identical_base_publication = True" in guard
+    assert "manager._publish(manager._state)" in guard
+    assert "finally:" in guard
+    assert "manager._kems_suppress_identical_base_publication = previous" in guard
+    assert "await " not in guard
     assert "_kems_defer_flow_live_update_publish" not in source
     assert "_kems_defer_canonical_live_update_publish" not in source
 

@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.313
+
+- Use one exact historical replay lookup in the production settled-midnight rollover owner; apply the latest settled seed to isolated results on hits and misses. Preserve full fingerprint checks, successor fallback, live/projection behaviour and sequential SOC carry.
+- Evaluate a mid-SOC empirical sampled-charge response using chronological training and the last two distinct nights as holdout. No capacity, efficiency, full-charge timing or live control authority.
+- Distinguish unavailable counter states from observed numeric decreases without authorising backfill. Expose independently bracketed house observations blocked by native history or tariff/EV proof; no unsupported demand restoration.
+- Share the synchronous exact-write guard between the three live publication wrappers; all state mutation and publication order remain intact.
+
 ## 0.9.0-alpha9.312
 
 - Consolidate the canonical midnight SOC/boundary preparation with historical cache lookup and evaluation. A historical batch now verifies the exact prepared inputs once; standalone lookups use the same boundary and previous-day SOC seed. Unknown comparison owners, live/future replay and exact full SHA-256 validation are preserved.
