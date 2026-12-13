@@ -102,10 +102,13 @@ def review_supplier_csv(energy, charges, rows, *, now):
             if energy.ingest([row], source="octopus_csv", now=now):
                 accepted_energy += 1
                 changes = True
-            if kind in ELECTRICITY and not price_conflict:
-                if charges.ingest([row], source="octopus_csv", now=now):
-                    accepted_charge += 1
-                    changes = True
+            if (
+                kind in ELECTRICITY
+                and not price_conflict
+                and charges.ingest([row], source="octopus_csv", now=now)
+            ):
+                accepted_charge += 1
+                changes = True
 
         csv_charge = round(sum(row["charge_pence"] for row in group), 6)
         auto_charge = (
