@@ -439,3 +439,18 @@ def test_current_slot_is_not_spare_future_export_capacity():
     result = evaluate_solar_routing_shadow(**args)
     assert result["status"] == "insufficient_evidence"
     assert "spare future export capacity" in result["reason"]
+
+
+def test_active_happy_hour_preempts_discretionary_solar_routing():
+    args = _inputs(current_rate=25.0, future_rate=15.0)
+    args["agile_state"]["happy_hour_plan"] = {
+        "enabled": True,
+        "start": (NOW - timedelta(minutes=10)).isoformat(),
+        "end": (NOW + timedelta(minutes=50)).isoformat(),
+        "happy_hour_import_authority_active": False,
+    }
+    result = evaluate_solar_routing_shadow(**args)
+    assert result["status"] == "higher_priority"
+    assert result["reason"] == "Happy Hour reward window"
+    args["agile_state"]["happy_hour_plan"]["end"] = NOW.isoformat()
+    assert evaluate_solar_routing_shadow(**args)["status"] == "feed_in_first_candidate"

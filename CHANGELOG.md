@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.312
+
+- Consolidate the canonical midnight SOC/boundary preparation with historical cache lookup and evaluation. A historical batch now verifies the exact prepared inputs once; standalone lookups use the same boundary and previous-day SOC seed. Unknown comparison owners, live/future replay and exact full SHA-256 validation are preserved.
+- Reconcile rounding of supplier half-hour charges at low consumption against the independently retained native tariff, rather than treating an unstable charge/kWh quotient as a rate discrepancy. Preserve actual supplier costs and all EV, tariff freshness, demand coverage and reward gates. Expose nonexclusive rejected durations by cause.
+- Add local bounded battery power/SOC and lifetime-counter comparison against independent supplier-day totals, without extrapolating missing samples or approving a new model, backfill, reward credit or physical command.
+- Explicitly preempt discretionary solar-routing shadow candidates during an active Happy Hour window even when charge authority is withheld. No live solar mode switch or safety limit change.
+
 ## 0.9.0-alpha9.311
 
 - Accept an optional local high-resolution household power state reference, tied to the configured source. Only bounded adjacent observations can restore missing house power in independent supplier-day baseline replay; retained EV membership, tariff and native interval bounds still apply. No historical live-control or native ledger edits.

@@ -296,6 +296,17 @@ def evaluate_solar_routing_shadow(
         return verdict("higher_priority", "Confirmed cheap charging")
     if getattr(snapshot, "saving_session_active", False):
         return verdict("higher_priority", "Power Down event")
+    happy_hour = agile_state.get("happy_hour_plan")
+    if isinstance(happy_hour, Mapping):
+        start = _time(happy_hour.get("start"))
+        end = _time(happy_hour.get("end"))
+        if happy_hour.get("happy_hour_import_authority_active") is True or (
+            happy_hour.get("enabled") is True
+            and start is not None
+            and end is not None
+            and start <= now < end
+        ):
+            return verdict("higher_priority", "Happy Hour reward window")
     plan = agile_state.get("rolling_export_plan")
     if not isinstance(plan, Mapping) or not plan.get("available"):
         return verdict("insufficient_evidence", "No physical rolling export plan")

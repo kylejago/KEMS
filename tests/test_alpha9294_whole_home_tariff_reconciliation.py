@@ -245,3 +245,49 @@ def test_independent_complete_demand_rebuild_uses_corrected_rate():
         now=NOW,
         commissioning_date=date(2026, 10, 1),
     )["supplier_bill"]["applied"]
+
+
+def test_supplier_rounding_does_not_invalidate_low_import_baseline():
+    ref, energy, charges, midnight = _complete_supplier_day()
+    key = ("electricity_import", midnight.isoformat())
+    energy.rows[key]["kwh"] = 0.001
+    charge = charges.rows[(*key, "octopus_integration")]
+    charge["kwh"] = 0.001
+    charge["charge_pence"] = 0.04
+    native = {
+        "2026-12-05": {
+            "import_cost_pence": 109,
+            "actual_avoided_import_value_pence": 35,
+            "export_income_pence": 0,
+            "actual_system_value_pence": 35,
+        }
+    }
+    history = [
+        Snapshot(
+            timestamp=midnight + timedelta(minutes=i * 5),
+            house_load_kw=1 if i < 6 else 0,
+            ev_charging=False,
+            ev_power_kw=0,
+            current_import_rate=36,
+        )
+        for i in range(289)
+    ]
+
+    def review():
+        return review_whole_home_tariffs(
+            ref, charges, energy, native, history, now=NOW,
+            commissioning_date=date(2026, 10, 1),
+        )["supplier_bill"]
+
+    valid = review()
+    assert valid["baseline_rebuilt"]["2026-12-05"]["rebuilt_baseline_pence"] == 18
+    coverage = valid["baseline_coverage"]["2026-12-05"]
+    assert coverage["supplier_charge_rounding_reconciled_slots"] == [
+        midnight.isoformat()
+    ]
+    charge["charge_pence"] = 0.12
+    rejected = review()
+    assert not rejected["baseline_rebuilt"]
+    assert rejected["baseline_coverage"]["2026-12-05"][
+        "rejected_seconds_by_reason_nonexclusive"
+    ]["supplier_native_tariff_disagrees"] == 1800

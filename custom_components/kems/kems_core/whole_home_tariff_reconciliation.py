@@ -417,6 +417,7 @@ def review_supplier_bill_days(
     baseline_rebuilt = {}
     baseline_withheld = {}
     rates_by_day = {}
+    charges_by_day = {}
     for day, slots in wanted.items():
         native = daily.get(day, {})
         original = _finite(native.get("import_cost_pence"))
@@ -435,6 +436,7 @@ def review_supplier_bill_days(
         ).astimezone(UTC)
         total = 0.0
         slot_rates = {}
+        slot_charges = {}
         reason = None
         while cursor < end:
             key = cursor.isoformat()
@@ -487,6 +489,7 @@ def review_supplier_bill_days(
                 rate = cost / kwh if kwh > 0 else None
             total += cost
             slot_rates[key] = rate
+            slot_charges[key] = (kwh, cost)
             cursor += _HALF_HOUR
         if reason is not None:
             withheld[day] = reason
@@ -499,6 +502,7 @@ def review_supplier_bill_days(
             "basis": "complete_supplier_meter_day_with_explicit_tariff_overrides",
         }
         rates_by_day[day] = slot_rates
+        charges_by_day[day] = slot_charges
 
     # A counterfactual must not borrow the actual grid import when home demand
     # is unavailable. Require every second of the local day to have bounded
@@ -508,6 +512,8 @@ def review_supplier_bill_days(
     slot_seconds = defaultdict(float)
     rejected = defaultdict(set)
     recovered_seconds = defaultdict(float)
+    rounding_slots = defaultdict(set)
+    rejected_reasons = defaultdict(lambda: defaultdict(float))
     bad = set()
     # No eligible supplier day means no independent baseline replay is needed.
     replay = ordered if rates_by_day else []
@@ -542,32 +548,47 @@ def review_supplier_bill_days(
                     and (b - a).total_seconds() <= 360
                 ):
                     recovered_kwh = recovered_house.energy(cursor, stop)
-                if (
-                    (b - a).total_seconds() > 360
-                    or (house_missing and recovered_kwh is None)
-                    or left.ev_charging is None
-                    or (
-                        left.ev_charging is True
-                        and (
-                            ev is None
-                            or ev < 0
-                            or "ev_power_kw" in stale
-                            or left.ev_load_in_house_load is None
-                        )
-                    )
-                    or native_rate is None
-                    or native_rate < 0
-                    or "current_import_rate" in left.tariff_stale_fields
-                    or (
-                        key not in wanted[day]
-                        and rate is not None
-                        and abs(rate - native_rate) > 0.1
+                reasons = []
+                if (b - a).total_seconds() > 360:
+                    reasons.append("native_observation_gap")
+                if house_missing and recovered_kwh is None:
+                    reasons.append("house_demand_unavailable")
+                if left.ev_charging is None or (
+                    left.ev_charging is True
+                    and (
+                        ev is None
+                        or ev < 0
+                        or "ev_power_kw" in stale
+                        or left.ev_load_in_house_load is None
                     )
                 ):
+                    reasons.append("ev_demand_or_membership_unverified")
+                tariff_valid = (
+                    native_rate is not None
+                    and native_rate >= 0
+                    and "current_import_rate" not in left.tariff_stale_fields
+                )
+                applied_rate = native_rate if rate is None else rate
+                if not tariff_valid:
+                    reasons.append("native_tariff_unverified")
+                elif key not in wanted[day] and rate is not None:
+                    # A rounded supplier charge divided by very small kWh can
+                    # imply a very different rate. Compare money, not a noisy
+                    # quotient; retain the independently recorded native rate
+                    # when the exact interval's charge corroborates it.
+                    kwh, charge = charges_by_day[day][key]
+                    if abs(charge - kwh * native_rate) <= 0.011:
+                        applied_rate = native_rate
+                        if abs(rate - native_rate) > 0.1 and not reasons:
+                            rounding_slots[day].add(key)
+                    elif abs(rate - native_rate) > 0.1:
+                        reasons.append("supplier_native_tariff_disagrees")
+                if reasons:
                     bad.add(day)
                     rejected[day].add(key)
+                    for reason in reasons:
+                        rejected_reasons[day][reason] += duration
                 else:
-                    applied_rate = native_rate if rate is None else rate
                     if recovered_kwh is None:
                         demand = house
                         if (
@@ -600,6 +621,11 @@ def review_supplier_bill_days(
             "rejected_observation_slots": sorted(rejected[day]),
             "observed_seconds": round(seconds[day], 3),
             "recovered_house_seconds": round(recovered_seconds[day], 3),
+            "supplier_charge_rounding_reconciled_slots": sorted(rounding_slots[day]),
+            "rejected_seconds_by_reason_nonexclusive": {
+                reason: round(duration, 3)
+                for reason, duration in sorted(rejected_reasons[day].items())
+            },
         }
         native = daily[day]
         original = row["original_import_pence"]
