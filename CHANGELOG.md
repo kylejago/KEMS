@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.308
+
+- Add an opt-in local supplier CSV reference intake, refreshed with the existing 30-minute supplier scan and at setup. Validate exact UTC half hours, reject malformed or duplicate conflicting rows atomically, and preserve prior evidence. Never upload customer data in a release.
+- Add complete local-day CSV energy/charge/standing totals, separate integration comparison and conflict reasons; report revised costs even when the gross ROI review rightly withholds them. No assumption that estimated charges are settlement or that reward credits are independent of revised charges.
+- Accept complete-day nonconflicting gas CSV intervals and compatible missing electricity evidence into the existing persistent stores. Conflicting prices or energy remain read-only review evidence. Existing independent gross-rate and reward-overlap gates govern any financial projection; no change to physical control.
+
 ## 0.9.0-alpha9.307
 
 - Request a coordinator scan at the authorised reward-hour boundary and a separate follow-up scan after the acknowledged cheap-period stop. Keep independent Self Use and MinSOC verification; never lower the floor in the stop-only phase.

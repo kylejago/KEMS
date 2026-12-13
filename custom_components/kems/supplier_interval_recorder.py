@@ -26,6 +26,7 @@ from .kems_core.supplier_charges import (
     recover_historical_baselines,
     supplier_cost_rows,
 )
+from .kems_core.supplier_csv_review import REVIEW_FORMAT, review_supplier_csv
 from .kems_core.supplier_intervals import (
     _LONDON,
     FORMAT,
@@ -52,6 +53,7 @@ _FILE_NAME = "kems_supplier_intervals.json"
 _GAS_REFERENCE_FILE = "kems_gas_daily_reference.json"
 _GAS_CSV_FILE = "kems_supplier_gas_intervals.json"
 _CHARGE_FILE = "kems_supplier_charges.json"
+_REVIEW_FILE = "kems_supplier_review_intervals.json"
 _WHOLE_HOME_RATE_FILE = "kems_supplier_whole_home_rates.json"
 _MAX_FILE_BYTES = 10_000_000
 
@@ -96,11 +98,13 @@ class SupplierIntervalRecorder:
         self._history_status = {"status": "not_attempted"}
         self._history_retry_at: datetime | None = None
         self._status: dict[str, Any] = {"status": "not_loaded"}
+        self._csv_review: dict[str, Any] = {"status": "not_supplied"}
 
     @property
     def status(self) -> dict[str, Any]:
         return {
             **self._status,
+            "local_supplier_csv_review": dict(self._csv_review),
             "historical_charge_recovery": {
                 **self._history_status,
                 "next_retry_at": (
@@ -301,6 +305,30 @@ class SupplierIntervalRecorder:
         except (OSError, ValueError, TypeError):
             _LOGGER.warning("KEMS supplier charge reference file not accepted")
 
+    async def _async_read_supplier_review_file(self, now):
+        """Local opt-in reference, refreshed without an inverter or HA restart."""
+        try:
+            data = await self._hass.async_add_executor_job(
+                _read_bootstrap, Path(self._hass.config.path(_REVIEW_FILE))
+            )
+            if data is None:
+                self._csv_review = {"status": "not_supplied"}
+                return
+            if not isinstance(data, dict) or data.get("format") != REVIEW_FORMAT:
+                raise ValueError("Invalid supplier CSV review format")
+            changed, audit = await self._hass.async_add_executor_job(
+                lambda: review_supplier_csv(
+                    self._ledger, self._charges, data.get("rows"), now=now
+                )
+            )
+            self._dirty |= changed
+            self._csv_review = audit
+            if changed:
+                self._reviewed_roi_cache = None
+        except (OSError, ValueError, TypeError):
+            self._csv_review = {"status": "invalid_reference"}
+            _LOGGER.warning("KEMS supplier CSV review reference not accepted")
+
     async def _async_read_gas_csv_file(self, now):
         try:
             data = await self._hass.async_add_executor_job(
@@ -371,6 +399,7 @@ class SupplierIntervalRecorder:
                         data.get("rows") or [], source="octopus_csv", now=now
                     )
                 )
+            await self._async_read_supplier_review_file(now)
             # Persist the migration even if the original CSV is unchanged.
             self._dirty |= (
                 bool(self._ledger.quarantined_gas)
@@ -1023,6 +1052,7 @@ class SupplierIntervalRecorder:
             await self._async_read_charge_file(now)
             await self._async_read_whole_home_rate_file(now)
             await self._async_read_gas_csv_file(now)
+            await self._async_read_supplier_review_file(now)
             for kind, candidates in found.items():
                 availability[kind] = "ambiguous_or_unmapped"
                 if len(candidates) != 1:
