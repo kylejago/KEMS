@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.318
+
+- Hotfix: accept fresh same-config-entry Intelligent planned-dispatch sensor with general slot on when explicit dispatch attributes are absent. Confirmed primary routes no longer depend on Ohme plan retrieval or sampled allowance, including connected smart-charge pre-start. Preserve explicit conflicting evidence vetoes, fresh EV and whole-home declaration gates, physical protections, and conservative measured Ohme-only fallback. Sensor-only leases expire at the earlier of the half-hour boundary or evidence freshness deadline; no exact dispatch end or supplier settlement is inferred.
+
 ## 0.9.0-alpha9.317
 
 - Hotfix: a fresh explicit active Octopus smart-charge dispatch uses the existing shared cheap-period route even when the conservative sampled allowance is exhausted or uncertain. The allowance remains visible, not supplier-verified; incomplete primary dispatch details and Ohme fallback retain the existing cap. No change to physical protection, pre-start evidence requirements, expiry or settlement authority.

@@ -1,8 +1,8 @@
 """One whole-home cheap control route with bounded extra-slot qualification.
 
-A fresh explicit supplier smart dispatch is operational authority, not
-settlement or six-hour-cap evidence. The sampled allowance remains a
-conservative gate for fallback and incomplete primary dispatch details.
+A fresh explicit or registered dedicated supplier smart dispatch is operational
+authority, not settlement or six-hour-cap evidence. The sampled allowance
+remains a conservative gate for Ohme-only fallback.
 """
 
 from __future__ import annotations
@@ -208,6 +208,26 @@ def registered_primary_dispatch(registry, states, now):
     return result
 
 
+def _dedicated_dispatch_end(primary, now):
+    """Bound an on/off supplier dispatch lease without inventing an end time."""
+    age = _finite(primary.get("age_seconds"))
+    dispatch_age = _finite(primary.get("planned_dispatch_age_seconds"))
+    if (
+        primary.get("planned_dispatch_on") is not True
+        or not primary.get("registered_entity_id")
+        or not primary.get("planned_dispatch_entity_id")
+        or age is None
+        or dispatch_age is None
+        or not 0 <= age < PRIMARY_MAX_AGE_SECONDS
+        or not 0 <= dispatch_age < PRIMARY_MAX_AGE_SECONDS
+    ):
+        return None
+    return min(
+        _slot(now) + HALF_HOUR,
+        now + timedelta(seconds=PRIMARY_MAX_AGE_SECONDS - max(age, dispatch_age)),
+    )
+
+
 def _fallback_end(plan, now):
     if not isinstance(plan, dict) or plan.get("recent_observation") is not True:
         return None
@@ -297,35 +317,25 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
             end = _aware(primary.get("end"))
             source = "octopus_intelligent_tariff"
             reason = primary.get("reason", "primary_unconfirmed")
-            if (
-                reason == "primary_dispatch_details_missing"
-                and primary.get("planned_dispatch_on") is True
-            ):
-                end = _fallback_end(plan, now)
+            if reason == "primary_dispatch_details_missing":
+                end = _dedicated_dispatch_end(primary, now)
                 if end is not None:
-                    source = "octopus_intelligent_dispatch_and_ohme_plan"
-                    reason = "primary_dispatch_plan_corroborated"
+                    source = "octopus_intelligent_planned_dispatch_sensor"
+                    reason = "primary_dedicated_smart_dispatch"
             elif reason != "primary_active_smart_dispatch":
                 end = None
-            if pending:
-                # Pre-start permission needs both supplier dispatch and a
-                # current matching charger plan; plan alone cannot start EV.
-                plan_end = _fallback_end(plan, now)
-                end = min(end, plan_end) if end and plan_end else None
-                if end is None:
-                    reason = "pending_ev_requires_active_supplier_dispatch_and_plan"
         elif measured:
             end = _fallback_end(plan, now)
             source = "kems_ohme_plan_fallback"
             reason = "fallback_plan_unconfirmed"
         else:
-            reason = "pending_ev_requires_active_supplier_dispatch_and_plan"
+            reason = "pending_ev_requires_active_supplier_dispatch"
         if end is not None and now < end:
             allowance = sampled_allowance(history, snapshot)
-            if (
-                source == "octopus_intelligent_tariff"
-                and primary.get("reason") == "primary_active_smart_dispatch"
-            ):
+            if source in {
+                "octopus_intelligent_tariff",
+                "octopus_intelligent_planned_dispatch_sensor",
+            }:
                 # The supplier has explicitly scheduled this active dispatch.
                 # Uncertain local history must not override that authority.
                 reason = "qualified_primary_whole_home_cheap"
@@ -371,15 +381,14 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
     # The resolved cheap state, not a raw external binary sensor, is shared
     # by planning, control, live accounting and the retained replay.
     ages = dict(snapshot.tariff_source_age_seconds)
-    source_age = (
-        primary.get("age_seconds")
-        if source == "octopus_intelligent_tariff" and not pending
-        else max(
-            float(plan.get("last_success_age_seconds") or 0.0),
-            float(primary.get("age_seconds") or 0.0),
-            float(primary.get("planned_dispatch_age_seconds") or 0.0),
+    if source == "octopus_intelligent_planned_dispatch_sensor":
+        source_age = max(
+            primary["age_seconds"], primary["planned_dispatch_age_seconds"]
         )
-    )
+    elif source == "octopus_intelligent_tariff":
+        source_age = primary.get("age_seconds")
+    else:
+        source_age = plan.get("last_success_age_seconds")
     for field in ("off_peak", "intelligent_slot", "current_import_rate", "offpeak_end"):
         ages[field] = max(age, float(source_age or 0.0))
     return replace(

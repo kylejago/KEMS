@@ -202,7 +202,7 @@ def test_extra_whole_home_charge_requires_explicit_whole_home_declaration():
             assert result.current_import_rate == 35.8828
 
 
-def test_pending_ev_requires_supplier_dispatch_and_active_plan():
+def test_pending_ev_requires_supplier_dispatch_not_ohme_plan():
     snapshot = _sample(ev_charging=False, ev_power_kw=0)
     args = dict(
         primary=_primary(),
@@ -212,12 +212,11 @@ def test_pending_ev_requires_supplier_dispatch_and_active_plan():
     )
     result = resolve_whole_home_extra(snapshot, **args)
     assert result.cheap_period_confirmed
-    assert result.offpeak_end == NOW + timedelta(minutes=12)
+    assert result.offpeak_end == NOW.replace(minute=30)
     assert result.intelligent_slot_evidence["whole_home_extra_prestart"]
     for changes in (
         {"primary": {"state": None}},
         {"primary": {"state": False}},
-        {"plan": {}},
         {"primary": {"state": True, "reason": "primary_non_smart_dispatch"}},
     ):
         assert not resolve_whole_home_extra(
@@ -246,7 +245,35 @@ def test_missing_dispatch_details_require_same_entry_smart_dispatch_sensor():
     }
     evidence = registered_primary_dispatch(registry, states, NOW)
     assert evidence["planned_dispatch_on"]
-    assert _resolve(primary=evidence).cheap_period_confirmed
+    result = _resolve(primary=evidence, plan={}, history=[])
+    assert result.cheap_period_confirmed
+    assert result.current_import_rate == 6.6
+    assert result.offpeak_end == NOW + timedelta(minutes=6)
+    assert result.intelligent_slot_evidence["sampled_allowance_reporting_only"]
+    assert result.intelligent_slot_evidence["whole_home_extra_source"] == (
+        "octopus_intelligent_planned_dispatch_sensor"
+    )
+    assert not result.intelligent_slot_evidence["sampled_smart_charge_allowance"][
+        "within_sampled_allowance"
+    ]
+    # A missing plan at startup cannot veto a fresh registered smart dispatch.
+    assert resolve_whole_home_extra(
+        _sample(ev_charging=False, ev_power_kw=0),
+        primary=evidence,
+        plan={},
+        policy=_policy(observed_charger_status="plugged_in"),
+        history=[],
+    ).cheap_period_confirmed
+    states[dispatch.entity_id].state = "off"
+    assert not _resolve(
+        primary=registered_primary_dispatch(registry, states, NOW)
+    ).cheap_period_confirmed
+    states[dispatch.entity_id].state = "on"
+    states[primary.entity_id].state = "off"
+    assert not _resolve(
+        primary=registered_primary_dispatch(registry, states, NOW)
+    ).cheap_period_confirmed
+    states[primary.entity_id].state = "on"
     states[dispatch.entity_id].last_reported = NOW - timedelta(minutes=7)
     assert not _resolve(
         primary=registered_primary_dispatch(registry, states, NOW)
@@ -303,7 +330,7 @@ def test_explicit_dispatch_uses_shared_cheap_route_when_sampled_cap_exhausted():
     assert _resolve(history=[]).cheap_period_confirmed
 
 
-def test_primary_prestart_keeps_plan_requirement_without_local_allowance_veto():
+def test_primary_prestart_needs_neither_plan_nor_local_allowance():
     snapshot = _sample(ev_charging=False, ev_power_kw=0)
     args = dict(
         primary=_primary(),
@@ -314,7 +341,48 @@ def test_primary_prestart_keeps_plan_requirement_without_local_allowance_veto():
     result = resolve_whole_home_extra(snapshot, **args)
     assert result.cheap_period_confirmed
     assert result.intelligent_slot_evidence["sampled_allowance_reporting_only"]
-    assert result.offpeak_end == NOW + timedelta(minutes=12)
-    assert not resolve_whole_home_extra(
+    assert result.offpeak_end == NOW.replace(minute=30)
+    assert resolve_whole_home_extra(
         snapshot, **{**args, "plan": {}}
     ).cheap_period_confirmed
+
+
+def test_live_dedicated_dispatch_uses_freshness_bounded_lease():
+    primary = {
+        "state": True,
+        "reason": "primary_dispatch_details_missing",
+        "age_seconds": 77.127096,
+        "registered_entity_id": "binary_sensor.intelligent_slot",
+        "planned_dispatch_on": True,
+        "planned_dispatch_age_seconds": 77.123863,
+        "planned_dispatch_entity_id": "binary_sensor.planned_dispatch",
+    }
+    result = resolve_whole_home_extra(
+        _sample(ev_power_kw=7.393),
+        primary=primary,
+        plan={},
+        policy=_policy(),
+        history=[],
+    )
+    assert result.cheap_period_confirmed
+    assert result.offpeak_end == NOW + timedelta(seconds=360 - 77.127096)
+    assert result.tariff_source_age_seconds["off_peak"] == 77.127096
+    assert result.intelligent_slot_evidence["sampled_allowance_reporting_only"]
+    for changes in (
+        {"planned_dispatch_age_seconds": 360},
+        {"age_seconds": 361},
+        {"planned_dispatch_entity_id": None},
+        {"reason": "primary_non_home_dispatch"},
+        {"reason": "primary_no_active_dispatch"},
+    ):
+        assert not _resolve(
+            primary={**primary, **changes}, plan={}, history=[]
+        ).cheap_period_confirmed
+    for policy in (
+        _policy(input_fresh=False),
+        _policy(declared_extra_slot_tariff="ev_only"),
+        _policy(observed_charge_mode="Max Charge"),
+    ):
+        assert not _resolve(
+            primary=primary, policy=policy, plan={}, history=[]
+        ).cheap_period_confirmed
