@@ -164,11 +164,9 @@ def review_whole_home_tariffs(
             if (
                 ev_kw is not None
                 and ev_kw > 0.15
-                and not {"ev_power_kw", "ev_status"} & set(
-                    getattr(row, "stale_fields", ())
-                )
-                and "current_import_rate"
-                not in getattr(row, "tariff_stale_fields", ())
+                and not {"ev_power_kw", "ev_status"}
+                & set(getattr(row, "stale_fields", ()))
+                and "current_import_rate" not in getattr(row, "tariff_stale_fields", ())
             ):
                 revised_rates[key].add((rate, day_rate))
 
@@ -211,9 +209,7 @@ def review_whole_home_tariffs(
                 <= 0.011
                 for k, row in rows
             )
-            and any(
-                abs(row["charge_pence"] - kwh * peak) <= 0.011 for _, row in rows
-            )
+            and any(abs(row["charge_pence"] - kwh * peak) <= 0.011 for _, row in rows)
         ):
             candidates[key] = (cheap, "reviewed_csv_whole_meter_cheap_rate")
     for key, rates in possible.items():

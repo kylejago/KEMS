@@ -43,9 +43,7 @@ def test_revised_supplier_charge_qualifies_only_matching_historical_cheap_rate()
     ]
     ledger.ingest(rows, source="octopus_csv", now=NOW)
     charges.ingest(rows, source="octopus_csv", now=NOW)
-    revised = [
-        {**row, "charge_pence": 19.8} if row["kwh"] else row for row in rows
-    ]
+    revised = [{**row, "charge_pence": 19.8} if row["kwh"] else row for row in rows]
     changed, audit = review_supplier_csv(ledger, charges, revised, now=NOW)
     assert not changed
     assert audit["charge_conflicting_intervals"] == 1
@@ -88,9 +86,12 @@ def test_revised_supplier_charge_qualifies_only_matching_historical_cheap_rate()
     assert not review([])["revised_csv_qualified_slots"]
     native["2026-12-05"]["happy_hour_estimated_credit_pence"] = 50
     assert not review(history)["supplier_bill"]["applied"]
-    assert charges.rows[("electricity_import", START.isoformat(), "octopus_csv")][
-        "charge_pence"
-    ] == 108
+    assert (
+        charges.rows[("electricity_import", START.isoformat(), "octopus_csv")][
+            "charge_pence"
+        ]
+        == 108
+    )
 
 
 def test_gas_revisions_report_both_values_without_replacing_original():
