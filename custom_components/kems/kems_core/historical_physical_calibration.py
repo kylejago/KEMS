@@ -194,6 +194,96 @@ def _empirical_charge_prediction(windows):
     return result
 
 
+def _high_soc_completion_shadow(power, soc, now):
+    """Measure first reported 80-to-100% completion, never extrapolate."""
+    stamps, values = soc
+    today = now.astimezone(_LONDON).date()
+    day = max(stamps[0].astimezone(_LONDON).date(), today - timedelta(days=30))
+    windows = []
+    while day <= today:
+        start = datetime.combine(day - timedelta(days=1), time(23, 30), _LONDON)
+        end = datetime.combine(day, time(5, 30), _LONDON)
+        if end > now:
+            break
+        lo = bisect_left(stamps, start.astimezone(UTC))
+        hi = bisect_right(stamps, end.astimezone(UTC))
+        anchor = None
+        energy = 0.0
+        for i in range(lo, hi - 1):
+            a, b = stamps[i : i + 2]
+            x, y = values[i : i + 2]
+            if anchor is None:
+                if x != 80:
+                    continue
+                anchor = a
+                energy = 0.0
+            if (
+                x is None
+                or y is None
+                or not 80 <= x <= y <= 100
+                or y - x > 4
+                or b - a > _SOC_GAP
+            ):
+                anchor = None
+                continue
+            kwh = _charge_kwh(power, a, b)
+            if kwh is None:
+                anchor = None
+                continue
+            energy += kwh
+            if y == 100:
+                if energy > 0:
+                    windows.append(
+                        {
+                            "date": day.isoformat(),
+                            "observed_minutes": (b - anchor).total_seconds() / 60,
+                            "sampled_charge_kwh": round(energy, 6),
+                        }
+                    )
+                break
+        day += timedelta(days=1)
+    result = {
+        "status": "insufficient_distinct_nights",
+        "scope": "observed_80_to_first_reported_100_only",
+        "windows": windows,
+        "candidate_nights": len(windows),
+        "control_authorised": False,
+        "capacity_or_efficiency_change_authorised": False,
+        "full_charge_time_prediction_approved": False,
+    }
+    if len(windows) < 5:
+        return result
+    training, holdout = windows[:-2], windows[-2:]
+    durations = [row["observed_minutes"] for row in training]
+    fitted = median(durations)
+    spread = (max(durations) - min(durations)) / fitted
+    checks = [
+        {
+            "date": row["date"],
+            "observed_minutes": round(row["observed_minutes"], 3),
+            "predicted_minutes": round(fitted, 3),
+            "absolute_error_minutes": round(
+                abs(row["observed_minutes"] - fitted), 3
+            ),
+        }
+        for row in holdout
+    ]
+    maximum_error = max(abs(row["observed_minutes"] - fitted) for row in holdout)
+    result.update(
+        status=(
+            "shadow_candidate"
+            if maximum_error <= 15 and spread <= 0.20
+            else "shadow_validation_failed"
+        ),
+        training_dates=[row["date"] for row in training],
+        fitted_minutes=round(fitted, 3),
+        training_relative_spread=round(spread, 6),
+        holdout=checks,
+        holdout_max_absolute_error_minutes=round(maximum_error, 3),
+    )
+    return result
+
+
 def _counter_days(series, complete, now):
     stamps, values = series
     rows = []
@@ -230,6 +320,10 @@ def _counter_days(series, complete, now):
             )
             row["unavailable_observations"] = unknown
             row["adjacent_numeric_decreases"] = decreases
+            numeric = [value for value in observed if value is not None]
+            row["numeric_decreases_including_across_outages"] = sum(
+                y < x for x, y in zip(numeric, numeric[1:], strict=False)
+            )
             if unknown or decreases:
                 row["status"] = "unknown_or_decreasing_counter"
                 row["rejection_detail"] = (
@@ -278,6 +372,9 @@ def review_physical_calibration(payload, *, sources, supplier_days, now):
             "overnight_windows": battery,
             "mid_soc_candidates": sum(row["mid_soc_candidate"] for row in battery),
             "empirical_shadow_prediction": _empirical_charge_prediction(battery),
+            "high_soc_completion_shadow": _high_soc_completion_shadow(
+                series["battery_power"], series["battery_soc"], now
+            ),
             "window_basis": "local_2330_to_0530_analysis_not_tariff_confirmation",
             "continuous_physical_energy_verified": False,
             "capacity_or_efficiency_change_authorised": False,

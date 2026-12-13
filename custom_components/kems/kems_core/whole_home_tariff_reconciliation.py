@@ -516,6 +516,7 @@ def review_supplier_bill_days(
     external_blocked_seconds = defaultdict(lambda: defaultdict(float))
     rounding_slots = defaultdict(set)
     rejected_reasons = defaultdict(lambda: defaultdict(float))
+    rejected_union_seconds = defaultdict(float)
     bad = set()
     # No eligible supplier day means no independent baseline replay is needed.
     replay = ordered if rates_by_day else []
@@ -596,6 +597,7 @@ def review_supplier_bill_days(
                         reasons.append("supplier_native_tariff_disagrees")
                 if reasons:
                     bad.add(day)
+                    rejected_union_seconds[day] += duration
                     rejected[day].add(key)
                     for reason in reasons:
                         rejected_reasons[day][reason] += duration
@@ -633,6 +635,16 @@ def review_supplier_bill_days(
             "missing_or_incomplete_slots": missing_slots,
             "rejected_observation_slots": sorted(rejected[day]),
             "observed_seconds": round(seconds[day], 3),
+            "rejected_observation_seconds": round(rejected_union_seconds[day], 3),
+            "unobserved_seconds": round(
+                max(
+                    len(rates_by_day[day]) * 1800
+                    - seconds[day]
+                    - rejected_union_seconds[day],
+                    0.0,
+                ),
+                3,
+            ),
             "recovered_house_seconds": round(recovered_seconds[day], 3),
             "external_house_bracketed_seconds": round(
                 external_bracketed_seconds[day], 3

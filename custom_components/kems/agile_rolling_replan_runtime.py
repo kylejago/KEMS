@@ -223,8 +223,10 @@ def _rolling_plan(
         if isinstance(getattr(self, "_kems_agile_publication_profile", None), dict)
         else None
     )
-    soc = _current_agile_soc(state)
-    soc_source = _current_agile_soc_source(state)
+    simulated_soc = _current_agile_soc(state)
+    simulated_source = _current_agile_soc_source(state)
+    soc, soc_source = simulated_soc, simulated_source
+    generated_at = now.isoformat()
     physical_planning: dict[str, Any] = {"available": False}
     if getattr(self, "_kems_physical_planning_context", None) is not None:
         soc, soc_source, physical_planning = _planning_soc_basis(
@@ -241,7 +243,7 @@ def _rolling_plan(
     if soc is None or effective_kw <= _EPSILON or deadline <= now_utc:
         return {
             "available": False,
-            "generated_at": now.isoformat(),
+            "generated_at": generated_at,
             "reason": "waiting for current simulated SOC or remaining discharge path",
             "target_soc_percent": target_soc,
         }
@@ -356,7 +358,7 @@ def _rolling_plan(
         slot = item["slot"]
         allocation = round(float(item["allocation_kwh"]), 3)
         slot["rolling_planned_battery_export_kwh"] = allocation
-        slot["rolling_replan_generated_at"] = now.isoformat()
+        slot["rolling_replan_generated_at"] = generated_at
         if item["end"] > now_utc:
             if allocation > 0:
                 slot["rolling_action"] = "planned battery export — rolling replan"
@@ -396,7 +398,7 @@ def _rolling_plan(
         )
     return {
         "available": True,
-        "generated_at": now.isoformat(),
+        "generated_at": generated_at,
         "replan_policy": "every KEMS coordinator scan",
         "target_soc_percent": round(target_soc, 1),
         "arrival_target_soc_percent": round(target_soc, 1),
@@ -409,10 +411,10 @@ def _rolling_plan(
             "the reserve declines toward target on every replan"
         ),
         "simulated_soc_percent": round(
-            _current_agile_soc(state) if _current_agile_soc(state) is not None else soc,
+            simulated_soc if simulated_soc is not None else soc,
             3,
         ),
-        "simulated_soc_source": _current_agile_soc_source(state),
+        "simulated_soc_source": simulated_source,
         "planning_soc_percent": round(soc, 3),
         "planning_soc_source": soc_source,
         "physical_planning_evidence": physical_planning,

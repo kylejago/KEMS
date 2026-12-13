@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.314
+
+- Study observed 80% to first reported 100% overnight completion with bounded power/SOC observations, chronological holdout and no live authority. No extrapolation across gaps or inference of capacity or efficiency.
+- Separate rejected observation duration from uncovered historical demand duration without changing baseline qualification. Count numeric counter decreases spanning unavailable observations separately; no backfill authority.
+- Reuse unchanged rolling-plan SOC reporting and timestamp inputs within each calculation; retain every state-mutating publication and physical budget check.
+
 ## 0.9.0-alpha9.313
 
 - Use one exact historical replay lookup in the production settled-midnight rollover owner; apply the latest settled seed to isolated results on hits and misses. Preserve full fingerprint checks, successor fallback, live/projection behaviour and sequential SOC carry.
