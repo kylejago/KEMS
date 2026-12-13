@@ -567,9 +567,7 @@ def _bounded_restart_remaining_kwh(
     control = scan.get("control")
     snapshot = scan.get("snapshot")
     limit = _number(getattr(control, "site_import_limit_kw", None))
-    approved = _number(
-        getattr(control, "approved_dynamic_site_import_limit_kw", None)
-    )
+    approved = _number(getattr(control, "approved_dynamic_site_import_limit_kw", None))
     configured = _number(getattr(config, "site_import_limit_kw", None))
     timestamp = _dt(getattr(snapshot, "timestamp", None))
     age = physical_source_age(snapshot, "grid_import_kw")
@@ -756,9 +754,11 @@ def decorate_happy_hour_context(
             "current_reward_hour_control_budget_basis": (
                 "observed_ledger"
                 if current["coverage_complete"]
-                else "declared_site_limit_elapsed_reserve"
-                if bounded_remaining is not None
-                else "unavailable"
+                else (
+                    "declared_site_limit_elapsed_reserve"
+                    if bounded_remaining is not None
+                    else "unavailable"
+                )
             ),
             "current_reward_hour_control_budget_at": now_utc.isoformat(),
             "current_reward_hour_ledger_source": ledger_sources[
