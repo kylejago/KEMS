@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 import pytest
 from kems_core.supplier_gas_bill_review import (
     GAS_BILL_FORMAT,
-    review_gas_bill_periods,
     project_reviewed_gas_days,
+    review_gas_bill_periods,
     review_gas_conversion_days,
 )
 
