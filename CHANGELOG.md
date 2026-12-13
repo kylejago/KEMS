@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.310
+
+- Compare dated gas bill periods with local CSV and retained meter-day totals. Preserve missing half-hours and distinguish a rounded bill-total match from complete interval coverage. Keep billed cost as a separate reference, never distribute it across missing days or change ROI.
+- Qualify same-day calorific-value candidates against all matched nonzero provider volume and CSV energy pairs with minimum evidence and per-interval residual checks. No extrapolation into another date or automatic conversion setting change.
+- Require exact independent baseline half-hour coverage as well as complete day coverage; expose missing and rejected slots. Skip replay when no supplier day qualifies.
+- Index the local import CSV once per reference refresh for exact Happy Hour window matching instead of scanning all rows every audit. Retain duplicate/conflict handling. No change to hardware, safety, native ledger or reward authority.
+
 ## 0.9.0-alpha9.309
 
 - Preserve exact original/revised conflicting supplier intervals, dated gas totals and a matched provider-volume/calorific-value comparison. Do not silently replace earlier CSV readings or approve automatic gas conversion.

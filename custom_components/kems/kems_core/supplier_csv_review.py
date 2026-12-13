@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 from .supplier_charges import ELECTRICITY, _finite
+from .supplier_gas_bill_review import review_gas_conversion_days
 from .supplier_intervals import _HALF_HOUR, _LONDON, normalise_interval
 
 REVIEW_FORMAT = "kems-supplier-csv-review-v1"
@@ -52,6 +53,7 @@ def review_supplier_csv(energy, charges, rows, *, now):
     differences = []
     revised_import_slots = []
     gas_volume_pairs = []
+    gas_pairs_by_day = defaultdict(list)
     today = now.astimezone(_LONDON).date()
     for (kind, day), group in sorted(groups.items()):
         start = datetime.combine(day, datetime.min.time(), _LONDON).astimezone(UTC)
@@ -84,6 +86,7 @@ def review_supplier_csv(energy, charges, rows, *, now):
                     volume = _finite(raw.get("consumption_m3"))
                     if volume is not None and volume > 0:
                         gas_volume_pairs.append((row["kwh"], volume))
+                        gas_pairs_by_day[day.isoformat()].append((row["kwh"], volume))
             price_conflict = False
             prior_prices = {}
             if kind in ELECTRICITY:
@@ -201,6 +204,7 @@ def review_supplier_csv(energy, charges, rows, *, now):
         "interval_differences": differences[:256],
         "interval_differences_omitted": max(0, len(differences) - 256),
         "revised_import_slots": revised_import_slots,
+        "gas_date_specific_conversion": review_gas_conversion_days(gas_pairs_by_day),
         "gas_volume_comparison": {
             "paired_nonzero_intervals": len(gas_volume_pairs),
             "csv_kwh": round(sum(kwh for kwh, _ in gas_volume_pairs), 6),
