@@ -27,6 +27,10 @@ from .kems_core.supplier_charges import (
     supplier_cost_rows,
 )
 from .kems_core.supplier_csv_review import REVIEW_FORMAT, review_supplier_csv
+from .kems_core.supplier_gas_bill_review import (
+    GAS_BILL_FORMAT,
+    review_gas_bill_periods,
+)
 from .kems_core.supplier_intervals import (
     _LONDON,
     FORMAT,
@@ -34,10 +38,6 @@ from .kems_core.supplier_intervals import (
     SupplierIntervalLedger,
     _utc,
     gas_calorific_value_diagnostic,
-)
-from .kems_core.supplier_gas_bill_review import (
-    GAS_BILL_FORMAT,
-    review_gas_bill_periods,
 )
 from .kems_core.supplier_reward_bill_review import (
     BILL_FORMAT,
