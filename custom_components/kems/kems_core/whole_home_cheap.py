@@ -1,8 +1,8 @@
 """One whole-home cheap control route with bounded extra-slot qualification.
 
-The old integration's Boolean is a dispatch indication, not settlement or
-six-hour-cap evidence. Count uncertain historical half-hours as used and
-reserve the full current half-hour. The allowance remains a sampled estimate.
+A fresh explicit supplier smart dispatch is operational authority, not
+settlement or six-hour-cap evidence. The sampled allowance remains a
+conservative gate for fallback and incomplete primary dispatch details.
 """
 
 from __future__ import annotations
@@ -322,11 +322,21 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
             reason = "pending_ev_requires_active_supplier_dispatch_and_plan"
         if end is not None and now < end:
             allowance = sampled_allowance(history, snapshot)
-            if allowance["within_sampled_allowance"]:
+            if (
+                source == "octopus_intelligent_tariff"
+                and primary.get("reason") == "primary_active_smart_dispatch"
+            ):
+                # The supplier has explicitly scheduled this active dispatch.
+                # Uncertain local history must not override that authority.
+                reason = "qualified_primary_whole_home_cheap"
+            elif allowance["within_sampled_allowance"]:
                 reason = "qualified_sampled_whole_home_cheap"
             else:
                 reason = "sampled_allowance_exhausted_or_unknown"
-    qualified = reason == "qualified_sampled_whole_home_cheap"
+    qualified = reason in {
+        "qualified_primary_whole_home_cheap",
+        "qualified_sampled_whole_home_cheap",
+    }
     evidence.update(
         {
             "regular_schedule_off_peak": False,
@@ -343,6 +353,9 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
             ),
             "primary_slot_registered_entity_id": primary.get("registered_entity_id"),
             "sampled_smart_charge_allowance": allowance,
+            "sampled_allowance_reporting_only": (
+                reason == "qualified_primary_whole_home_cheap"
+            ),
             "whole_home_rate_supplier_settled": False,
             "large_import_permitted": qualified,
         }

@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.317
+
+- Hotfix: a fresh explicit active Octopus smart-charge dispatch uses the existing shared cheap-period route even when the conservative sampled allowance is exhausted or uncertain. The allowance remains visible, not supplier-verified; incomplete primary dispatch details and Ohme fallback retain the existing cap. No change to physical protection, pre-start evidence requirements, expiry or settlement authority.
+
 ## 0.9.0-alpha9.316
 
 - Evaluate connected idle EVs before charging, require a fresh supplier smart dispatch and corroborating Ohme plan for pre-start qualification, and preserve the sampled allowance and physical interlocks.

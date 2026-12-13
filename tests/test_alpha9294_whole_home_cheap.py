@@ -126,7 +126,7 @@ def test_primary_off_and_unverified_signals_never_activate_extra_charge():
         {"policy": _policy(observed_charge_mode="Max Charge")},
         {"policy": _policy(input_fresh=False)},
         {"policy": _policy(prioritise_savings_declared=False)},
-        {"history": []},
+        {"primary": {"state": None}, "history": []},
     ):
         result = _resolve(**changes)
         assert result.off_peak is False
@@ -218,7 +218,6 @@ def test_pending_ev_requires_supplier_dispatch_and_active_plan():
         {"primary": {"state": None}},
         {"primary": {"state": False}},
         {"plan": {}},
-        {"history": []},
         {"primary": {"state": True, "reason": "primary_non_smart_dispatch"}},
     ):
         assert not resolve_whole_home_extra(
@@ -270,3 +269,55 @@ def test_prestart_reservation_counts_as_used_allowance():
     for row in history:
         row.intelligent_slot_evidence["whole_home_extra_prestart"] = True
     assert not sampled_allowance(history, _sample())["within_sampled_allowance"]
+
+
+def test_explicit_dispatch_uses_shared_cheap_route_when_sampled_cap_exhausted():
+    history = _history()
+    # One reserved sample in each of twelve preceding half-hours.
+    for row in history:
+        if any(
+            row.timestamp == NOW - timedelta(minutes=30 * i)
+            for i in range(1, 13)
+        ):
+            row.intelligent_slot_evidence["whole_home_extra_prestart"] = True
+    result = _resolve(history=history)
+    evidence = result.intelligent_slot_evidence
+    allowance = evidence["sampled_smart_charge_allowance"]
+    assert allowance["used_or_uncertain_half_hours_including_current"] == 13
+    assert not allowance["within_sampled_allowance"]
+    assert not allowance["supplier_allowance_verified"]
+    assert evidence["sampled_allowance_reporting_only"]
+    assert result.cheap_period_confirmed
+    assert result.current_import_rate == 6.6
+    assert result.offpeak_end == NOW.replace(minute=30)
+    assert result.intelligent_slot_confirmation == "qualified_primary_whole_home_cheap"
+    for primary in (
+        {"state": None},
+        {"state": False},
+        {"state": True, "reason": "primary_non_smart_dispatch"},
+        {**_primary(), "end": NOW.isoformat()},
+        {
+            "state": True,
+            "reason": "primary_dispatch_details_missing",
+            "planned_dispatch_on": True,
+        },
+    ):
+        assert not _resolve(primary=primary, history=history).cheap_period_confirmed
+    assert _resolve(history=[]).cheap_period_confirmed
+
+
+def test_primary_prestart_keeps_plan_requirement_without_local_allowance_veto():
+    snapshot = _sample(ev_charging=False, ev_power_kw=0)
+    args = dict(
+        primary=_primary(),
+        plan=_plan(),
+        policy=_policy(observed_charger_status="plugged_in"),
+        history=[],
+    )
+    result = resolve_whole_home_extra(snapshot, **args)
+    assert result.cheap_period_confirmed
+    assert result.intelligent_slot_evidence["sampled_allowance_reporting_only"]
+    assert result.offpeak_end == NOW + timedelta(minutes=12)
+    assert not resolve_whole_home_extra(
+        snapshot, **{**args, "plan": {}}
+    ).cheap_period_confirmed
