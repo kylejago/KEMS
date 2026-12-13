@@ -36,6 +36,7 @@ from .kems_core.diagnostic_evidence import (
     agile_current_export_execution_observation,
     agile_export_interval_audit,
     corroborated_unchanged_sources,
+    recent_household_import_review,
     reward_settlement_evidence,
 )
 from .kems_core.historical_scope import commissioning_history_scope
@@ -446,6 +447,9 @@ async def async_get_config_entry_diagnostics(
         "ev_grid_hold_session": coordinator.ev_grid_hold_state,
         "ev_soc_sync": coordinator.ev_soc_sync_state,
         "control_event_refresh": coordinator.control_event_refresh_state,
+        "recent_household_import_review": recent_household_import_review(
+            coordinator._history.records, now=dt_util.now()
+        ),
         "grid_diagnostics": {
             "raw_import_kw": data.snapshot.raw_grid_import_kw,
             "raw_export_kw": data.snapshot.raw_grid_export_kw,

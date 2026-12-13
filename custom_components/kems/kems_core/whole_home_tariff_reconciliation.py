@@ -517,6 +517,9 @@ def review_supplier_bill_days(
     rounding_slots = defaultdict(set)
     rejected_reasons = defaultdict(lambda: defaultdict(float))
     rejected_union_seconds = defaultdict(float)
+    reason_combinations = defaultdict(lambda: defaultdict(float))
+    tariff_disagreement_slots = defaultdict(dict)
+    external_long_gap_seconds = defaultdict(float)
     bad = set()
     # No eligible supplier day means no independent baseline replay is needed.
     replay = ordered if rates_by_day else []
@@ -550,6 +553,20 @@ def review_supplier_bill_days(
                     external_kwh = recovered_house.energy(cursor, stop)
                     if external_kwh is not None:
                         external_bracketed_seconds[day] += duration
+                if (
+                    recovered_house is not None
+                    and (b - a).total_seconds() > 360
+                ):
+                    # Measure independently bracketed subintervals for the
+                    # investigation only; native EV and tariff proof is absent.
+                    probe = cursor
+                    while probe < stop:
+                        probe_end = min(stop, probe + timedelta(seconds=60))
+                        if recovered_house.energy(probe, probe_end) is not None:
+                            external_long_gap_seconds[day] += (
+                                probe_end - probe
+                            ).total_seconds()
+                        probe = probe_end
                 if (
                     house_missing
                     and external_kwh is not None
@@ -595,9 +612,21 @@ def review_supplier_bill_days(
                             rounding_slots[day].add(key)
                     elif abs(rate - native_rate) > 0.1:
                         reasons.append("supplier_native_tariff_disagrees")
+                        detail = tariff_disagreement_slots[day].setdefault(
+                            key,
+                            {
+                                "supplier_meter_kwh": kwh,
+                                "supplier_charge_pence": charge,
+                                "native_rates_pence": set(),
+                                "rejected_seconds": 0.0,
+                            },
+                        )
+                        detail["native_rates_pence"].add(native_rate)
+                        detail["rejected_seconds"] += duration
                 if reasons:
                     bad.add(day)
                     rejected_union_seconds[day] += duration
+                    reason_combinations[day][" + ".join(sorted(reasons))] += duration
                     rejected[day].add(key)
                     for reason in reasons:
                         rejected_reasons[day][reason] += duration
@@ -646,6 +675,21 @@ def review_supplier_bill_days(
                 3,
             ),
             "recovered_house_seconds": round(recovered_seconds[day], 3),
+            "external_house_bracketed_long_gap_seconds_reporting_only": round(
+                external_long_gap_seconds[day], 3
+            ),
+            "rejected_seconds_by_exact_reason_combination": {
+                reason: round(duration, 3)
+                for reason, duration in sorted(reason_combinations[day].items())
+            },
+            "tariff_disagreement_slots": {
+                key: {
+                    **detail,
+                    "native_rates_pence": sorted(detail["native_rates_pence"]),
+                    "rejected_seconds": round(detail["rejected_seconds"], 3),
+                }
+                for key, detail in sorted(tariff_disagreement_slots[day].items())
+            },
             "external_house_bracketed_seconds": round(
                 external_bracketed_seconds[day], 3
             ),

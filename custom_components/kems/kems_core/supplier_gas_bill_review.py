@@ -47,6 +47,11 @@ def review_gas_conversion_days(pairs_by_day):
             row["date"] for row in days if row["same_day_overlap_corroborated"]
         ],
         "minimum_nonzero_intervals_per_day": 4,
+        "corroborated_candidate_cv_by_date": {
+            row["date"]: row["candidate_calorific_value"]
+            for row in days
+            if row["same_day_overlap_corroborated"]
+        },
         "future_or_other_day_conversion_approved": False,
     }
 

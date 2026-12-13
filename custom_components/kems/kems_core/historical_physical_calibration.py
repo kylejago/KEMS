@@ -236,6 +236,8 @@ def _high_soc_completion_shadow(power, soc, now):
                     windows.append(
                         {
                             "date": day.isoformat(),
+                            "start": anchor.isoformat(),
+                            "end": b.isoformat(),
                             "observed_minutes": (b - anchor).total_seconds() / 60,
                             "sampled_charge_kwh": round(energy, 6),
                         }
@@ -278,6 +280,67 @@ def _high_soc_completion_shadow(power, soc, now):
         training_relative_spread=round(spread, 6),
         holdout=checks,
         holdout_max_absolute_error_minutes=round(maximum_error, 3),
+    )
+    return result
+
+
+def _combined_charge_shadow(mid_windows, high):
+    """Join only same-night, exactly contiguous measured 20-to-100% blocks."""
+    mid = {row["date"]: row for row in mid_windows if row.get("mid_soc_candidate")}
+    pairs = []
+    for row in high["windows"]:
+        lower = mid.get(row["date"])
+        if (
+            lower is None
+            or lower["soc_rise_percent"] != 60
+            or lower["end"] != row["start"]
+        ):
+            continue
+        duration = (
+            datetime.fromisoformat(lower["end"])
+            - datetime.fromisoformat(lower["start"])
+        ).total_seconds() / 60
+        if duration > 0:
+            pairs.append(
+                {
+                    "date": row["date"],
+                    "mid_minutes": duration,
+                    "high_minutes": row["observed_minutes"],
+                    "observed_minutes": duration + row["observed_minutes"],
+                }
+            )
+    result = {
+        "status": "insufficient_distinct_nights",
+        "scope": "contiguous_reported_20_to_first_100_only",
+        "candidate_nights": len(pairs),
+        "windows": pairs,
+        "control_authorised": False,
+        "full_charge_time_prediction_approved": False,
+    }
+    if len(pairs) < 5:
+        return result
+    train, holdout = pairs[:-2], pairs[-2:]
+    mid_fit = median(row["mid_minutes"] for row in train)
+    high_fit = median(row["high_minutes"] for row in train)
+    errors = [
+        abs(row["observed_minutes"] - mid_fit - high_fit) for row in holdout
+    ]
+    # Component errors must not cancel each other in the total.
+    component_error = max(
+        abs(row[key] - fit)
+        for row in holdout
+        for key, fit in (("mid_minutes", mid_fit), ("high_minutes", high_fit))
+    )
+    result.update(
+        status=(
+            "shadow_candidate"
+            if max(errors) <= 20 and component_error <= 15
+            else "shadow_validation_failed"
+        ),
+        training_dates=[row["date"] for row in train],
+        predicted_minutes=round(mid_fit + high_fit, 3),
+        holdout_max_absolute_error_minutes=round(max(errors), 3),
+        holdout_max_component_error_minutes=round(component_error, 3),
     )
     return result
 
@@ -363,6 +426,7 @@ def review_physical_calibration(payload, *, sources, supplier_days, now):
         for key in _UNITS
     }
     battery = _overnight_blocks(series["battery_power"], series["battery_soc"], now)
+    high = _high_soc_completion_shadow(series["battery_power"], series["battery_soc"], now)
     return {
         "status": "reviewed_reporting_only",
         "observations": {key: len(value[0]) for key, value in series.items()},
@@ -370,9 +434,8 @@ def review_physical_calibration(payload, *, sources, supplier_days, now):
             "overnight_windows": battery,
             "mid_soc_candidates": sum(row["mid_soc_candidate"] for row in battery),
             "empirical_shadow_prediction": _empirical_charge_prediction(battery),
-            "high_soc_completion_shadow": _high_soc_completion_shadow(
-                series["battery_power"], series["battery_soc"], now
-            ),
+            "high_soc_completion_shadow": high,
+            "combined_completion_shadow": _combined_charge_shadow(battery, high),
             "window_basis": "local_2330_to_0530_analysis_not_tariff_confirmation",
             "continuous_physical_energy_verified": False,
             "capacity_or_efficiency_change_authorised": False,
