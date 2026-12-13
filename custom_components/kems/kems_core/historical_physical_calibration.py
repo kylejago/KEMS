@@ -151,9 +151,7 @@ def _overnight_blocks(power, soc, now):
 
 def _empirical_charge_prediction(windows):
     """Chronological holdout evaluation of observed mid-SOC energy response."""
-    candidates = [
-        row for row in windows if row.get("mid_soc_candidate") is True
-    ]
+    candidates = [row for row in windows if row.get("mid_soc_candidate") is True]
     result = {
         "status": "insufficient_distinct_nights",
         "candidate_nights": len(candidates),

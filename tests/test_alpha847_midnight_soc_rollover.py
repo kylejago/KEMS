@@ -349,9 +349,16 @@ def test_production_rollover_cache_applies_current_seed_on_every_exact_hit():
     assert second["agile_smart_export"]["ending_soc_percent"] == 12.738
     assert cache.status["pickle_fingerprints"] == 2
     assert cache.status["hits"] == 1
-    assert manager._historical_summary_path == "canonical_rollover_combined_lookup_replay"
-    assert manager._historical_cached_comparison(
-        *args, today=today, summary_only=True
-    ) == second
+    assert (
+        manager._historical_summary_path == "canonical_rollover_combined_lookup_replay"
+    )
+    assert (
+        manager._historical_cached_comparison(*args, today=today, summary_only=True)
+        == second
+    )
+    manager._settled_midnight_rollover_seed = None
+    unseeded = manager._historical_batch_summary(*args, today=today)
+    assert unseeded["agile_smart_export"]["ending_soc_percent"] != 12.738
+    assert "soc_rollover_source" not in unseeded["agile_smart_export"]
     manager._midnight_replay_boundaries[today.replace(day=28)].house_load_kw = 1
     assert manager._historical_cached_comparison(*args, today=today) is None

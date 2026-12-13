@@ -34,7 +34,9 @@ def test_chronological_shadow_holdout_does_not_train_on_future_nights():
 
 
 def test_shared_publication_guard_restores_prior_state_on_exception():
-    manager = SimpleNamespace(_state={}, _kems_suppress_identical_base_publication=False)
+    manager = SimpleNamespace(
+        _state={}, _kems_suppress_identical_base_publication=False
+    )
 
     def publish(state):
         assert manager._kems_suppress_identical_base_publication

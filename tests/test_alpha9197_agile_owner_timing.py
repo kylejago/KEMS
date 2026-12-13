@@ -17,6 +17,7 @@ from time import perf_counter, thread_time
 from types import SimpleNamespace
 
 import pytest
+from kems_core.settlement_publication_coalescing import publish_live_overlay
 
 ROOT = Path(__file__).parents[1] / "custom_components" / "kems"
 
@@ -155,6 +156,7 @@ def _production_classes():
 
     namespace = {
         "Base": _Base,
+        "publish_live_overlay": publish_live_overlay,
         "perf_counter": perf_counter,
         "thread_time": thread_time,
         "_future_today_projection": future,

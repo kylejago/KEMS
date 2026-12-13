@@ -211,9 +211,11 @@ class MidnightRolloverAgileSmartExportManager(SettledCurrentDayAgileSmartExportM
         summary_only=False,
     ):
         canonical = self._canonical_rollover_lookup()
-        if canonical and records and records[0].timestamp.astimezone(
-            agile.LONDON
-        ).date() < today:
+        if (
+            canonical
+            and records
+            and records[0].timestamp.astimezone(agile.LONDON).date() < today
+        ):
             records, agile_soc, full_soc = self._prepare_day_replay(
                 records, agile_soc, full_soc
             )
