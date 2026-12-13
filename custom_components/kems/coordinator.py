@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import deque
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from math import isfinite
@@ -175,6 +176,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         self.settings = settings
         self.source_validation = source_validation
         self._collector = collector
+        self._recent_import_observations = deque(maxlen=256)
         self._history = HistoryRecorder(
             hass,
             entry.entry_id,
@@ -829,7 +831,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
             if (
                 self.settings.tariff.mode == "automatic"
                 and snapshot.off_peak is False
-                and snapshot.ev_charging is True
+                and snapshot.ev_connected is True
             ):
                 try:
                     primary = registered_primary_dispatch(
@@ -1042,6 +1044,7 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 await self._forecast_validation.async_save()
 
             history_record_started = perf_counter()
+            self._recent_import_observations.append(snapshot)
             await self._history.async_record(snapshot)
             # The independent cumulative-counter evidence must observe fresh
             # HA reports even when the separate sampled-history recorder does

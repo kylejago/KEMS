@@ -56,6 +56,10 @@ class HouseDemandHistory:
             "hardware_write_authorised": False,
         }
 
+    def overlaps(self, start, end):
+        """Cheap bound check only; not evidence of valid interior samples."""
+        return start < self._stamps[-1] and end > self._stamps[0]
+
     def energy(self, start, end):
         """Integrate only fully bracketed, valid short state intervals."""
         if not start < end or end - start > timedelta(minutes=6):

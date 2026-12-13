@@ -308,6 +308,8 @@ def test_supplier_rounding_does_not_invalidate_low_import_baseline():
         "supplier_meter_kwh": 0.001,
         "supplier_charge_pence": 0.12,
         "native_rates_pence": [36.0],
+        "observed_regular_offpeak_states": ["None"],
+        "observed_extra_slot_states": ["None"],
         "rejected_seconds": 1800,
     }
     assert coverage["rejected_observation_seconds"] == 1800

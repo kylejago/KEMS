@@ -37,6 +37,12 @@ def review_gas_conversion_days(pairs_by_day):
                 "candidate_calorific_value": cv,
                 "max_interval_residual_kwh": round(residual, 6),
                 "same_day_overlap_corroborated": qualified,
+                "candidate_reconstructed_overlap_kwh": round(
+                    total_m3 * _FACTOR * cv, 6
+                ),
+                "candidate_minus_csv_overlap_kwh": round(
+                    total_m3 * _FACTOR * cv - total_kwh, 6
+                ),
                 "automatic_conversion_approved": False,
             }
         )
@@ -236,6 +242,33 @@ def project_reviewed_gas_days(native, csv_review, bill_review):
     projected["recent_days"] = [
         {**row, **reviewed[row["date"]]} if row["date"] in reviewed else dict(row)
         for row in native.get("recent_days", ())
+    ]
+    # Compare date-specific volume evidence against a matching complete bill
+    # period. Never use a period average to fill unobserved days.
+    conversion = csv_review.get("gas_date_specific_conversion", {})
+    projected["dated_conversion_bill_overlap"] = [
+        {
+            "date": row["date"],
+            "candidate_calorific_value": row["candidate_calorific_value"],
+            "paired_nonzero_intervals": row["paired_nonzero_intervals"],
+            "candidate_minus_csv_overlap_kwh": row.get(
+                "candidate_minus_csv_overlap_kwh"
+            ),
+            "reporting_only": True,
+        }
+        for row in conversion.get("days", ())
+        if row.get("same_day_overlap_corroborated")
+        and any(
+            period["start_date"] <= row["date"] < period["end_date_exclusive"]
+            and period["complete_interval_coverage"]
+            and period["rounded_bill_total_matches_observed_csv"]
+            and abs(
+                row["candidate_calorific_value"]
+                - period["billed_average_calorific_value"]
+            )
+            <= 0.000001
+            for period in bill_review.get("periods", ())
+        )
     ]
     projected["native_ledger_unchanged"] = True
     return projected
