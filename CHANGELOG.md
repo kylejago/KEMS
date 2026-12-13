@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.307
+
+- Request a coordinator scan at the authorised reward-hour boundary and a separate follow-up scan after the acknowledged cheap-period stop. Keep independent Self Use and MinSOC verification; never lower the floor in the stop-only phase.
+- Reserve the declared site ceiling for unobserved reward-hour intervals; use dense retained physical samples with a conservative endpoint margin for short observed spans, never financial receipt authority. Retain a conservative elapsed-time debit for hardware-boundary rechecks.
+- Preserve SOC upper-bound continuity across identical repeated queries within one scan without counting a second sample. Conflicting same-scan evidence still fails closed.
+- Test the two-hour sequence, missing intervals, stale recovery evidence and repeated SOC observations. Existing site, EV, grid, expiry and per-hour limits remain.
+
 ## 0.9.0-alpha9.306
 
 - Recover a joined reward hour after incomplete import coverage using a control-only worst-case reserve for the entire elapsed hour at the declared approved site import limit. Require matching configured limit, fresh physical import, no observed over-limit readings, and all existing physical, booking and safety checks. Stop when the conservative budget is exhausted; never pool independent hours.

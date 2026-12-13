@@ -988,3 +988,64 @@ def test_alpha9306_elapsed_reserve_is_independent_of_missing_samples(minutes, ex
         control, approved_dynamic_site_import_limit_kw=0.0
     )
     assert _budget._bounded_restart_remaining_kwh(manager, config, **kwargs) is None
+
+
+def test_alpha9307_reserve_only_uncovered_intervals_and_sample_margin():
+    now = START + timedelta(minutes=30)
+    records = [
+        types.SimpleNamespace(
+            timestamp=START + timedelta(minutes=i), grid_import_kw=1.0
+        )
+        for i in range(2, 30)
+        if not 10 <= i <= 14
+    ]
+    # 2 min leading, 6 min internal gap and 1 min trailing at 18.4 kW;
+    # 21 minutes of adjacent observations at 1.5 kW.
+    reserve = _budget._sampled_restart_reserve_kwh(
+        records, start=START, now=now, limit=18.4
+    )
+    assert reserve == pytest.approx((9 * 18.4 + 21 * 1.5) / 60)
+    assert reserve < 18.4 / 2
+    assert _budget._sampled_restart_reserve_kwh(
+        [], start=START, now=now, limit=18.4
+    ) == pytest.approx(9.2)
+
+
+def test_alpha9307_two_hour_lifecycle_and_bounded_recheck():
+    case = _case()
+    basis = "declared_site_limit_elapsed_reserve"
+    context = {
+        **case["context"],
+        "current_reward_hour_ledger_complete": False,
+        "current_reward_hour_control_budget_basis": basis,
+        "current_reward_hour_control_budget_at": NOW.isoformat(),
+        "current_reward_hour_control_site_limit_kw": 18.4,
+        "current_reward_hour_control_remaining_kwh": 6.8,
+    }
+
+    def active(at, plan):
+        return _budget.verified_happy_hour_automation_active(
+            booking=case["booking"],
+            context=plan,
+            now=at,
+            physical_charge_target_kw=7.0,
+            physical_house_grid_hold=True,
+            power_down_active=False,
+        )
+
+    assert active(NOW + timedelta(seconds=5), context)
+    assert not active(NOW + timedelta(seconds=31), context)
+    assert not active(
+        NOW + timedelta(seconds=5),
+        {**context, "current_reward_hour_control_remaining_kwh": 0.51},
+    )
+    second = START + timedelta(hours=1)
+    assert not active(second, context)
+    second_context = {
+        **case["context"],
+        "current_reward_hour_start": second.isoformat(),
+        "current_reward_hour_end": (second + timedelta(hours=1)).isoformat(),
+        "current_reward_hour_remaining_kwh": 16.0,
+    }
+    assert active(second, second_context)
+    assert not active(second + timedelta(hours=1), second_context)

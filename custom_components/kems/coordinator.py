@@ -307,6 +307,9 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         self._last_critical_refresh_event: dict[str, str] | None = None
         self._critical_refresh_retry_cancel: object | None = None
         self._export_commissioning_timeout_cancel: object | None = None
+        self._reward_boundary_cancel: object | None = None
+        self._reward_boundary_at: datetime | None = None
+        self._cheap_exit_refresh_cancel: object | None = None
         if self._critical_refresh_entities:
             entry.async_on_unload(
                 async_track_state_change_event(
@@ -443,6 +446,40 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
             ),
         }
         self.hass.async_create_task(self.async_request_refresh())
+
+    def _schedule_reward_boundary_refresh(self, end: datetime | None) -> None:
+        """Request a separate scan at the exact joined-hour boundary."""
+        if end == self._reward_boundary_at:
+            return
+        if callable(self._reward_boundary_cancel):
+            self._reward_boundary_cancel()
+        self._reward_boundary_cancel = None
+        self._reward_boundary_at = None
+        if end is None or end.tzinfo is None or end <= dt_util.now():
+            return
+        self._reward_boundary_at = end
+
+        @callback
+        def _refresh(_now: object) -> None:
+            self._reward_boundary_cancel = None
+            self._reward_boundary_at = None
+            self.hass.async_create_task(self.async_request_refresh())
+
+        self._reward_boundary_cancel = async_call_later(
+            self.hass, max(0.0, (end - dt_util.now()).total_seconds()), _refresh
+        )
+
+    def _schedule_cheap_exit_refresh(self) -> None:
+        """Keep the stop-only phase; request a distinct verification scan."""
+        if callable(self._cheap_exit_refresh_cancel):
+            return
+
+        @callback
+        def _refresh(_now: object) -> None:
+            self._cheap_exit_refresh_cancel = None
+            self.hass.async_create_task(self.async_request_refresh())
+
+        self._cheap_exit_refresh_cancel = async_call_later(self.hass, 5, _refresh)
 
     def _ev_hold_source_uncertain(self) -> bool:
         """Return whether an extra-slot authority source is temporarily unusable."""
@@ -2215,6 +2252,14 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 happy_hour_charge_authorised=happy_hour_live_charge_kw > 0.001,
                 happy_hour_house_grid_hold_authorised=happy_hour_house_grid_hold,
             )
+            reward_end = None
+            if happy_hour_plan.get("happy_hour_import_authority_active") is True:
+                raw_end = happy_hour_plan.get("current_reward_hour_end")
+                if isinstance(raw_end, str):
+                    reward_end = dt_util.parse_datetime(raw_end)
+            self._schedule_reward_boundary_refresh(reward_end)
+            if foxess_control.get("cheap_boundary_stop_mode_acknowledged") is True:
+                self._schedule_cheap_exit_refresh()
             if foxess_control.get("regular_cheap_window_expired") is True:
                 control = replace(
                     control,
@@ -2502,6 +2547,12 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         if callable(cancel):
             cancel()
             self._critical_refresh_retry_cancel = None
+        for cancel in (self._reward_boundary_cancel, self._cheap_exit_refresh_cancel):
+            if callable(cancel):
+                cancel()
+        self._reward_boundary_cancel = None
+        self._reward_boundary_at = None
+        self._cheap_exit_refresh_cancel = None
         export_cancel = self._export_commissioning_timeout_cancel
         if callable(export_cancel):
             export_cancel()
