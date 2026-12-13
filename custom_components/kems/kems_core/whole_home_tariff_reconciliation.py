@@ -512,6 +512,8 @@ def review_supplier_bill_days(
     slot_seconds = defaultdict(float)
     rejected = defaultdict(set)
     recovered_seconds = defaultdict(float)
+    external_bracketed_seconds = defaultdict(float)
+    external_blocked_seconds = defaultdict(lambda: defaultdict(float))
     rounding_slots = defaultdict(set)
     rejected_reasons = defaultdict(lambda: defaultdict(float))
     bad = set()
@@ -538,16 +540,25 @@ def review_supplier_bill_days(
                 duration = (stop - cursor).total_seconds()
                 house_missing = house is None or house < 0 or "house_load_kw" in stale
                 recovered_kwh = None
+                external_kwh = None
+                if (
+                    recovered_house is not None
+                    and (house_missing or (b - a).total_seconds() > 360)
+                    and duration <= 360
+                ):
+                    external_kwh = recovered_house.energy(cursor, stop)
+                    if external_kwh is not None:
+                        external_bracketed_seconds[day] += duration
                 if (
                     house_missing
-                    and recovered_house is not None
+                    and external_kwh is not None
                     and not {"ev_status", "ev_power_kw"} & stale
                     and ev is not None
                     and ev >= 0
                     and (left.ev_charging is True or ev <= 0.15)
                     and (b - a).total_seconds() <= 360
                 ):
-                    recovered_kwh = recovered_house.energy(cursor, stop)
+                    recovered_kwh = external_kwh
                 reasons = []
                 if (b - a).total_seconds() > 360:
                     reasons.append("native_observation_gap")
@@ -588,6 +599,8 @@ def review_supplier_bill_days(
                     rejected[day].add(key)
                     for reason in reasons:
                         rejected_reasons[day][reason] += duration
+                        if external_kwh is not None:
+                            external_blocked_seconds[day][reason] += duration
                 else:
                     if recovered_kwh is None:
                         demand = house
@@ -621,6 +634,13 @@ def review_supplier_bill_days(
             "rejected_observation_slots": sorted(rejected[day]),
             "observed_seconds": round(seconds[day], 3),
             "recovered_house_seconds": round(recovered_seconds[day], 3),
+            "external_house_bracketed_seconds": round(
+                external_bracketed_seconds[day], 3
+            ),
+            "external_house_blocked_seconds_by_reason_nonexclusive": {
+                reason: round(duration, 3)
+                for reason, duration in sorted(external_blocked_seconds[day].items())
+            },
             "supplier_charge_rounding_reconciled_slots": sorted(rounding_slots[day]),
             "rejected_seconds_by_reason_nonexclusive": {
                 reason: round(duration, 3)

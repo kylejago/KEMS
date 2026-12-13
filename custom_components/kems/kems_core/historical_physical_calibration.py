@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from datetime import UTC, date, datetime, time, timedelta
+from statistics import median
 
 from .supplier_charges import _finite
 from .supplier_intervals import _LONDON, _utc
@@ -148,6 +149,53 @@ def _overnight_blocks(power, soc, now):
     return results[-31:]
 
 
+def _empirical_charge_prediction(windows):
+    """Chronological holdout evaluation of observed mid-SOC energy response."""
+    candidates = [
+        row for row in windows if row.get("mid_soc_candidate") is True
+    ]
+    result = {
+        "status": "insufficient_distinct_nights",
+        "candidate_nights": len(candidates),
+        "control_authorised": False,
+        "capacity_or_efficiency_change_authorised": False,
+        "scope": "sampled_mid_soc_charge_response_only",
+    }
+    if len(candidates) < 5:
+        return result
+    training = candidates[:-2]
+    holdout = candidates[-2:]
+    ratios = [row["sampled_charge_kwh"] / row["soc_rise_percent"] for row in training]
+    fitted = median(ratios)
+    checks = []
+    for row in holdout:
+        predicted = row["sampled_charge_kwh"] / fitted
+        checks.append(
+            {
+                "date": row["date"],
+                "observed_soc_rise_percent": row["soc_rise_percent"],
+                "predicted_soc_rise_percent": round(predicted, 4),
+                "absolute_error_percentage_points": round(
+                    abs(predicted - row["soc_rise_percent"]), 4
+                ),
+            }
+        )
+    maximum_error = max(row["absolute_error_percentage_points"] for row in checks)
+    spread = (max(ratios) - min(ratios)) / fitted
+    qualified = maximum_error <= 2 and spread <= 0.05
+    result.update(
+        status="shadow_candidate" if qualified else "shadow_validation_failed",
+        training_dates=[row["date"] for row in training],
+        holdout=checks,
+        fitted_sampled_kwh_per_soc_percent=round(fitted, 6),
+        training_relative_spread=round(spread, 6),
+        holdout_max_absolute_error_percentage_points=maximum_error,
+        validated_mid_soc_only=True,
+        full_charge_time_prediction_approved=False,
+    )
+    return result
+
+
 def _counter_days(series, complete, now):
     stamps, values = series
     rows = []
@@ -177,10 +225,20 @@ def _counter_days(series, complete, now):
             row["status"] = "boundary_anchors_missing"
         else:
             observed = values[a : d + 1]
-            if any(value is None for value in observed) or any(
-                y < x for x, y in zip(observed, observed[1:], strict=False)
-            ):
+            unknown = sum(value is None for value in observed)
+            decreases = sum(
+                x is not None and y is not None and y < x
+                for x, y in zip(observed, observed[1:], strict=False)
+            )
+            row["unavailable_observations"] = unknown
+            row["adjacent_numeric_decreases"] = decreases
+            if unknown or decreases:
                 row["status"] = "unknown_or_decreasing_counter"
+                row["rejection_detail"] = (
+                    "unavailable_and_decreasing"
+                    if unknown and decreases
+                    else "unavailable_states" if unknown else "numeric_decrease"
+                )
             else:
                 # Counter timestamps bracket rather than measure midnight.
                 # Allow one 0.1 kWh register increment for the two endpoints.
@@ -221,6 +279,7 @@ def review_physical_calibration(payload, *, sources, supplier_days, now):
         "battery": {
             "overnight_windows": battery,
             "mid_soc_candidates": sum(row["mid_soc_candidate"] for row in battery),
+            "empirical_shadow_prediction": _empirical_charge_prediction(battery),
             "window_basis": "local_2330_to_0530_analysis_not_tariff_confirmation",
             "continuous_physical_energy_verified": False,
             "capacity_or_efficiency_change_authorised": False,

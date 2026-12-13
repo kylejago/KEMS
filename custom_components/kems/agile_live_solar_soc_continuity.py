@@ -41,6 +41,7 @@ from .kems_core import (
     Snapshot,
     SolarForecastState,
 )
+from .kems_core.settlement_publication_coalescing import publish_live_overlay
 from .tariff import TariffSettings
 
 LIVE_SOLAR_STORE_VERSION = 1
@@ -565,14 +566,7 @@ class LiveSolarSocContinuityAgileSmartExportManager(
         # HA writes for identical state+attributes within the live overlays.
         # The existing base _set comparison still writes every changed value.
         live_publish_started = perf_counter()
-        previous_identical_guard = getattr(
-            self, "_kems_suppress_identical_base_publication", False
-        )
-        self._kems_suppress_identical_base_publication = True
-        try:
-            self._publish(self._state)
-        finally:
-            self._kems_suppress_identical_base_publication = previous_identical_guard
+        publish_live_overlay(self)
         live_published_at = perf_counter()
         if self._alpha850_live_solar_dirty:
             await self._save_alpha850_live_solar_tracker()

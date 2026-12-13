@@ -85,3 +85,13 @@ def coalesce_identical_settlement_publications(
         yield scope
     finally:
         manager._kems_settlement_publication_scope = None
+
+
+def publish_live_overlay(manager: Any) -> None:
+    """Share the exact unchanged-write guard, not the state-mutating pipeline."""
+    previous = getattr(manager, "_kems_suppress_identical_base_publication", False)
+    manager._kems_suppress_identical_base_publication = True
+    try:
+        manager._publish(manager._state)
+    finally:
+        manager._kems_suppress_identical_base_publication = previous
