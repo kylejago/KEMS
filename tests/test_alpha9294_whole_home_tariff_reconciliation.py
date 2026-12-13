@@ -299,3 +299,15 @@ def test_supplier_rounding_does_not_invalidate_low_import_baseline():
         ]["supplier_native_tariff_disagrees"]
         == 1800
     )
+
+    coverage = rejected["baseline_coverage"]["2026-12-05"]
+    assert coverage["rejected_seconds_by_exact_reason_combination"] == {
+        "supplier_native_tariff_disagrees": 1800
+    }
+    assert coverage["tariff_disagreement_slots"][midnight.isoformat()] == {
+        "supplier_meter_kwh": 0.001,
+        "supplier_charge_pence": 0.12,
+        "native_rates_pence": [36.0],
+        "rejected_seconds": 1800,
+    }
+    assert coverage["rejected_observation_seconds"] == 1800

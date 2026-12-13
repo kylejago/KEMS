@@ -180,5 +180,10 @@ def review_happy_hour_bill_credits(payload, csv_rows, energy, reward_audit, *, n
     result["candidate_billed_total_pence"] = sum(
         row["billed_total_pence"] for row in result["candidate_groups"]
     )
+    result["unmatched_billed_total_pence"] = sum(
+        row["billed_total_pence"] for row in result["unmatched_groups"]
+    )
+    result["exact_csv_candidate_event_days"] = len(exact)
+    result["booked_event_days_without_exact_csv"] = len(wanted) - len(exact)
     result["reward_audit_rows_omitted"] = reward_audit.get("entries_omitted", 0)
     return result

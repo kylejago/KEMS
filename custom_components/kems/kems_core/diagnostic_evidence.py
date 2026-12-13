@@ -776,3 +776,83 @@ def reward_settlement_evidence(audit: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "reporting_only": True,
     }
+
+
+def recent_household_import_review(records, *, now):
+    """Report bounded paired observations; never infer a sustained hardware fault."""
+    fields = (
+        "grid_import_kw",
+        "grid_export_kw",
+        "battery_power_kw",
+        "battery_soc",
+        "house_load_kw",
+        "solar_power_kw",
+        "ev_power_kw",
+        "ev_status",
+    )
+    start = now - timedelta(minutes=15)
+    rows = sorted(
+        (row for row in records if start <= row.timestamp <= now),
+        key=lambda row: row.timestamp,
+    )
+    eligible = 0.0
+    imported = 0.0
+    run = 0.0
+    longest = 0.0
+    excluded = 0.0
+
+    def candidate(row):
+        if (
+            set(fields) & set(row.stale_fields)
+            or row.off_peak is not False
+            or row.ev_charging is not False
+            or getattr(row, "cheap_period_confirmed", False)
+            or getattr(row, "saving_session_active", False)
+        ):
+            return False
+        values = [_finite(getattr(row, key, None)) for key in fields[:-1]]
+        if any(value is None for value in values):
+            return False
+        grid, export, battery, soc, house, solar, ev = values
+        return (
+            grid >= 0
+            and 0 <= export <= 0.1
+            and battery >= 0
+            and soc > 15
+            and house > 0
+            and 0 <= solar <= 0.1
+            and 0 <= ev <= 0.15
+        )
+
+    for left, right in zip(rows, rows[1:], strict=False):
+        seconds = (right.timestamp - left.timestamp).total_seconds()
+        if not 0 < seconds <= 90 or not (candidate(left) and candidate(right)):
+            excluded += max(seconds, 0)
+            run = 0.0
+            continue
+        eligible += seconds
+        if _finite(left.grid_import_kw) >= 0.5 and _finite(right.grid_import_kw) >= 0.5:
+            imported += seconds
+            run += seconds
+            longest = max(longest, run)
+        else:
+            run = 0.0
+    return {
+        "status": (
+            "repeated_import_observations"
+            if longest >= 180
+            else (
+                "no_sustained_import_observed"
+                if eligible >= 180
+                else "insufficient_bounded_observations"
+            )
+        ),
+        "sample_count": len(rows),
+        "eligible_bracketed_seconds": round(eligible, 3),
+        "excluded_seconds": round(excluded, 3),
+        "both_endpoints_import_at_least_500w_seconds": round(imported, 3),
+        "longest_consecutive_import_observation_span_seconds": round(longest, 3),
+        "scope": "recent_snapshot_pairs_not_continuous_metering",
+        "hardware_fault_proven": False,
+        "control_authorised": False,
+    }

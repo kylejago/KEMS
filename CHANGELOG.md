@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.315
+
+- Correlate rejected historical demand by exact reason combinations, review bounded external observations within native gaps, and expose exact supplier charge/native tariff disagreements without weakening accounting gates.
+- Add recent household import paired-observation review; distinguish repeated observations from insufficient evidence, with no new control authority.
+- Join only contiguous same-night observed 20–80% and 80–100% charging blocks for a chronological combined shadow holdout. No extrapolation or capacity changes.
+- Expose dated corroborated gas conversion candidates and unmatched reward totals. No new settlement authority.
+
 ## 0.9.0-alpha9.314
 
 - Study observed 80% to first reported 100% overnight completion with bounded power/SOC observations, chronological holdout and no live authority. No extrapolation across gaps or inference of capacity or efficiency.
