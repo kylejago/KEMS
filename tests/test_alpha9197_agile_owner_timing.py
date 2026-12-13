@@ -313,8 +313,16 @@ def test_diagnostics_are_bounded_and_do_not_change_control_or_publication():
             item
             for item in ast.walk(update)
             if isinstance(item, ast.Call)
-            and isinstance(item.func, ast.Attribute)
-            and item.func.attr == "_publish"
+            and (
+                (
+                    isinstance(item.func, ast.Attribute)
+                    and item.func.attr == "_publish"
+                )
+                or (
+                    isinstance(item.func, ast.Name)
+                    and item.func.id == "publish_live_overlay"
+                )
+            )
         ]
         assert len(calls) == 1
         assert "_kems_defer_flow_live_update_publish" not in ast.unparse(update)
