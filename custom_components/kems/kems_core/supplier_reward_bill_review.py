@@ -12,6 +12,18 @@ BILL_FORMAT = "kems-happy-hour-bill-credits-v1"
 _MAX_POSTING_DELAY_DAYS = 10
 
 
+def index_import_csv_rows(rows):
+    """Build a local immutable-by-convention lookup once per reference scan."""
+    indexed = defaultdict(list)
+    for row in rows:
+        if not isinstance(row, dict) or row.get("kind") != "electricity_import":
+            continue
+        at = _utc(row.get("start"))
+        if at is not None:
+            indexed[at.isoformat()].append(row)
+    return dict(indexed)
+
+
 def review_happy_hour_bill_credits(payload, csv_rows, energy, reward_audit, *, now):
     """Unique candidate groups only; posting dates never establish event identity."""
     result = {
@@ -75,7 +87,10 @@ def review_happy_hour_bill_credits(payload, csv_rows, energy, reward_audit, *, n
     }
     selected = {}
     conflicts = set()
-    for raw in csv_rows:
+    indexed = (
+        csv_rows if isinstance(csv_rows, dict) else index_import_csv_rows(csv_rows)
+    )
+    for raw in (row for stamp in stamps for row in indexed.get(stamp, ())):
         if (
             not isinstance(raw, dict)
             or raw.get("kind") != "electricity_import"

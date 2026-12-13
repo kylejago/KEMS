@@ -502,8 +502,12 @@ def review_supplier_bill_days(
     # fresh demand evidence, including known EV membership when charging.
     seconds = defaultdict(float)
     costs = defaultdict(float)
+    slot_seconds = defaultdict(float)
+    rejected = defaultdict(set)
     bad = set()
-    for left, right in zip(ordered, ordered[1:], strict=False):
+    # No eligible supplier day means no independent baseline replay is needed.
+    replay = ordered if rates_by_day else []
+    for left, right in zip(replay, replay[1:], strict=False):
         a, b = _utc(left.timestamp), _utc(right.timestamp)
         if a is None or b is None or b <= a:
             continue
@@ -546,12 +550,14 @@ def review_supplier_bill_days(
                     )
                 ):
                     bad.add(day)
+                    rejected[day].add(key)
                 else:
                     demand = house
                     if left.ev_charging is True and left.ev_load_in_house_load is False:
                         demand += ev
                     duration = (stop - cursor).total_seconds()
                     seconds[day] += duration
+                    slot_seconds[key] += duration
                     costs[day] += (
                         demand
                         * (native_rate if rate is None else rate)
@@ -560,7 +566,18 @@ def review_supplier_bill_days(
                     )
             cursor = stop
 
+    baseline_coverage = {}
     for day, row in bill.items():
+        missing_slots = sorted(
+            key for key in rates_by_day[day] if abs(slot_seconds[key] - 1800) > 0.001
+        )
+        baseline_coverage[day] = {
+            "expected_half_hours": len(rates_by_day[day]),
+            "complete_demand_half_hours": len(rates_by_day[day]) - len(missing_slots),
+            "missing_or_incomplete_slots": missing_slots,
+            "rejected_observation_slots": sorted(rejected[day]),
+            "observed_seconds": round(seconds[day], 3),
+        }
         native = daily[day]
         original = row["original_import_pence"]
         avoided = _finite(native.get("actual_avoided_import_value_pence"))
@@ -568,6 +585,7 @@ def review_supplier_bill_days(
         value = _finite(native.get("actual_system_value_pence"))
         if (
             day in bad
+            or missing_slots
             or abs(seconds[day] - row["priced_half_hours"] * 1800) > 0.001
             or None in (avoided, exported, value)
             or abs(value - avoided - exported) > 0.025
@@ -585,6 +603,7 @@ def review_supplier_bill_days(
         "withheld": withheld,
         "baseline_rebuilt": baseline_rebuilt,
         "baseline_withheld": baseline_withheld,
+        "baseline_coverage": baseline_coverage,
         "supplier_settlement_verified": False,
         "native_ledger_unchanged": True,
     }

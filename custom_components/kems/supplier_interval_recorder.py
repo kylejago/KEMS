@@ -27,6 +27,10 @@ from .kems_core.supplier_charges import (
     supplier_cost_rows,
 )
 from .kems_core.supplier_csv_review import REVIEW_FORMAT, review_supplier_csv
+from .kems_core.supplier_gas_bill_review import (
+    GAS_BILL_FORMAT,
+    review_gas_bill_periods,
+)
 from .kems_core.supplier_intervals import (
     _LONDON,
     FORMAT,
@@ -37,6 +41,7 @@ from .kems_core.supplier_intervals import (
 )
 from .kems_core.supplier_reward_bill_review import (
     BILL_FORMAT,
+    index_import_csv_rows,
     review_happy_hour_bill_credits,
 )
 from .kems_core.whole_home_tariff_reconciliation import (
@@ -59,6 +64,7 @@ _GAS_CSV_FILE = "kems_supplier_gas_intervals.json"
 _CHARGE_FILE = "kems_supplier_charges.json"
 _REVIEW_FILE = "kems_supplier_review_intervals.json"
 _REWARD_BILL_FILE = "kems_supplier_happy_hour_bills.json"
+_GAS_BILL_FILE = "kems_supplier_gas_bills.json"
 _WHOLE_HOME_RATE_FILE = "kems_supplier_whole_home_rates.json"
 _MAX_FILE_BYTES = 10_000_000
 
@@ -104,7 +110,8 @@ class SupplierIntervalRecorder:
         self._history_retry_at: datetime | None = None
         self._status: dict[str, Any] = {"status": "not_loaded"}
         self._csv_review: dict[str, Any] = {"status": "not_supplied"}
-        self._csv_reference_rows: list[dict[str, Any]] = []
+        self._csv_import_index: dict[str, Any] = {}
+        self._gas_bill_review: dict[str, Any] = {"status": "not_supplied"}
         self._reward_bill_reference: dict[str, Any] = {}
 
     @property
@@ -112,6 +119,7 @@ class SupplierIntervalRecorder:
         return {
             **self._status,
             "local_supplier_csv_review": dict(self._csv_review),
+            "local_gas_bill_review": dict(self._gas_bill_review),
             "historical_charge_recovery": {
                 **self._history_status,
                 "next_retry_at": (
@@ -265,7 +273,7 @@ class SupplierIntervalRecorder:
         )
         result["local_bill_credit_review"] = review_happy_hour_bill_credits(
             self._reward_bill_reference,
-            self._csv_reference_rows,
+            self._csv_import_index,
             self._ledger,
             reward_audit,
             now=now,
@@ -333,7 +341,7 @@ class SupplierIntervalRecorder:
             )
             if data is None:
                 self._csv_review = {"status": "not_supplied"}
-                self._csv_reference_rows = []
+                self._csv_import_index = {}
                 return
             if not isinstance(data, dict) or data.get("format") != REVIEW_FORMAT:
                 raise ValueError("Invalid supplier CSV review format")
@@ -344,13 +352,33 @@ class SupplierIntervalRecorder:
             )
             self._dirty |= changed
             self._csv_review = audit
-            self._csv_reference_rows = data["rows"]
+            self._csv_import_index = await self._hass.async_add_executor_job(
+                index_import_csv_rows, data["rows"]
+            )
             if changed:
                 self._reviewed_roi_cache = None
         except (OSError, ValueError, TypeError):
             self._csv_review = {"status": "invalid_reference"}
-            self._csv_reference_rows = []
+            self._csv_import_index = {}
             _LOGGER.warning("KEMS supplier CSV review reference not accepted")
+
+    async def _async_read_gas_bill_file(self, now):
+        """Read only explicitly dated local bill evidence; never alter ledger."""
+        try:
+            data = await self._hass.async_add_executor_job(
+                _read_bootstrap, Path(self._hass.config.path(_GAS_BILL_FILE))
+            )
+            if data is None:
+                self._gas_bill_review = {"status": "not_supplied"}
+                return
+            if not isinstance(data, dict) or data.get("format") != GAS_BILL_FORMAT:
+                raise ValueError("Invalid gas bill format")
+            self._gas_bill_review = review_gas_bill_periods(
+                data, self._csv_review.get("days", ()), now=now
+            )
+        except (OSError, ValueError, TypeError):
+            self._gas_bill_review = {"status": "invalid_reference"}
+            _LOGGER.warning("KEMS local gas bill reference not accepted")
 
     async def _async_read_reward_bill_file(self):
         try:
@@ -438,6 +466,7 @@ class SupplierIntervalRecorder:
                 )
             await self._async_read_supplier_review_file(now)
             await self._async_read_reward_bill_file()
+            await self._async_read_gas_bill_file(now)
             # Persist the migration even if the original CSV is unchanged.
             self._dirty |= (
                 bool(self._ledger.quarantined_gas)
@@ -1092,6 +1121,7 @@ class SupplierIntervalRecorder:
             await self._async_read_gas_csv_file(now)
             await self._async_read_supplier_review_file(now)
             await self._async_read_reward_bill_file()
+            await self._async_read_gas_bill_file(now)
             for kind, candidates in found.items():
                 availability[kind] = "ambiguous_or_unmapped"
                 if len(candidates) != 1:
