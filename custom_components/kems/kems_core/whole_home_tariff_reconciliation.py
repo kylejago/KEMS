@@ -553,10 +553,7 @@ def review_supplier_bill_days(
                     external_kwh = recovered_house.energy(cursor, stop)
                     if external_kwh is not None:
                         external_bracketed_seconds[day] += duration
-                if (
-                    recovered_house is not None
-                    and (b - a).total_seconds() > 360
-                ):
+                if recovered_house is not None and (b - a).total_seconds() > 360:
                     # Measure independently bracketed subintervals for the
                     # investigation only; native EV and tariff proof is absent.
                     probe = cursor

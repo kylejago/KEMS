@@ -322,9 +322,7 @@ def _combined_charge_shadow(mid_windows, high):
     train, holdout = pairs[:-2], pairs[-2:]
     mid_fit = median(row["mid_minutes"] for row in train)
     high_fit = median(row["high_minutes"] for row in train)
-    errors = [
-        abs(row["observed_minutes"] - mid_fit - high_fit) for row in holdout
-    ]
+    errors = [abs(row["observed_minutes"] - mid_fit - high_fit) for row in holdout]
     # Component errors must not cancel each other in the total.
     component_error = max(
         abs(row[key] - fit)
@@ -426,7 +424,9 @@ def review_physical_calibration(payload, *, sources, supplier_days, now):
         for key in _UNITS
     }
     battery = _overnight_blocks(series["battery_power"], series["battery_soc"], now)
-    high = _high_soc_completion_shadow(series["battery_power"], series["battery_soc"], now)
+    high = _high_soc_completion_shadow(
+        series["battery_power"], series["battery_soc"], now
+    )
     return {
         "status": "reviewed_reporting_only",
         "observations": {key: len(value[0]) for key, value in series.items()},

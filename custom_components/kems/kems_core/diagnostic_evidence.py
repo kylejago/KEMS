@@ -831,7 +831,7 @@ def recent_household_import_review(records, *, now):
             run = 0.0
             continue
         eligible += seconds
-        if left.grid_import_kw >= 0.5 and right.grid_import_kw >= 0.5:
+        if _finite(left.grid_import_kw) >= 0.5 and _finite(right.grid_import_kw) >= 0.5:
             imported += seconds
             run += seconds
             longest = max(longest, run)
@@ -841,9 +841,11 @@ def recent_household_import_review(records, *, now):
         "status": (
             "repeated_import_observations"
             if longest >= 180
-            else "no_sustained_import_observed"
-            if eligible >= 180
-            else "insufficient_bounded_observations"
+            else (
+                "no_sustained_import_observed"
+                if eligible >= 180
+                else "insufficient_bounded_observations"
+            )
         ),
         "sample_count": len(rows),
         "eligible_bracketed_seconds": round(eligible, 3),
