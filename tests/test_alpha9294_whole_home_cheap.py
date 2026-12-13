@@ -275,10 +275,7 @@ def test_explicit_dispatch_uses_shared_cheap_route_when_sampled_cap_exhausted():
     history = _history()
     # One reserved sample in each of twelve preceding half-hours.
     for row in history:
-        if any(
-            row.timestamp == NOW - timedelta(minutes=30 * i)
-            for i in range(1, 13)
-        ):
+        if any(row.timestamp == NOW - timedelta(minutes=30 * i) for i in range(1, 13)):
             row.intelligent_slot_evidence["whole_home_extra_prestart"] = True
     result = _resolve(history=history)
     evidence = result.intelligent_slot_evidence
