@@ -103,7 +103,15 @@ class WholeHomeRateEvidence:
 
 
 def review_whole_home_tariffs(
-    reference, charges, energy, daily, history, *, now, commissioning_date
+    reference,
+    charges,
+    energy,
+    daily,
+    history,
+    *,
+    now,
+    commissioning_date,
+    revised_csv_rows=(),
 ):
     """Apply the same proven rate to native metered import and no-system load.
 
@@ -133,6 +141,7 @@ def review_whole_home_tariffs(
         if key[0] == "electricity_import":
             automatic[key[1]].append((key, row))
     possible = defaultdict(set)
+    revised_rates = defaultdict(set)
     for row in history:
         at = _utc(row.timestamp)
         evidence = getattr(row, "intelligent_slot_evidence", {}) or {}
@@ -149,7 +158,60 @@ def review_whole_home_tariffs(
         rate = _finite(evidence.get("effective_fallback_offpeak_rate_pence"))
         day_rate = _finite(evidence.get("effective_fallback_day_rate_pence"))
         if rate is not None and day_rate is not None and 0 <= rate < day_rate:
-            possible[_slot(at).isoformat()].add(rate)
+            key = _slot(at).isoformat()
+            possible[key].add(rate)
+            ev_kw = _finite(getattr(row, "ev_power_kw", None))
+            if (
+                ev_kw is not None
+                and ev_kw > 0.15
+                and not {"ev_power_kw", "ev_status"}
+                & set(getattr(row, "stale_fields", ()))
+                and "current_import_rate" not in getattr(row, "tariff_stale_fields", ())
+            ):
+                revised_rates[key].add((rate, day_rate))
+
+    # Revised supplier downloads can explicitly price the entire meter at
+    # the retained cheap rate while earlier integration estimates still use
+    # the nominal rate. Require exact meter agreement, a single historical
+    # rate pair, active EV evidence, and compatible prior gross/cheap rows.
+    # This is reporting only; no physical or tariff authority is created.
+    for raw in revised_csv_rows:
+        if not isinstance(raw, dict):
+            continue
+        interval = normalise_interval(raw, source="octopus_csv", now=now)
+        cost = _finite(raw.get("charge_pence"))
+        if interval is None or interval["kind"] != "electricity_import":
+            continue
+        key = interval["start"]
+        if key in candidates or key in conflicts or len(revised_rates[key]) != 1:
+            continue
+        cheap, peak = next(iter(revised_rates[key]))
+        physical = energy.rows.get(("electricity_import", key))
+        kwh = interval["kwh"]
+        rows = automatic.get(key, [])
+        if (
+            cost is not None
+            and kwh > 0
+            and abs(cost - kwh * cheap) <= 0.011
+            and physical is not None
+            and ("electricity_import", key) not in energy.conflicts
+            and physical["end"] == interval["end"]
+            and abs(physical["kwh"] - kwh) <= 0.000001
+            and rows
+            and all(
+                k not in charges.conflicts
+                and row["end"] == physical["end"]
+                and abs(row["kwh"] - kwh) <= 0.000001
+                and min(
+                    abs(row["charge_pence"] - kwh * cheap),
+                    abs(row["charge_pence"] - kwh * peak),
+                )
+                <= 0.011
+                for k, row in rows
+            )
+            and any(abs(row["charge_pence"] - kwh * peak) <= 0.011 for _, row in rows)
+        ):
+            candidates[key] = (cheap, "reviewed_csv_whole_meter_cheap_rate")
     for key, rates in possible.items():
         if key in candidates or key in conflicts or len(rates) != 1:
             continue
@@ -319,6 +381,11 @@ def review_whole_home_tariffs(
         "explicit_reference_slots": len(reference.rows),
         "conflicting_reference_slots": len(reference.conflicts),
         "supplier_evidenced_slots": len(candidates),
+        "revised_csv_qualified_slots": sorted(
+            key
+            for key, (_, basis) in candidates.items()
+            if basis == "reviewed_csv_whole_meter_cheap_rate"
+        ),
         "supplier_settlement_verified": False,
     }
 
@@ -382,7 +449,7 @@ def review_supplier_bill_days(
             if key in slots:
                 rate = candidates[key][0]
                 cost = kwh * rate
-                if any(
+                if candidates[key][1] != "reviewed_csv_whole_meter_cheap_rate" and any(
                     charge_key[2] == "octopus_csv"
                     and (
                         charge_key in charge_conflicts
