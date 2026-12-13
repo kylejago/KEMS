@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.306
+
+- Recover a joined reward hour after incomplete import coverage using a control-only worst-case reserve for the entire elapsed hour at the declared approved site import limit. Require matching configured limit, fresh physical import, no observed over-limit readings, and all existing physical, booking and safety checks. Stop when the conservative budget is exhausted; never pool independent hours.
+- Do not claim missing metered import, financial coverage, ROI or shadow receipts. EV reward permission remains disabled while using the fallback. The configured limit is an operational assumption, not independent meter proof.
+
 ## 0.9.0-alpha9.305
 
 - Fix the verified Happy Hour Self Use grid hold being overwritten by the paid Agile household 10% floor. Preserve the reward-hour 100% MinSOC hold while active discharge subsides, charging is capped or the battery is full. Existing physical charge, reward ledger, grid, site-limit, commissioning and expiry checks remain unchanged. Ordinary paid household supply still returns to 10%.
