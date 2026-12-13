@@ -546,6 +546,63 @@ def _adjusted_headroom(
     return max(_number(context.get("physical_battery_headroom_kwh")) or 0.0, 0.0)
 
 
+def _bounded_restart_remaining_kwh(
+    manager: Any,
+    config: Any,
+    *,
+    start: datetime,
+    now: datetime,
+    records: Iterable[Any],
+    observed_kwh: float,
+) -> float | None:
+    """Control-only fallback: reserve the entire elapsed hour at the site limit.
+
+    A declared site ceiling is an operational assumption, not a metered
+    quantity. Do not infer a gap duration from incomplete retained samples,
+    or turn this reserve into historical energy, tariff or ROI evidence.
+    """
+    scan = getattr(manager, "_kems_physical_planning_context", None)
+    if not isinstance(scan, dict):
+        return None
+    control = scan.get("control")
+    snapshot = scan.get("snapshot")
+    limit = _number(getattr(control, "site_import_limit_kw", None))
+    approved = _number(getattr(control, "approved_dynamic_site_import_limit_kw", None))
+    configured = _number(getattr(config, "site_import_limit_kw", None))
+    timestamp = _dt(getattr(snapshot, "timestamp", None))
+    age = physical_source_age(snapshot, "grid_import_kw")
+    grid = _number(getattr(snapshot, "grid_import_kw", None))
+    elapsed = (now - start).total_seconds()
+    if (
+        limit is None
+        or approved is None
+        or configured is None
+        or not 0.0 < limit <= approved
+        or abs(limit - configured) > _EPSILON
+        or getattr(control, "operating_mode", None) != "control"
+        or getattr(control, "emergency_stop", False)
+        or timestamp is None
+        or not 0.0 <= (now - timestamp).total_seconds() <= 60.0
+        or age is None
+        or not 0.0 <= age <= 90.0
+        or grid is None
+        or not 0.0 <= grid <= limit
+        or "grid_import_kw" in (getattr(snapshot, "stale_fields", ()) or ())
+        or not 0.0 <= elapsed < 3600.0
+    ):
+        return None
+    for record in records:
+        at = _dt(getattr(record, "timestamp", None))
+        if at is not None and start <= at <= now:
+            power = _number(getattr(record, "grid_import_kw", None))
+            if power is not None and power > limit:
+                return None
+    reserve = max(observed_kwh, limit * elapsed / 3600.0)
+    # Round remaining down so rounding never increases control authority.
+    cap = float(HAPPY_HOUR_FAIR_USE_KWH_PER_REWARD)
+    return math.floor(max(cap - reserve, 0.0) * 1000.0) / 1000.0
+
+
 def decorate_happy_hour_context(
     self: Any,
     state: dict[str, Any],
@@ -652,11 +709,30 @@ def decorate_happy_hour_context(
         context["ev_happy_hour_allowed"] = False
         return context
 
+    bucket_start = _dt(current["start"]) or start
     bucket_end = _dt(current["end"]) or end
+    bounded_remaining = (
+        _bounded_restart_remaining_kwh(
+            self,
+            config,
+            start=bucket_start,
+            now=now_utc,
+            records=[*records, *retained_meter],
+            observed_kwh=float(current["import_kwh"]),
+        )
+        if not current["coverage_complete"]
+        and bucket_end - bucket_start == timedelta(hours=1)
+        else None
+    )
+    control_remaining = (
+        float(current["remaining_kwh"])
+        if current["coverage_complete"]
+        else bounded_remaining if bounded_remaining is not None else 0.0
+    )
     hours_remaining = max((bucket_end - now_utc).total_seconds() / 3600.0, 0.0)
     home_grid_kw, house_kw, ev_kw, observed_grid_kw = _home_grid_kw(self, context, now)
     allocation = allocate_reward_hour(
-        remaining_kwh=float(current["remaining_kwh"]),
+        remaining_kwh=control_remaining,
         hours_remaining=hours_remaining,
         home_grid_kw=home_grid_kw,
         battery_headroom_stored_kwh=_adjusted_headroom(state, context, config),
@@ -674,6 +750,17 @@ def decorate_happy_hour_context(
             "current_reward_hour_remaining_kwh": current["remaining_kwh"],
             "current_reward_hour_cap_reached": current["cap_reached"],
             "current_reward_hour_ledger_complete": current["coverage_complete"],
+            "current_reward_hour_control_remaining_kwh": control_remaining,
+            "current_reward_hour_control_budget_basis": (
+                "observed_ledger"
+                if current["coverage_complete"]
+                else (
+                    "declared_site_limit_elapsed_reserve"
+                    if bounded_remaining is not None
+                    else "unavailable"
+                )
+            ),
+            "current_reward_hour_control_budget_at": now_utc.isoformat(),
             "current_reward_hour_ledger_source": ledger_sources[
                 int(current["index"]) - 1
             ],
@@ -692,7 +779,7 @@ def decorate_happy_hour_context(
         context["ev_happy_hour_allowed"] = False
         return context
 
-    if not current["coverage_complete"]:
+    if not current["coverage_complete"] and bounded_remaining is None:
         context.update(
             {
                 "mode": "budget_wait",
@@ -707,12 +794,12 @@ def decorate_happy_hour_context(
         )
         return context
 
-    if current["cap_reached"]:
+    if current["cap_reached"] or control_remaining <= 0.5:
         context.update(
             {
                 "mode": "cap_reached",
                 "status": (
-                    f"Reward hour {current['index']} reached 16 kWh — "
+                    f"Reward hour {current['index']} allowance exhausted or reserved — "
                     "normal tariff logic"
                 ),
                 "charge_target_kw": 0.0,
@@ -728,12 +815,13 @@ def decorate_happy_hour_context(
             "charge_target_kw": allocation["battery_charge_target_kw"],
             "happy_hour_import_authority_active": True,
             "ev_happy_hour_allowed": (
-                context.get("physical_charge_headroom_verified") is True
+                current["coverage_complete"]
+                and context.get("physical_charge_headroom_verified") is True
                 and allocation["ev_allowance_kwh_remaining"] > 0.10
             ),
             "status": (
                 f"Reward hour {current['index']}: "
-                f"{float(current['remaining_kwh']):.2f} kWh remaining; "
+                f"{control_remaining:.2f} kWh control budget remaining; "
                 f"battery {allocation['battery_charge_target_kw']:.2f} kW first"
             ),
         }
@@ -827,6 +915,7 @@ def _verified_current_reward_hour(
     now: datetime,
     *,
     power_down_active: bool,
+    allow_bounded_control: bool = False,
 ) -> tuple[datetime, datetime, float] | None:
     """One independent joined-hour gate for all cheap reward actions."""
     if (
@@ -835,14 +924,24 @@ def _verified_current_reward_hour(
         or power_down_active
         or context.get("mode") != "charging"
         or context.get("happy_hour_import_authority_active") is not True
-        or context.get("current_reward_hour_ledger_complete") is not True
         or context.get("current_reward_hour_cap_reached") is True
         or not booked_happy_hour_matches_plan(booking, context, now)
     ):
         return None
     begin = _dt(context.get("current_reward_hour_start"))
     end = _dt(context.get("current_reward_hour_end"))
-    remaining = _number(context.get("current_reward_hour_remaining_kwh"))
+    if context.get("current_reward_hour_ledger_complete") is True:
+        remaining = _number(context.get("current_reward_hour_remaining_kwh"))
+    elif (
+        allow_bounded_control
+        and context.get("current_reward_hour_control_budget_basis")
+        == "declared_site_limit_elapsed_reserve"
+        and _dt(context.get("current_reward_hour_control_budget_at"))
+        == now.astimezone(UTC)
+    ):
+        remaining = _number(context.get("current_reward_hour_control_remaining_kwh"))
+    else:
+        return None
     if (
         begin is None
         or end is None
@@ -883,6 +982,7 @@ def verified_live_happy_hour_charge_kw(
         power_down_active=(
             power_down_active or bool(getattr(snapshot, "saving_session_active", False))
         ),
+        allow_bounded_control=True,
     )
     if reward_hour is None:
         return 0.0
@@ -1078,6 +1178,7 @@ def verified_live_happy_hour_house_grid_hold(
         power_down_active=(
             power_down_active or bool(getattr(snapshot, "saving_session_active", False))
         ),
+        allow_bounded_control=True,
     )
     if reward_hour is None:
         return False
@@ -1149,7 +1250,11 @@ def verified_happy_hour_automation_active(
     return bool(
         (physical_house_grid_hold or physical_charge_target_kw > 0.001)
         and _verified_current_reward_hour(
-            booking, context, now, power_down_active=power_down_active
+            booking,
+            context,
+            now,
+            power_down_active=power_down_active,
+            allow_bounded_control=True,
         )
         is not None
     )

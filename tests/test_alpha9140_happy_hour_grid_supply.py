@@ -860,3 +860,131 @@ def test_alpha9305_reward_hold_survives_paid_household_floor(soc, charge_kw):
     )
     assert lowered
     assert ordinary.desired_min_soc_percent == 10.0
+
+
+def test_alpha9306_restart_budget_never_creates_financial_coverage(monkeypatch):
+    args = _case()
+    snapshot = replace(
+        args["snapshot"],
+        battery_soc=71.0,
+        battery_power_kw=0.975,
+        house_load_kw=0.843,
+        grid_import_kw=0.037,
+        solar_power_kw=0.0,
+        source_age_seconds={
+            "house_load_kw": 10,
+            "solar_power_kw": 10,
+            "grid_import_kw": 10,
+        },
+    )
+    config = SimulationConfig(
+        battery_capacity_kwh=49.28,
+        site_import_limit_kw=18.4,
+        max_charge_kw=7.0,
+        inverter_limit_kw=7.0,
+    )
+    control_config = ControlConfig(
+        operating_mode="control",
+        site_import_limit_kw=18.4,
+        approved_dynamic_site_import_limit_kw=18.4,
+    )
+    manager = types.SimpleNamespace(
+        _panel_today_records=[],
+        _verified_happy_hour_grid_samples=[],
+        _latest_live_happy_hour_snapshot=snapshot,
+        _kems_physical_planning_context={
+            "snapshot": snapshot,
+            "control": control_config,
+        },
+    )
+    monkeypatch.setattr(
+        _budget,
+        "verified_happy_hour_physical_headroom",
+        lambda *args, **kwargs: {
+            "physical_soc_verified": True,
+            "physical_charge_headroom_verified": True,
+            "physical_battery_headroom_kwh": 13.716,
+        },
+    )
+    context = _budget.decorate_happy_hour_context(
+        manager,
+        {},
+        args["context"],
+        now=NOW,
+        config=config,
+        power_down={},
+    )
+    assert context["current_reward_hour_ledger_complete"] is False
+    assert context["reward_hours"][0]["coverage_complete"] is False
+    assert context["reward_hours"][0]["authority_duration_hours"] == 0
+    assert context["current_reward_hour_import_kwh"] == 0
+    assert context["current_reward_hour_control_remaining_kwh"] == 6.8
+    assert context["happy_hour_import_authority_active"] is True
+    assert context["battery_charge_target_kw"] == 7.0
+    assert context["ev_happy_hour_allowed"] is False
+    assert verified_live_happy_hour_house_grid_hold(
+        **{**args, "snapshot": snapshot, "context": context}
+    )
+    assert (
+        _budget._verified_current_reward_hour(
+            args["booking"], context, NOW, power_down_active=False
+        )
+        is None
+    )
+    assert not verified_live_happy_hour_house_grid_hold(
+        **{
+            **args,
+            "context": context,
+            "snapshot": snapshot,
+            "now": NOW + timedelta(seconds=1),
+        }
+    )
+    next_hour = START + timedelta(hours=1)
+    next_snapshot = replace(snapshot, timestamp=next_hour)
+    manager._latest_live_happy_hour_snapshot = next_snapshot
+    manager._kems_physical_planning_context["snapshot"] = next_snapshot
+    second = _budget.decorate_happy_hour_context(
+        manager, {}, context, now=next_hour, config=config, power_down={}
+    )
+    assert second["current_reward_hour_index"] == 2
+    assert second["current_reward_hour_control_remaining_kwh"] == 16.0
+
+
+@pytest.mark.parametrize(("minutes", "expected"), [(0, 16.0), (30, 6.8), (55, 0.0)])
+def test_alpha9306_elapsed_reserve_is_independent_of_missing_samples(minutes, expected):
+    now = START + timedelta(minutes=minutes)
+    snapshot = replace(
+        _case()["snapshot"],
+        timestamp=now,
+        source_age_seconds={"grid_import_kw": 10},
+    )
+    control = ControlConfig(
+        operating_mode="control",
+        site_import_limit_kw=18.4,
+        approved_dynamic_site_import_limit_kw=18.4,
+    )
+    manager = types.SimpleNamespace(
+        _kems_physical_planning_context={"snapshot": snapshot, "control": control}
+    )
+    config = SimulationConfig(site_import_limit_kw=18.4)
+    kwargs = {
+        "start": START,
+        "now": now,
+        "records": [],
+        "observed_kwh": 0.708,
+    }
+    assert (
+        _budget._bounded_restart_remaining_kwh(
+            manager, config, **{**kwargs, "observed_kwh": 0.0}
+        )
+        == expected
+    )
+    manager._kems_physical_planning_context["snapshot"] = replace(
+        snapshot, grid_import_kw=18.5
+    )
+    assert _budget._bounded_restart_remaining_kwh(manager, config, **kwargs) is None
+    manager._kems_physical_planning_context["snapshot"] = snapshot
+    manager._kems_physical_planning_context["control"] = replace(
+        control, approved_dynamic_site_import_limit_kw=0.0
+    )
+    assert _budget._bounded_restart_remaining_kwh(manager, config, **kwargs) is None
