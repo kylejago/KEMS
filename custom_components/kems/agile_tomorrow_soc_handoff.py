@@ -87,6 +87,34 @@ class TomorrowSocHandoffAgileSmartExportManager(
         self._midnight_replay_seed_applied = False
         self._midnight_replay_augmented_days: set[str] = set()
 
+    def _prepare_day_replay(self, records, agile_soc, full_soc, *, projection=False):
+        """Use the exact same sorted, boundary-augmented inputs for all lookups."""
+        day_records = sorted(records, key=lambda item: item.timestamp)
+        if not day_records or projection:
+            return day_records, agile_soc, full_soc
+        day = day_records[0].timestamp.astimezone(agile.LONDON).date()
+        boundary = getattr(self, "_midnight_replay_boundaries", {}).get(day)
+        if boundary is not None and all(
+            item.timestamp != boundary.timestamp for item in day_records
+        ):
+            day_records.append(boundary)
+            day_records.sort(key=lambda item: item.timestamp)
+            getattr(self, "_midnight_replay_augmented_days", set()).add(day.isoformat())
+        if day == getattr(self, "_midnight_replay_first_day", None):
+            persisted_agile = _persisted_ending_soc(
+                self._daily, day, "agile_smart_export"
+            )
+            persisted_full = _persisted_ending_soc(
+                self._daily, day, "full_kems_forecast"
+            )
+            if persisted_agile is not None:
+                agile_soc = persisted_agile
+                self._midnight_replay_seed_applied = True
+            if persisted_full is not None:
+                full_soc = persisted_full
+                self._midnight_replay_seed_applied = True
+        return day_records, agile_soc, full_soc
+
     def _compare_day(
         self,
         records: list[Snapshot],
@@ -96,59 +124,82 @@ class TomorrowSocHandoffAgileSmartExportManager(
         full_soc: float,
         learned_forecast: float | None,
         projection: bool = False,
+        *,
+        historical_summary: bool = False,
     ) -> dict[str, Any]:
         """Delegate one day after restoring the missing midnight boundary."""
-        day_records = sorted(records, key=lambda item: item.timestamp)
-        if not day_records:
-            return super()._compare_day(
-                day_records,
-                config,
-                tariff,
-                agile_soc,
-                full_soc,
-                learned_forecast,
-                projection=projection,
-            )
-
-        day = day_records[0].timestamp.astimezone(agile.LONDON).date()
-        if not projection:
-            boundary = getattr(self, "_midnight_replay_boundaries", {}).get(day)
-            if boundary is not None and all(
-                item.timestamp != boundary.timestamp for item in day_records
-            ):
-                day_records.append(boundary)
-                day_records.sort(key=lambda item: item.timestamp)
-                getattr(self, "_midnight_replay_augmented_days", set()).add(
-                    day.isoformat()
-                )
-
-            if day == getattr(self, "_midnight_replay_first_day", None):
-                persisted_agile = _persisted_ending_soc(
-                    self._daily,
-                    day,
-                    "agile_smart_export",
-                )
-                persisted_full = _persisted_ending_soc(
-                    self._daily,
-                    day,
-                    "full_kems_forecast",
-                )
-                if persisted_agile is not None:
-                    agile_soc = persisted_agile
-                    self._midnight_replay_seed_applied = True
-                if persisted_full is not None:
-                    full_soc = persisted_full
-                    self._midnight_replay_seed_applied = True
-
+        records, agile_soc, full_soc = self._prepare_day_replay(
+            records, agile_soc, full_soc, projection=projection
+        )
         return super()._compare_day(
-            day_records,
+            records,
             config,
             tariff,
             agile_soc,
             full_soc,
             learned_forecast,
             projection=projection,
+            historical_summary=historical_summary,
         )
+
+    def _historical_cached_comparison(
+        self,
+        records,
+        config,
+        tariff,
+        agile_soc,
+        full_soc,
+        learned_forecast,
+        *,
+        today,
+        summary_only=False,
+    ):
+        """Standalone historical lookup must also include the midnight handoff."""
+        if (
+            records
+            and records[0].timestamp.astimezone(agile.LONDON).date() < today
+            and getattr(self._compare_day, "__func__", None)
+            is TomorrowSocHandoffAgileSmartExportManager._compare_day
+        ):
+            records, agile_soc, full_soc = self._prepare_day_replay(
+                records, agile_soc, full_soc
+            )
+        return super()._historical_cached_comparison(
+            records,
+            config,
+            tariff,
+            agile_soc,
+            full_soc,
+            learned_forecast,
+            today=today,
+            summary_only=summary_only,
+        )
+
+    def _historical_batch_summary(self, *args, today):
+        """One exact lookup/replay after midnight preparation, not before it.
+
+        Do not bypass a successor's comparison, lookup or input preparation
+        override. Live comparisons, projections and other owners keep their
+        existing path. The ordinary cache still hashes every input.
+        """
+        owner = TomorrowSocHandoffAgileSmartExportManager
+        analysis = getattr(self, "_last_analysis", None)
+        if (
+            getattr(self._compare_day, "__func__", None) is owner._compare_day
+            and getattr(self._historical_cached_comparison, "__func__", None)
+            is owner._historical_cached_comparison
+            and getattr(self._prepare_day_replay, "__func__", None)
+            is owner._prepare_day_replay
+            and getattr(self, "_historical_replay_cache", None) is not None
+            and args
+            and args[0]
+            and args[0][0].timestamp.astimezone(agile.LONDON).date() < today
+            and isinstance(analysis, datetime)
+            and analysis.astimezone(agile.LONDON).date() == today
+        ):
+            self._historical_summary_path = "canonical_midnight_combined_lookup_replay"
+            return self._compare_day(*args, historical_summary=True)
+        return super()._historical_batch_summary(*args, today=today)
 
     async def async_update(
         self,

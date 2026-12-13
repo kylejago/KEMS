@@ -1,0 +1,238 @@
+"""Local high-resolution physical history comparisons, never control authority."""
+
+from __future__ import annotations
+
+from bisect import bisect_left, bisect_right
+from datetime import UTC, date, datetime, time, timedelta
+
+from .supplier_charges import _finite
+from .supplier_intervals import _LONDON, _utc
+
+FORMAT = "kems-physical-calibration-v1"
+_UNITS = {
+    "battery_power": "kW",
+    "battery_soc": "%",
+    "import_total": "kWh",
+    "export_total": "kWh",
+}
+_POWER_GAP = timedelta(seconds=90)
+_SOC_GAP = timedelta(minutes=15)
+_COUNTER_ANCHOR = timedelta(minutes=30)
+
+
+def _parse_series(raw, key, entity, now):
+    if (
+        not isinstance(raw, dict)
+        or not entity
+        or raw.get("entity_id") != entity
+        or raw.get("unit") != _UNITS[key]
+    ):
+        raise ValueError("Unbound physical calibration source")
+    rows = raw.get("rows")
+    if not isinstance(rows, list) or not 2 <= len(rows) <= 100000:
+        raise ValueError("Invalid physical history size")
+    stamps = []
+    values = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 2:
+            raise ValueError("Invalid physical observation")
+        stamp = _utc(row[0])
+        value = _finite(row[1])
+        if (
+            stamp is None
+            or stamp > now
+            or (stamps and stamp <= stamps[-1])
+            or (row[1] is not None and value is None)
+            or (
+                value is not None
+                and (
+                    (key == "battery_power" and abs(value) > 100)
+                    or (key == "battery_soc" and not 0 <= value <= 100)
+                    or (key.endswith("_total") and not 0 <= value <= 1e9)
+                )
+            )
+        ):
+            raise ValueError("Invalid physical history value or timestamp")
+        stamps.append(stamp)
+        values.append(value)
+    return stamps, values
+
+
+def _charge_kwh(power, start, end):
+    """State-hold integration only across short, bracketed charging observations."""
+    stamps, values = power
+    index = bisect_right(stamps, start) - 1
+    if index < 0:
+        return None
+    cursor = start
+    kwh = 0.0
+    while cursor < end:
+        if index + 1 >= len(stamps):
+            return None
+        left, right = stamps[index : index + 2]
+        v, next_v = values[index : index + 2]
+        if (
+            right - left > _POWER_GAP
+            or v is None
+            or next_v is None
+            or v > 0.05
+            or next_v > 0.05
+            or not left <= cursor < right
+        ):
+            return None
+        stop = min(right, end)
+        kwh += max(-v, 0.0) * (stop - cursor).total_seconds() / 3600
+        cursor = stop
+        index += 1
+    return kwh
+
+
+def _overnight_blocks(power, soc, now):
+    """Find contiguous measured mid-SOC rises; no full-window extrapolation."""
+    stamps, values = soc
+    today = now.astimezone(_LONDON).date()
+    day = max(stamps[0].astimezone(_LONDON).date(), today - timedelta(days=30))
+    results = []
+    while day <= today:
+        start = datetime.combine(day - timedelta(days=1), time(23, 30), _LONDON)
+        end = datetime.combine(day, time(5, 30), _LONDON)
+        if end > now:
+            break
+        lo = bisect_left(stamps, start.astimezone(UTC))
+        hi = bisect_right(stamps, end.astimezone(UTC))
+        best = None
+        block = None
+        for i in range(lo, hi - 1):
+            a, b = stamps[i : i + 2]
+            x, y = values[i : i + 2]
+            kwh = None
+            if (
+                x is not None
+                and y is not None
+                and 20 <= x < y <= 80
+                and y - x <= 4
+                and b - a <= _SOC_GAP
+            ):
+                kwh = _charge_kwh(power, a, b)
+            if kwh is None or kwh <= 0:
+                block = None
+                continue
+            if block is None:
+                block = {"start": a, "end": b, "start_soc": x, "end_soc": y, "kwh": kwh}
+            else:
+                block["end"] = b
+                block["end_soc"] = y
+                block["kwh"] += kwh
+            if best is None or block["end_soc"] - block["start_soc"] > (
+                best["end_soc"] - best["start_soc"]
+            ):
+                best = dict(block)
+        if hi > lo:
+            row = {"date": day.isoformat(), "soc_observations": hi - lo}
+            if best is not None:
+                delta = best["end_soc"] - best["start_soc"]
+                row.update(
+                    start=best["start"].isoformat(),
+                    end=best["end"].isoformat(),
+                    soc_rise_percent=delta,
+                    sampled_charge_kwh=round(best["kwh"], 6),
+                    mid_soc_candidate=delta >= 20,
+                    implied_sampled_kwh_per_soc_percent=(
+                        round(best["kwh"] / delta, 6) if delta >= 20 else None
+                    ),
+                )
+            else:
+                row["mid_soc_candidate"] = False
+            results.append(row)
+        day += timedelta(days=1)
+    return results[-31:]
+
+
+def _counter_days(series, complete, now):
+    stamps, values = series
+    rows = []
+    first_day = stamps[0].astimezone(_LONDON).date()
+    last_day = stamps[-1].astimezone(_LONDON).date()
+    for label, supplier in sorted(complete.items()):
+        day = date.fromisoformat(label)
+        if not first_day <= day < last_day or day >= now.astimezone(_LONDON).date():
+            continue
+        start = datetime.combine(day, time.min, _LONDON).astimezone(UTC)
+        end = datetime.combine(day + timedelta(days=1), time.min, _LONDON).astimezone(
+            UTC
+        )
+        a = bisect_right(stamps, start) - 1
+        b = bisect_left(stamps, start)
+        c = bisect_right(stamps, end) - 1
+        d = bisect_left(stamps, end)
+        row = {"date": label, "supplier_kwh": supplier}
+        if (
+            a < 0
+            or d >= len(stamps)
+            or start - stamps[a] > _COUNTER_ANCHOR
+            or stamps[b] - start > _COUNTER_ANCHOR
+            or end - stamps[c] > _COUNTER_ANCHOR
+            or stamps[d] - end > _COUNTER_ANCHOR
+        ):
+            row["status"] = "boundary_anchors_missing"
+        else:
+            observed = values[a : d + 1]
+            if any(value is None for value in observed) or any(
+                y < x for x, y in zip(observed, observed[1:], strict=False)
+            ):
+                row["status"] = "unknown_or_decreasing_counter"
+            else:
+                # Counter timestamps bracket rather than measure midnight.
+                # Allow one 0.1 kWh register increment for the two endpoints.
+                lower = max(values[c] - values[b] - 0.1, 0.0)
+                upper = max(values[d] - values[a] + 0.1, 0.0)
+                row.update(
+                    status=(
+                        "supplier_within_candidate_bounds"
+                        if lower <= supplier <= upper
+                        else "supplier_outside_candidate_bounds"
+                    ),
+                    counter_lower_kwh=round(lower, 6),
+                    counter_upper_kwh=round(upper, 6),
+                    start_bracket=[stamps[a].isoformat(), stamps[b].isoformat()],
+                    end_bracket=[stamps[c].isoformat(), stamps[d].isoformat()],
+                )
+        rows.append(row)
+    return rows[-31:]
+
+
+def review_physical_calibration(payload, *, sources, supplier_days, now):
+    if (
+        not isinstance(payload, dict)
+        or payload.get("format") != FORMAT
+        or payload.get("source") != "ha_history_state_export"
+        or not isinstance(payload.get("series"), dict)
+        or set(payload["series"]) != set(_UNITS)
+    ):
+        raise ValueError("Invalid physical calibration reference")
+    series = {
+        key: _parse_series(payload["series"][key], key, sources.get(key), now)
+        for key in _UNITS
+    }
+    battery = _overnight_blocks(series["battery_power"], series["battery_soc"], now)
+    return {
+        "status": "reviewed_reporting_only",
+        "observations": {key: len(value[0]) for key, value in series.items()},
+        "battery": {
+            "overnight_windows": battery,
+            "mid_soc_candidates": sum(row["mid_soc_candidate"] for row in battery),
+            "window_basis": "local_2330_to_0530_analysis_not_tariff_confirmation",
+            "continuous_physical_energy_verified": False,
+            "capacity_or_efficiency_change_authorised": False,
+        },
+        "import_counter": _counter_days(
+            series["import_total"], supplier_days.get("electricity_import", {}), now
+        ),
+        "export_counter": _counter_days(
+            series["export_total"], supplier_days.get("electricity_export", {}), now
+        ),
+        "counter_physical_provenance_verified": False,
+        "meter_backfill_approved": False,
+        "reward_or_roi_write_authorised": False,
+        "hardware_write_authorised": False,
+    }

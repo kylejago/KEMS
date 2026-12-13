@@ -271,3 +271,48 @@ def test_alpha837_version_and_release_scope() -> None:
     assert str(bundle["components"]["property_web"]["version"]).startswith(
         ("0.8.0-alpha8-web.", "0.9.0-alpha9-web.")
     )
+
+
+def test_canonical_midnight_batch_hashes_prepared_inputs_once():
+    agile, runtime_base, handoff, tariff_module, _ = _load_modules()
+    records = _snapshots(agile)
+    manager = object.__new__(handoff.TomorrowSocHandoffAgileSmartExportManager)
+    manager._simulation = agile.SimulationEngine()
+    manager._rates = _rates(agile, records)
+    manager._product_code = "AGILE-OUTGOING-TEST"
+    manager._tariff_code = "E-1R-AGILE-OUTGOING-TEST-L"
+    manager._daily = {}
+    manager._last_analysis = records[-1].timestamp
+    manager._historical_replay_cache = runtime_base.HistoricalReplayCache(
+        field_vector_fingerprints=True
+    )
+    manager._prepare_replay_continuity(records)
+    cache = manager._historical_replay_cache
+    args = (records[:2], _config(agile), _tariff(tariff_module), 18.544, 18.544, None)
+    today = records[-1].timestamp.date()
+    first = manager._historical_batch_summary(*args, today=today)
+    # One hour of samples is intentionally an incomplete local day. Exact
+    # prepared-input reuse applies to incomplete historical results as well.
+    assert first["ready"] is False
+    assert "slot_plan" not in first
+    assert cache.status["pickle_fingerprints"] == 1
+    assert manager._historical_batch_summary(*args, today=today) == first
+    assert cache.status["pickle_fingerprints"] == 2
+    assert cache.status["hits"] == 1
+    assert (
+        manager._historical_summary_path == "canonical_midnight_combined_lookup_replay"
+    )
+    assert (
+        manager._historical_cached_comparison(*args, today=today, summary_only=True)
+        == first
+    )
+    records[2].house_load_kw = 1.0
+    assert manager._historical_cached_comparison(*args, today=today) is None
+    manager._historical_batch_summary(*args, today=today)
+    assert cache.status["misses"] == 2
+    manager._daily["2026-08-26"] = {
+        "ready": True,
+        "agile_smart_export": {"ending_soc_percent": 33.0},
+        "full_kems_forecast": {"ending_soc_percent": 34.0},
+    }
+    assert manager._historical_cached_comparison(*args, today=today) is None

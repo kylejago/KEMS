@@ -14,6 +14,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_NAMESPACE
 from .kems_core.historical_house_demand import HouseDemandHistory
+from .kems_core.historical_physical_calibration import review_physical_calibration
 from .kems_core.roi_history_reconciliation import review_historical_roi_charges
 from .kems_core.supplier_charges import (
     CHARGE_FORMAT,
@@ -68,6 +69,7 @@ _REVIEW_FILE = "kems_supplier_review_intervals.json"
 _REWARD_BILL_FILE = "kems_supplier_happy_hour_bills.json"
 _GAS_BILL_FILE = "kems_supplier_gas_bills.json"
 _HOUSE_HISTORY_FILE = "kems_house_demand_history.json"
+_PHYSICAL_CALIBRATION_FILE = "kems_physical_calibration.json"
 _WHOLE_HOME_RATE_FILE = "kems_supplier_whole_home_rates.json"
 _MAX_FILE_BYTES = 10_000_000
 
@@ -118,6 +120,7 @@ class SupplierIntervalRecorder:
         self._house_history = None
         self._house_history_entity = None
         self._house_history_status: dict[str, Any] = {"status": "not_supplied"}
+        self._physical_calibration: dict[str, Any] = {"status": "not_supplied"}
         self._reward_bill_reference: dict[str, Any] = {}
 
     @property
@@ -127,6 +130,7 @@ class SupplierIntervalRecorder:
             "local_supplier_csv_review": dict(self._csv_review),
             "local_gas_bill_review": dict(self._gas_bill_review),
             "local_house_demand_history": dict(self._house_history_status),
+            "local_physical_calibration": dict(self._physical_calibration),
             "historical_charge_recovery": {
                 **self._history_status,
                 "next_retry_at": (
@@ -394,6 +398,47 @@ class SupplierIntervalRecorder:
         except (OSError, TypeError, ValueError):
             self._house_history_status = {"status": "invalid_or_unbound_reference"}
             _LOGGER.warning("KEMS historical household reference not accepted")
+
+    async def _async_read_physical_calibration(self, now, entities):
+        """Compare local raw-state observations, never update electrical settings."""
+        try:
+            payload = await self._hass.async_add_executor_job(
+                _read_bootstrap,
+                Path(self._hass.config.path(_PHYSICAL_CALIBRATION_FILE)),
+            )
+            if payload is None:
+                self._physical_calibration = {"status": "not_supplied"}
+                return
+            sources = {
+                "battery_power": entities.battery_power_kw,
+                "battery_soc": entities.battery_soc,
+                "import_total": (
+                    f"{entities.grid_import_kw}_energy_total"
+                    if entities.grid_import_kw
+                    else None
+                ),
+                "export_total": (
+                    f"{entities.grid_export_kw}_energy_total"
+                    if entities.grid_export_kw
+                    else None
+                ),
+            }
+
+            def review():
+                return review_physical_calibration(
+                    payload,
+                    sources=sources,
+                    supplier_days={
+                        kind: self._ledger.complete_day_totals(kind)
+                        for kind in ("electricity_import", "electricity_export")
+                    },
+                    now=now,
+                )
+
+            self._physical_calibration = await self._hass.async_add_executor_job(review)
+        except (OSError, TypeError, ValueError, OverflowError):
+            self._physical_calibration = {"status": "invalid_or_unbound_reference"}
+            _LOGGER.warning("KEMS physical calibration reference not accepted")
 
     async def _async_read_gas_bill_file(self, now):
         """Read only explicitly dated local bill evidence; never alter ledger."""
@@ -1163,6 +1208,7 @@ class SupplierIntervalRecorder:
             await self._async_read_reward_bill_file()
             await self._async_read_gas_bill_file(now)
             await self._async_read_house_history_file(now)
+            await self._async_read_physical_calibration(now, entities)
             for kind, candidates in found.items():
                 availability[kind] = "ambiguous_or_unmapped"
                 if len(candidates) != 1:
