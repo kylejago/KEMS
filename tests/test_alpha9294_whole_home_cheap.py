@@ -242,9 +242,7 @@ def test_missing_dispatch_details_require_same_entry_smart_dispatch_sensor():
     )
     registry = SimpleNamespace(entities={"a": primary, "b": dispatch})
     states = {
-        entity.entity_id: SimpleNamespace(
-            state="on", last_reported=NOW, attributes={}
-        )
+        entity.entity_id: SimpleNamespace(state="on", last_reported=NOW, attributes={})
         for entity in (primary, dispatch)
     }
     evidence = registered_primary_dispatch(registry, states, NOW)
@@ -259,3 +257,16 @@ def test_missing_dispatch_details_require_same_entry_smart_dispatch_sensor():
     assert not _resolve(
         primary=registered_primary_dispatch(registry, states, NOW)
     ).cheap_period_confirmed
+
+    dispatch.config_entry_id = "same"
+    states[primary.entity_id].attributes = {"plannedDispatches": "invalid"}
+    assert not _resolve(
+        primary=registered_primary_dispatch(registry, states, NOW)
+    ).cheap_period_confirmed
+
+
+def test_prestart_reservation_counts_as_used_allowance():
+    history = _history()
+    for row in history:
+        row.intelligent_slot_evidence["whole_home_extra_prestart"] = True
+    assert not sampled_allowance(history, _sample())["within_sampled_allowance"]

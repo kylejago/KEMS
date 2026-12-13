@@ -6,6 +6,7 @@ import pytest
 from kems_core.supplier_gas_bill_review import (
     GAS_BILL_FORMAT,
     review_gas_bill_periods,
+    project_reviewed_gas_days,
     review_gas_conversion_days,
 )
 
@@ -68,3 +69,23 @@ def test_billed_rounded_match_cannot_fill_missing_clock_change_intervals():
             days,
             now=NOW,
         )
+
+
+def test_dated_conversion_requires_complete_matching_bill_period():
+    day = "2026-11-01"
+    factor = 1.02264 / 3.6
+    pairs = [(v * factor * 38.7, v) for v in (0.1, 0.2, 0.3, 0.4)]
+    csv = {"gas_date_specific_conversion": review_gas_conversion_days({day: pairs})}
+    period = {
+        "start_date": day,
+        "end_date_exclusive": "2026-11-02",
+        "complete_interval_coverage": True,
+        "rounded_bill_total_matches_observed_csv": True,
+        "billed_average_calorific_value": 38.7,
+    }
+    bill = {"periods": [period]}
+    result = project_reviewed_gas_days({}, csv, bill)
+    assert len(result["dated_conversion_bill_overlap"]) == 1
+    assert result["native_ledger_unchanged"]
+    period["complete_interval_coverage"] = False
+    assert not project_reviewed_gas_days({}, csv, bill)["dated_conversion_bill_overlap"]

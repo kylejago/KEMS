@@ -44,7 +44,10 @@ def _slot(at):
 
 
 def _idle(snapshot):
-    if snapshot.ev_charging is not False:
+    if (
+        snapshot.ev_charging is not False
+        or (snapshot.intelligent_slot_evidence or {}).get("whole_home_extra_prestart")
+    ):
         return False
     power = _finite(snapshot.ev_power_kw)
     if power is not None and power > 0.05:
@@ -121,12 +124,14 @@ def primary_dispatch_observation(state, now):
     if state.state != "on":
         return {"state": None, "reason": "unavailable"}
     rows = state.attributes.get("plannedDispatches")
-    if not isinstance(rows, list) or len(rows) > 128:
+    if "plannedDispatches" not in state.attributes:
         return {
             "state": True,
             "reason": "primary_dispatch_details_missing",
             "age_seconds": age,
         }
+    if not isinstance(rows, list) or len(rows) > 128:
+        return {"state": True, "reason": "invalid_primary_dispatch"}
     ends = []
     for row in rows:
         if not isinstance(row, dict):
@@ -333,6 +338,10 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
             "whole_home_extra_reason": reason,
             "primary_slot_state": primary.get("state"),
             "primary_slot_reason": primary.get("reason"),
+            "primary_planned_dispatch_on": primary.get("planned_dispatch_on"),
+            "primary_planned_dispatch_age_seconds": primary.get(
+                "planned_dispatch_age_seconds"
+            ),
             "primary_slot_registered_entity_id": primary.get("registered_entity_id"),
             "sampled_smart_charge_allowance": allowance,
             "whole_home_rate_supplier_settled": False,
@@ -352,7 +361,7 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
     ages = dict(snapshot.tariff_source_age_seconds)
     source_age = (
         primary.get("age_seconds")
-        if source == "octopus_intelligent_tariff"
+        if source == "octopus_intelligent_tariff" and not pending
         else max(
             float(plan.get("last_success_age_seconds") or 0.0),
             float(primary.get("age_seconds") or 0.0),
