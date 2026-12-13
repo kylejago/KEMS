@@ -575,7 +575,7 @@ def _sampled_restart_reserve_kwh(
         )
         / 3600.0
     )
-    for (left, left_kw), (right, right_kw) in zip(points, points[1:]):
+    for (left, left_kw), (right, right_kw) in zip(points, points[1:], strict=False):
         seconds = (right - left).total_seconds()
         kw = min(limit, max(left_kw, right_kw) + 0.5) if seconds <= 120.0 else limit
         reserve += kw * seconds / 3600.0

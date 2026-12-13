@@ -1013,10 +1013,11 @@ def test_alpha9307_reserve_only_uncovered_intervals_and_sample_margin():
 
 def test_alpha9307_two_hour_lifecycle_and_bounded_recheck():
     case = _case()
+    basis = "declared_site_limit_elapsed_reserve"
     context = {
         **case["context"],
         "current_reward_hour_ledger_complete": False,
-        "current_reward_hour_control_budget_basis": "declared_site_limit_elapsed_reserve",
+        "current_reward_hour_control_budget_basis": basis,
         "current_reward_hour_control_budget_at": NOW.isoformat(),
         "current_reward_hour_control_site_limit_kw": 18.4,
         "current_reward_hour_control_remaining_kwh": 6.8,
