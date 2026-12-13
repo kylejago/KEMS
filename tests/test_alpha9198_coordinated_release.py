@@ -70,7 +70,9 @@ def test_three_live_publications_remain_synchronous_and_flag_scoped(
         encoding="utf-8"
     )
     guard = helper.split("def publish_live_overlay(", 1)[1]
-    assert 'getattr(manager, "_kems_suppress_identical_base_publication", False)' in guard
+    assert (
+        'getattr(manager, "_kems_suppress_identical_base_publication", False)' in guard
+    )
     assert "manager._kems_suppress_identical_base_publication = True" in guard
     assert "manager._publish(manager._state)" in guard
     assert "finally:" in guard
