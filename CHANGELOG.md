@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.309
+
+- Preserve exact original/revised conflicting supplier intervals, dated gas totals and a matched provider-volume/calorific-value comparison. Do not silently replace earlier CSV readings or approve automatic gas conversion.
+- Qualify revised whole-meter cheap import charges using matching meter energy, single retained tariff pair, active fresh EV evidence and prior gross/cheap charge consistency. Reuse the existing reversible bill and independent counterfactual ROI review; reward-bearing days and unsupported baselines remain withheld.
+- Add optional local billed Happy Hour credit reference and unique candidate matching to exact booked CSV meter-hour amounts, allowing a bounded posting delay. A posting date/amount match is not an event ID or settlement allocation. Never add billed credits on top of existing estimates.
+- Skip redundant canonical ingest of already retained compatible CSV rows, reuse the existing historical tariff correction path and include revised slot evidence in its cache identity. No hardware, tariff entitlement or safety changes.
+
 ## 0.9.0-alpha9.308
 
 - Add an opt-in local supplier CSV reference intake, refreshed with the existing 30-minute supplier scan and at setup. Validate exact UTC half hours, reject malformed or duplicate conflicting rows atomically, and preserve prior evidence. Never upload customer data in a release.
