@@ -990,7 +990,6 @@ def test_alpha9306_elapsed_reserve_is_independent_of_missing_samples(minutes, ex
     assert _budget._bounded_restart_remaining_kwh(manager, config, **kwargs) is None
 
 
-
 def test_alpha9307_reserve_only_uncovered_intervals_and_sample_margin():
     now = START + timedelta(minutes=30)
     records = [

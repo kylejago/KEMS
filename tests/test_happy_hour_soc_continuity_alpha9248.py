@@ -193,7 +193,6 @@ def test_live_headroom_reporting_reuses_verified_continuity(monkeypatch):
     )
 
 
-
 def test_alpha9307_repeated_same_scan_preserves_upper_bound_without_new_proof():
     tracker = HappyHourChargeHeadroomContinuity()
     first = _sample(T0, soc_age=5)

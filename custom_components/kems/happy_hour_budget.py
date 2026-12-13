@@ -635,9 +635,7 @@ def _bounded_restart_remaining_kwh(
                 return None
     reserve = max(
         observed_kwh,
-        _sampled_restart_reserve_kwh(
-            retained_meter, start=start, now=now, limit=limit
-        ),
+        _sampled_restart_reserve_kwh(retained_meter, start=start, now=now, limit=limit),
     )
     # Round remaining down so rounding never increases control authority.
     cap = float(HAPPY_HOUR_FAIR_USE_KWH_PER_REWARD)
