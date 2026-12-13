@@ -569,9 +569,7 @@ def review_supplier_bill_days(
     baseline_coverage = {}
     for day, row in bill.items():
         missing_slots = sorted(
-            key
-            for key in rates_by_day[day]
-            if abs(slot_seconds[key] - 1800) > 0.001
+            key for key in rates_by_day[day] if abs(slot_seconds[key] - 1800) > 0.001
         )
         baseline_coverage[day] = {
             "expected_half_hours": len(rates_by_day[day]),

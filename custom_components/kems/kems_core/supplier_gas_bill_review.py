@@ -98,8 +98,7 @@ def review_gas_bill_periods(payload, csv_days, *, now):
     result = []
     for start, end, raw in sorted(parsed):
         days = [
-            (start + timedelta(days=i)).isoformat()
-            for i in range((end - start).days)
+            (start + timedelta(days=i)).isoformat() for i in range((end - start).days)
         ]
         covered = [indexed[day] for day in days if day in indexed]
         complete = [row for row in covered if row["complete"]]
