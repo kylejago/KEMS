@@ -570,11 +570,17 @@ def review_supplier_bill_days(
                     applied_rate = native_rate if rate is None else rate
                     if recovered_kwh is None:
                         demand = house
-                        if left.ev_charging is True and left.ev_load_in_house_load is False:
+                        if (
+                            left.ev_charging is True
+                            and left.ev_load_in_house_load is False
+                        ):
                             demand += ev
                         costs[day] += demand * applied_rate * duration / 3600
                     else:
-                        if left.ev_charging is True and left.ev_load_in_house_load is False:
+                        if (
+                            left.ev_charging is True
+                            and left.ev_load_in_house_load is False
+                        ):
                             recovered_kwh += ev * duration / 3600
                         costs[day] += recovered_kwh * applied_rate
                         recovered_seconds[day] += duration

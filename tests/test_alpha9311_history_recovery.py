@@ -71,9 +71,7 @@ def test_recover_house_only_with_existing_ev_and_tariff_proof():
         for i in range(289)
     ]
     history[156].stale_fields = ["house_load_kw"]
-    recovered = HouseDemandHistory(
-        _reference(START, 5), entity_id=ENTITY, now=NOW
-    )
+    recovered = HouseDemandHistory(_reference(START, 5), entity_id=ENTITY, now=NOW)
 
     def review(reference):
         return review_whole_home_tariffs(

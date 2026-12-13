@@ -195,13 +195,14 @@ def project_reviewed_gas_days(native, csv_review, bill_review):
                 for item in conflicts
             ):
                 continue
-            if abs(
-                original
-                + sum(
-                    item["csv_kwh"] - item["retained_kwh"] for item in conflicts
+            if (
+                abs(
+                    original
+                    + sum(item["csv_kwh"] - item["retained_kwh"] for item in conflicts)
+                    - row["csv_kwh"]
                 )
-                - row["csv_kwh"]
-            ) > 0.00001:
+                > 0.00001
+            ):
                 continue
             reviewed[day] = {
                 "date": day,
@@ -228,9 +229,7 @@ def project_reviewed_gas_days(native, csv_review, bill_review):
     )
     # These are alternate local CSV reporting values, not canonical ledger edits.
     projected["recent_days"] = [
-        {**row, **reviewed[row["date"]]}
-        if row["date"] in reviewed
-        else dict(row)
+        {**row, **reviewed[row["date"]]} if row["date"] in reviewed else dict(row)
         for row in native.get("recent_days", ())
     ]
     projected["native_ledger_unchanged"] = True

@@ -131,6 +131,7 @@ class HistoricalReplayCache:
         # Keeping a private serialized representation makes read isolation much
         # cheaper than recursively deepcopying every historic slot per scan.
         self._encoded_results: dict[str, bytes] = {}
+        self._lazy_encoded_days: set[str] = set()
         self._encoded_summaries: dict[str, bytes] = {}
         self._summary_hits = 0
         self._fast_result_copies = 0
@@ -203,6 +204,7 @@ class HistoricalReplayCache:
 
     def _remember_encoded_result(self, day: str, value: dict[str, Any]) -> None:
         """Encode only a privately owned result; failure retains deep-copy path."""
+        self._lazy_encoded_days.discard(day)
         self._encoded_summaries.pop(day, None)
         try:
             self._encoded_results[day] = dumps(value, protocol=HIGHEST_PROTOCOL)
@@ -214,7 +216,7 @@ class HistoricalReplayCache:
     ) -> dict[str, Any]:
         """Never hand callers the cached result or a shared mutable child."""
         encoded = self._encoded_results.get(day)
-        if encoded is None:
+        if encoded is None and day in self._lazy_encoded_days:
             # Private result already belongs to the cache. Encode lazily only
             # on the full-result path, not when restoring every settled day.
             self._remember_encoded_result(day, result)
@@ -308,6 +310,7 @@ class HistoricalReplayCache:
         """
         self._entries.clear()
         self._encoded_results.clear()
+        self._lazy_encoded_days.clear()
         self._encoded_summaries.clear()
         self._legacy_digest_days.clear()
         self._vector_digest_days.clear()
@@ -354,6 +357,7 @@ class HistoricalReplayCache:
                 self._vector_digest_days.add(day)
             # Restored entries may never be used, or need summaries only.
             # Defer the full binary copy until an exact hit needs the full result.
+            self._lazy_encoded_days.add(day)
             self._entries.move_to_end(day)
         self._restored_days = len(self._entries)
 
@@ -560,6 +564,7 @@ class HistoricalReplayCache:
             self._legacy_digest_days.discard(evicted_day)
             self._vector_digest_days.discard(evicted_day)
             self._encoded_results.pop(evicted_day, None)
+            self._lazy_encoded_days.discard(evicted_day)
             self._encoded_summaries.pop(evicted_day, None)
         if summary_only:
             return {

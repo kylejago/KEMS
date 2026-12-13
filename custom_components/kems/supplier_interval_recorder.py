@@ -256,7 +256,9 @@ class SupplierIntervalRecorder:
 
     def provisional_gas_reconciliation(self, records, *, now):
         result = self._ledger.provisional_gas_reconciliation(records, now=now)
-        return project_reviewed_gas_days(result, self._csv_review, self._gas_bill_review)
+        return project_reviewed_gas_days(
+            result, self._csv_review, self._gas_bill_review
+        )
 
     def financial_reconciliation(
         self, daily_records, *, now, commissioning_date, include_daily_audit=False

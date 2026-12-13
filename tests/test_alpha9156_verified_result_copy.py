@@ -87,7 +87,18 @@ def test_restore_remains_version_one_json_results_and_exact_sha():
     restored = HistoricalReplayCache()
     restored.restore_state(persisted)
     assert restored.status["restored_days"] == 1
-    assert restored.status["encoded_result_days"] == 1
+    assert restored.status["encoded_result_days"] == 0
+    summary = restored.get_cached(
+        day=date(2026, 10, 25),
+        today=date(2026, 10, 28),
+        projection=False,
+        inputs=([{"energy": [1.0, 2.0]}], {"tariff": 6.6}, 75.0),
+        summary_only=True,
+    )
+    assert summary == {
+        key: value for key, value in expected.items() if key != "slot_plan"
+    }
+    assert restored.status["encoded_result_days"] == 0
     observed = restored.get_cached(
         day=date(2026, 10, 25),
         today=date(2026, 10, 28),
@@ -95,6 +106,7 @@ def test_restore_remains_version_one_json_results_and_exact_sha():
         inputs=([{"energy": [1.0, 2.0]}], {"tariff": 6.6}, 75.0),
     )
     assert observed == expected
+    assert restored.status["encoded_result_days"] == 1
     assert restored.status["fast_result_copies"] == 1
     assert not restored.needs_persist
 
