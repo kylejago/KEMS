@@ -546,6 +546,42 @@ def _adjusted_headroom(
     return max(_number(context.get("physical_battery_headroom_kwh")) or 0.0, 0.0)
 
 
+def _sampled_restart_reserve_kwh(
+    records: Iterable[Any], *, start: datetime, now: datetime, limit: float
+) -> float:
+    """Control estimate from dense physical samples, not a financial receipt.
+
+    Charge leading, trailing and long gaps at the full declared site limit.
+    Only adjacent valid retained physical observations within two minutes
+    reduce that reserve, using the larger endpoint plus a 0.5 kW margin.
+    Short sampled intervals still assume no unseen larger transient.
+    """
+    samples: dict[datetime, float] = {}
+    for record in records:
+        at = _dt(getattr(record, "timestamp", None))
+        power = _number(getattr(record, "grid_import_kw", None))
+        if at is not None and start <= at <= now:
+            if power is None or not 0.0 <= power <= limit:
+                return limit * (now - start).total_seconds() / 3600.0
+            samples[at] = max(samples.get(at, 0.0), power)
+    points = sorted(samples.items())
+    if not points:
+        return limit * (now - start).total_seconds() / 3600.0
+    reserve = (
+        limit
+        * (
+            (points[0][0] - start).total_seconds()
+            + (now - points[-1][0]).total_seconds()
+        )
+        / 3600.0
+    )
+    for (left, left_kw), (right, right_kw) in zip(points, points[1:]):
+        seconds = (right - left).total_seconds()
+        kw = min(limit, max(left_kw, right_kw) + 0.5) if seconds <= 120.0 else limit
+        reserve += kw * seconds / 3600.0
+    return reserve
+
+
 def _bounded_restart_remaining_kwh(
     manager: Any,
     config: Any,
@@ -554,12 +590,12 @@ def _bounded_restart_remaining_kwh(
     now: datetime,
     records: Iterable[Any],
     observed_kwh: float,
+    retained_meter: Iterable[Any] = (),
 ) -> float | None:
-    """Control-only fallback: reserve the entire elapsed hour at the site limit.
+    """Control-only fallback using dense retained samples and gap reserves.
 
-    A declared site ceiling is an operational assumption, not a metered
-    quantity. Do not infer a gap duration from incomplete retained samples,
-    or turn this reserve into historical energy, tariff or ROI evidence.
+    The declared site ceiling and sampled estimates are not meter proof.
+    Never turn the estimate into historical energy, tariff or ROI evidence.
     """
     scan = getattr(manager, "_kems_physical_planning_context", None)
     if not isinstance(scan, dict):
@@ -597,7 +633,12 @@ def _bounded_restart_remaining_kwh(
             power = _number(getattr(record, "grid_import_kw", None))
             if power is not None and power > limit:
                 return None
-    reserve = max(observed_kwh, limit * elapsed / 3600.0)
+    reserve = max(
+        observed_kwh,
+        _sampled_restart_reserve_kwh(
+            retained_meter, start=start, now=now, limit=limit
+        ),
+    )
     # Round remaining down so rounding never increases control authority.
     cap = float(HAPPY_HOUR_FAIR_USE_KWH_PER_REWARD)
     return math.floor(max(cap - reserve, 0.0) * 1000.0) / 1000.0
@@ -719,6 +760,7 @@ def decorate_happy_hour_context(
             now=now_utc,
             records=[*records, *retained_meter],
             observed_kwh=float(current["import_kwh"]),
+            retained_meter=retained_meter,
         )
         if not current["coverage_complete"]
         and bucket_end - bucket_start == timedelta(hours=1)
@@ -761,6 +803,10 @@ def decorate_happy_hour_context(
                 )
             ),
             "current_reward_hour_control_budget_at": now_utc.isoformat(),
+            "current_reward_hour_control_site_limit_kw": config.site_import_limit_kw,
+            "current_reward_hour_control_gap_policy": (
+                "dense samples with margin; uncovered intervals at site ceiling"
+            ),
             "current_reward_hour_ledger_source": ledger_sources[
                 int(current["index"]) - 1
             ],
@@ -916,6 +962,7 @@ def _verified_current_reward_hour(
     *,
     power_down_active: bool,
     allow_bounded_control: bool = False,
+    bounded_boundary_recheck: bool = False,
 ) -> tuple[datetime, datetime, float] | None:
     """One independent joined-hour gate for all cheap reward actions."""
     if (
@@ -936,10 +983,23 @@ def _verified_current_reward_hour(
         allow_bounded_control
         and context.get("current_reward_hour_control_budget_basis")
         == "declared_site_limit_elapsed_reserve"
-        and _dt(context.get("current_reward_hour_control_budget_at"))
-        == now.astimezone(UTC)
     ):
+        at = _dt(context.get("current_reward_hour_control_budget_at"))
+        if at is None:
+            return None
+        age = (now.astimezone(UTC) - at).total_seconds()
         remaining = _number(context.get("current_reward_hour_control_remaining_kwh"))
+        limit = _number(context.get("current_reward_hour_control_site_limit_kw"))
+        if age != 0.0:
+            if (
+                not bounded_boundary_recheck
+                or not 0.0 < age <= 30.0
+                or remaining is None
+                or limit is None
+                or limit <= 0.0
+            ):
+                return None
+            remaining -= limit * age / 3600.0
     else:
         return None
     if (
@@ -1255,6 +1315,7 @@ def verified_happy_hour_automation_active(
             now,
             power_down_active=power_down_active,
             allow_bounded_control=True,
+            bounded_boundary_recheck=True,
         )
         is not None
     )

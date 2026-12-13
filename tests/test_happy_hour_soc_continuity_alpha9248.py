@@ -191,3 +191,17 @@ def test_live_headroom_reporting_reuses_verified_continuity(monkeypatch):
         last["physical_headroom_continuity_snapshot_at"]
         == (T0 + timedelta(hours=2)).isoformat()
     )
+
+
+
+def test_alpha9307_repeated_same_scan_preserves_upper_bound_without_new_proof():
+    tracker = HappyHourChargeHeadroomContinuity()
+    first = _sample(T0, soc_age=5)
+    assert _observe(tracker, first)[0] is None
+    assert _observe(tracker, first)[0] is None
+    second = _sample(T0 + timedelta(seconds=30), soc_age=35)
+    value, status = _observe(tracker, second)
+    assert value is not None
+    assert _observe(tracker, second) == (value, status)
+    conflict = _sample(second.timestamp, soc_age=35, soc=81.0)
+    assert _observe(tracker, conflict) == (None, "same_scan_observation_conflict")

@@ -136,6 +136,21 @@ class HappyHourChargeHeadroomContinuity:
         assert self._anchor_soc is not None
         assert self._upper_kwh is not None
         elapsed = (now - self._last_at).total_seconds()
+        if elapsed == 0.0:
+            # Planning and reporting can query the same scan more than once.
+            # Reuse only the identical observation; do not debit twice or
+            # turn a repeat into a second independent sample.
+            if (
+                anchor_at == self._anchor_at
+                and soc == self._anchor_soc
+                and charge_kw == self._previous_charge_kw
+            ):
+                if fresh_power and self._samples >= 2:
+                    return self._upper_kwh, self.status
+                return None, self.status
+            self.reset()
+            self.status = "same_scan_observation_conflict"
+            return None, self.status
         if not 0.0 < elapsed <= _MAX_CONTINUITY_GAP_S:
             self.reset()
             self.status = "observation_gap_needs_new_soc_anchor"
