@@ -262,9 +262,7 @@ def _high_soc_completion_shadow(power, soc, now):
             "date": row["date"],
             "observed_minutes": round(row["observed_minutes"], 3),
             "predicted_minutes": round(fitted, 3),
-            "absolute_error_minutes": round(
-                abs(row["observed_minutes"] - fitted), 3
-            ),
+            "absolute_error_minutes": round(abs(row["observed_minutes"] - fitted), 3),
         }
         for row in holdout
     ]
