@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.316
+
+- Evaluate connected idle EVs before charging, require a fresh supplier smart dispatch and corroborating Ohme plan for pre-start qualification, and preserve the sampled allowance and physical interlocks.
+- Corroborate missing primary dispatch details only with the same-entry dedicated planned dispatch sensor and exact active Ohme plan; explicit conflicts remain vetoes.
+- Capture bounded restart-local coordinator scan observations for household import review rather than relying on five-minute ledger samples.
+- Correlate date-specific gas conversion and complete bill periods; add observed tariff states to historical discrepancies and skip external household probes outside reference bounds. No historical settlement or ledger changes.
+
 ## 0.9.0-alpha9.315
 
 - Correlate rejected historical demand by exact reason combinations, review bounded external observations within native gaps, and expose exact supplier charge/native tariff disagreements without weakening accounting gates.

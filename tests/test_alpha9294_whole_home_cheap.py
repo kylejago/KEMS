@@ -200,3 +200,73 @@ def test_extra_whole_home_charge_requires_explicit_whole_home_declaration():
                 "whole_home_tariff_declaration_required"
             )
             assert result.current_import_rate == 35.8828
+
+
+def test_pending_ev_requires_supplier_dispatch_and_active_plan():
+    snapshot = _sample(ev_charging=False, ev_power_kw=0)
+    args = dict(
+        primary=_primary(),
+        plan=_plan(),
+        policy=_policy(observed_charger_status="plugged_in"),
+        history=_history(),
+    )
+    result = resolve_whole_home_extra(snapshot, **args)
+    assert result.cheap_period_confirmed
+    assert result.offpeak_end == NOW + timedelta(minutes=12)
+    assert result.intelligent_slot_evidence["whole_home_extra_prestart"]
+    for changes in (
+        {"primary": {"state": None}},
+        {"primary": {"state": False}},
+        {"plan": {}},
+        {"history": []},
+        {"primary": {"state": True, "reason": "primary_non_smart_dispatch"}},
+    ):
+        assert not resolve_whole_home_extra(
+            snapshot, **{**args, **changes}
+        ).cheap_period_confirmed
+
+
+def test_missing_dispatch_details_require_same_entry_smart_dispatch_sensor():
+    common = dict(
+        platform="octopus_intelligent",
+        domain="binary_sensor",
+        config_entry_id="same",
+    )
+    primary = SimpleNamespace(
+        **common, unique_id="octopus_intelligent_slot", entity_id="binary_sensor.a"
+    )
+    dispatch = SimpleNamespace(
+        **common,
+        unique_id="octopus_intelligent_planned_dispatch_slot",
+        entity_id="binary_sensor.b",
+    )
+    registry = SimpleNamespace(entities={"a": primary, "b": dispatch})
+    states = {
+        entity.entity_id: SimpleNamespace(state="on", last_reported=NOW, attributes={})
+        for entity in (primary, dispatch)
+    }
+    evidence = registered_primary_dispatch(registry, states, NOW)
+    assert evidence["planned_dispatch_on"]
+    assert _resolve(primary=evidence).cheap_period_confirmed
+    states[dispatch.entity_id].last_reported = NOW - timedelta(minutes=7)
+    assert not _resolve(
+        primary=registered_primary_dispatch(registry, states, NOW)
+    ).cheap_period_confirmed
+    dispatch.config_entry_id = "other"
+    states[dispatch.entity_id].last_reported = NOW
+    assert not _resolve(
+        primary=registered_primary_dispatch(registry, states, NOW)
+    ).cheap_period_confirmed
+
+    dispatch.config_entry_id = "same"
+    states[primary.entity_id].attributes = {"plannedDispatches": "invalid"}
+    assert not _resolve(
+        primary=registered_primary_dispatch(registry, states, NOW)
+    ).cheap_period_confirmed
+
+
+def test_prestart_reservation_counts_as_used_allowance():
+    history = _history()
+    for row in history:
+        row.intelligent_slot_evidence["whole_home_extra_prestart"] = True
+    assert not sampled_allowance(history, _sample())["within_sampled_allowance"]

@@ -553,7 +553,11 @@ def review_supplier_bill_days(
                     external_kwh = recovered_house.energy(cursor, stop)
                     if external_kwh is not None:
                         external_bracketed_seconds[day] += duration
-                if recovered_house is not None and (b - a).total_seconds() > 360:
+                if (
+                    recovered_house is not None
+                    and (b - a).total_seconds() > 360
+                    and recovered_house.overlaps(cursor, stop)
+                ):
                     # Measure independently bracketed subintervals for the
                     # investigation only; native EV and tariff proof is absent.
                     probe = cursor
@@ -615,10 +619,22 @@ def review_supplier_bill_days(
                                 "supplier_meter_kwh": kwh,
                                 "supplier_charge_pence": charge,
                                 "native_rates_pence": set(),
+                                "observed_regular_offpeak_states": set(),
+                                "observed_extra_slot_states": set(),
                                 "rejected_seconds": 0.0,
                             },
                         )
                         detail["native_rates_pence"].add(native_rate)
+                        detail["observed_regular_offpeak_states"].add(
+                            str(left.off_peak)
+                        )
+                        detail["observed_extra_slot_states"].add(
+                            str(
+                                (left.intelligent_slot_evidence or {}).get(
+                                    "whole_home_extra_slot"
+                                )
+                            )
+                        )
                         detail["rejected_seconds"] += duration
                 if reasons:
                     bad.add(day)
@@ -683,6 +699,12 @@ def review_supplier_bill_days(
                 key: {
                     **detail,
                     "native_rates_pence": sorted(detail["native_rates_pence"]),
+                    "observed_regular_offpeak_states": sorted(
+                        detail["observed_regular_offpeak_states"]
+                    ),
+                    "observed_extra_slot_states": sorted(
+                        detail["observed_extra_slot_states"]
+                    ),
                     "rejected_seconds": round(detail["rejected_seconds"], 3),
                 }
                 for key, detail in sorted(tariff_disagreement_slots[day].items())

@@ -44,7 +44,9 @@ def _slot(at):
 
 
 def _idle(snapshot):
-    if snapshot.ev_charging is not False:
+    if snapshot.ev_charging is not False or (
+        snapshot.intelligent_slot_evidence or {}
+    ).get("whole_home_extra_prestart"):
         return False
     power = _finite(snapshot.ev_power_kw)
     if power is not None and power > 0.05:
@@ -121,8 +123,14 @@ def primary_dispatch_observation(state, now):
     if state.state != "on":
         return {"state": None, "reason": "unavailable"}
     rows = state.attributes.get("plannedDispatches")
+    if "plannedDispatches" not in state.attributes:
+        return {
+            "state": True,
+            "reason": "primary_dispatch_details_missing",
+            "age_seconds": age,
+        }
     if not isinstance(rows, list) or len(rows) > 128:
-        return {"state": True, "reason": "primary_dispatch_details_missing"}
+        return {"state": True, "reason": "invalid_primary_dispatch"}
     ends = []
     for row in rows:
         if not isinstance(row, dict):
@@ -161,7 +169,43 @@ def registered_primary_dispatch(registry, states, now):
     result = primary_dispatch_observation(
         states.get(candidates[0]) if candidates else None, now
     )
-    return {**result, "registered_entity_id": candidates[0] if candidates else None}
+    result["registered_entity_id"] = candidates[0] if candidates else None
+    if result.get("reason") != "primary_dispatch_details_missing":
+        return result
+    # The v1.9.1 dedicated sensor reflects smart-charge dispatch, not the
+    # general fixed schedule. Only accept one from the same config entry.
+    primary_entity = next(
+        entity
+        for entity in registry.entities.values()
+        if entity.entity_id == candidates[0]
+    )
+    entry_id = getattr(primary_entity, "config_entry_id", None)
+    dispatches = [
+        entity.entity_id
+        for entity in registry.entities.values()
+        if entry_id is not None
+        and getattr(entity, "config_entry_id", None) == entry_id
+        and entity.platform == "octopus_intelligent"
+        and entity.domain == "binary_sensor"
+        and entity.unique_id == "octopus_intelligent_planned_dispatch_slot"
+    ]
+    if len(dispatches) != 1:
+        return result
+    state = states.get(dispatches[0])
+    reported = _aware(getattr(state, "last_reported", None))
+    age = (_aware(now) - reported).total_seconds() if reported is not None else None
+    if (
+        state is not None
+        and state.state == "on"
+        and age is not None
+        and 0 <= age <= PRIMARY_MAX_AGE_SECONDS
+    ):
+        result.update(
+            planned_dispatch_on=True,
+            planned_dispatch_age_seconds=age,
+            planned_dispatch_entity_id=dispatches[0],
+        )
+    return result
 
 
 def _fallback_end(plan, now):
@@ -211,6 +255,19 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
     power = _finite(snapshot.ev_power_kw)
     age = _finite(snapshot.ev_power_age_seconds)
     mode = str(policy.get("observed_charge_mode") or "").casefold().replace(" ", "_")
+    measured = (
+        policy.get("observed_charger_status") == "charging"
+        and snapshot.ev_charging is True
+        and power is not None
+        and power >= 0.25
+    )
+    pending = (
+        policy.get("observed_charger_status") == "plugged_in"
+        and snapshot.ev_charging is False
+        and power is not None
+        and 0 <= power <= 0.05
+        and "ev_status" not in snapshot.stale_fields
+    )
     reason = "unconfirmed"
     source = None
     end = None
@@ -224,11 +281,8 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
         or policy.get("prioritise_savings_declared") is not True
         or policy.get("input_fresh") is not True
         or mode not in {"smart_charge", "smart_charging"}
-        or policy.get("observed_charger_status") != "charging"
         or snapshot.ev_connected is not True
-        or snapshot.ev_charging is not True
-        or power is None
-        or power < 0.25
+        or not (measured or pending)
         or age is None
         or not 0 <= age <= 90
         or "ev_power_kw" in snapshot.stale_fields
@@ -243,10 +297,29 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
             end = _aware(primary.get("end"))
             source = "octopus_intelligent_tariff"
             reason = primary.get("reason", "primary_unconfirmed")
-        else:
+            if (
+                reason == "primary_dispatch_details_missing"
+                and primary.get("planned_dispatch_on") is True
+            ):
+                end = _fallback_end(plan, now)
+                if end is not None:
+                    source = "octopus_intelligent_dispatch_and_ohme_plan"
+                    reason = "primary_dispatch_plan_corroborated"
+            elif reason != "primary_active_smart_dispatch":
+                end = None
+            if pending:
+                # Pre-start permission needs both supplier dispatch and a
+                # current matching charger plan; plan alone cannot start EV.
+                plan_end = _fallback_end(plan, now)
+                end = min(end, plan_end) if end and plan_end else None
+                if end is None:
+                    reason = "pending_ev_requires_active_supplier_dispatch_and_plan"
+        elif measured:
             end = _fallback_end(plan, now)
             source = "kems_ohme_plan_fallback"
             reason = "fallback_plan_unconfirmed"
+        else:
+            reason = "pending_ev_requires_active_supplier_dispatch_and_plan"
         if end is not None and now < end:
             allowance = sampled_allowance(history, snapshot)
             if allowance["within_sampled_allowance"]:
@@ -258,10 +331,16 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
         {
             "regular_schedule_off_peak": False,
             "whole_home_extra_slot": qualified,
+            "whole_home_extra_prestart": qualified and pending,
+            "whole_home_extra_ev_measured": measured,
             "whole_home_extra_source": source,
             "whole_home_extra_reason": reason,
             "primary_slot_state": primary.get("state"),
             "primary_slot_reason": primary.get("reason"),
+            "primary_planned_dispatch_on": primary.get("planned_dispatch_on"),
+            "primary_planned_dispatch_age_seconds": primary.get(
+                "planned_dispatch_age_seconds"
+            ),
             "primary_slot_registered_entity_id": primary.get("registered_entity_id"),
             "sampled_smart_charge_allowance": allowance,
             "whole_home_rate_supplier_settled": False,
@@ -281,8 +360,12 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
     ages = dict(snapshot.tariff_source_age_seconds)
     source_age = (
         primary.get("age_seconds")
-        if source == "octopus_intelligent_tariff"
-        else plan.get("last_success_age_seconds")
+        if source == "octopus_intelligent_tariff" and not pending
+        else max(
+            float(plan.get("last_success_age_seconds") or 0.0),
+            float(primary.get("age_seconds") or 0.0),
+            float(primary.get("planned_dispatch_age_seconds") or 0.0),
+        )
     )
     for field in ("off_peak", "intelligent_slot", "current_import_rate", "offpeak_end"):
         ages[field] = max(age, float(source_age or 0.0))
