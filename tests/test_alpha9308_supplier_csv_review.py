@@ -53,9 +53,7 @@ def test_invalid_duplicate_is_atomic_and_partial_day_not_promoted():
     charges = SupplierChargeEvidence()
     rows = _rows("gas")
     with pytest.raises(ValueError):
-        review_supplier_csv(
-            ledger, charges, rows + [{**rows[0], "kwh": 2.0}], now=NOW
-        )
+        review_supplier_csv(ledger, charges, rows + [{**rows[0], "kwh": 2.0}], now=NOW)
     assert not ledger.rows
     changed, audit = review_supplier_csv(ledger, charges, rows[:-1], now=NOW)
     assert not changed
@@ -73,7 +71,5 @@ def test_new_compatible_electricity_and_dst_day_are_accepted():
     assert audit["days"][0]["expected_intervals"] == 50
     assert audit["new_energy_intervals"] == 50
     assert audit["new_charge_intervals"] == 50
-    assert ledger.complete_day_totals("electricity_export") == {
-        "2026-10-25": 50.0
-    }
+    assert ledger.complete_day_totals("electricity_export") == {"2026-10-25": 50.0}
     assert not review_supplier_csv(ledger, charges, rows, now=NOW)[0]
