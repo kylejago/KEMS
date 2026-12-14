@@ -725,9 +725,12 @@ def test_observed_nominal_ev_deviation_does_not_stop_regular_cheap_charge():
         assert state.desired_min_soc_percent == 100.0
         assert not state.desired_grid_export_allowed
         assert state.desired_total_discharge_power_kw == 0.0
-    assert "measured_ev_nominal_deviation" in regular_overnight_grid_supply(
-        replace(sample, ev_power_kw=7.466), _regular_plan(), config
-    ).next_action
+    assert (
+        "measured_ev_nominal_deviation"
+        in regular_overnight_grid_supply(
+            replace(sample, ev_power_kw=7.466), _regular_plan(), config
+        ).next_action
+    )
     for bad in (
         replace(sample, ev_power_kw=7.5),
         replace(sample, grid_import_kw=18.4011),
@@ -741,9 +744,7 @@ def test_observed_nominal_ev_deviation_does_not_stop_regular_cheap_charge():
             ).desired_charge_power_kw
             == 0.0
         )
-    assert _ceiling(
-        replace(sample, ev_power_kw=7.466), maximum_ev_kw=7.4
-    ) is None
+    assert _ceiling(replace(sample, ev_power_kw=7.466), maximum_ev_kw=7.4) is None
 
 
 def test_skew_unknown_membership_replays_zero_target_without_double_ramp():
@@ -789,8 +790,9 @@ def test_skew_unknown_membership_replays_zero_target_without_double_ramp():
         native_poll_evidence={},
     )
     assert (
-        regular_overnight_grid_supply(high, _regular_plan(), config)
-        .desired_charge_power_kw
+        regular_overnight_grid_supply(
+            high, _regular_plan(), config
+        ).desired_charge_power_kw
         == 0.0
     )
 

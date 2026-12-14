@@ -346,17 +346,13 @@ def qualified_dynamic_ev_charge_kw(
     # acquisition and independent EV report satisfy the existing 15s bound.
     # Otherwise retain the full ramp; do not subtract asynchronous EV from CT.
     native_ev_aligned = False
-    if (
-        native_coherent
-        and regular_whole_bus
-        and connected is True
-        and charging is True
-    ):
-        completed = datetime.fromisoformat(snapshot.native_poll_evidence["completed_at"])
+    if native_coherent and regular_whole_bus and connected is True and charging is True:
+        completed = datetime.fromisoformat(
+            snapshot.native_poll_evidence["completed_at"]
+        )
         completed_age = (snapshot.timestamp - completed).total_seconds()
         native_ev_aligned = (
-            max(grid_age, ev_age, completed_age)
-            - min(grid_age, ev_age, completed_age)
+            max(grid_age, ev_age, completed_age) - min(grid_age, ev_age, completed_age)
             <= 15.0
         )
     full_ramp = (
