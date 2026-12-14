@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "kems"
-SPEC = importlib.util.spec_from_file_location(
-    "solar_routing_pilot_under_test", ROOT / "solar_routing_pilot.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-pilot = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(pilot)
+package = ModuleType("solar_routing_pilot_under_test")
+package.__path__ = [str(ROOT)]
+with patch.dict(sys.modules, {package.__name__: package}):
+    pilot = importlib.import_module(f"{package.__name__}.solar_routing_pilot")
 
 
 def _candidate():
@@ -193,3 +194,59 @@ def test_coordinator_publishes_pilot_evidence_outside_physical_writer():
     assert 'solar_shadow["pilot_readiness"]' in src
     physical = (ROOT / "foxess_control_backend.py").read_text(encoding="utf-8")
     assert "solar_routing_pilot" not in physical
+
+
+def test_pilot_reuses_matching_native_soc_without_promoting_mode_authority():
+    snap = _snapshot()
+    snap.timestamp = datetime(2026, 12, 5, 10, tzinfo=UTC)
+    snap.battery_soc = 80.0
+    snap.source_age_seconds["battery_soc"] = 1048.9
+    snap.native_poll_evidence = {
+        "source": "foxess_modbus_1.16.0_KH_133",
+        "completed_at": (snap.timestamp - timedelta(seconds=2)).isoformat(),
+        "oldest_observation_age_seconds": 27.0,
+        "values": {"battery_soc": 80.0},
+    }
+    result = pilot.assess_solar_pilot_readiness(
+        solar_shadow=_candidate(),
+        snapshot=snap,
+        work_mode_observation=_readback("command_entity"),
+    )
+    assert result["non_mode_prerequisites_observed"] is True
+    assert result["effective_physical_source_ages_seconds"]["battery_soc"] == 27.0
+    assert result["physical_source_evidence_basis"]["battery_soc"] == (
+        "matching_native_poll"
+    )
+    assert result["missing_evidence"] == [
+        "independent_kh7_work_mode_readback_not_proven",
+        "independent_baseline_rollback_not_proven",
+    ]
+    assert result["hardware_writes"] == "forbidden"
+    assert result["live_mode_switching_enabled"] is False
+
+    for change in (
+        {"values": {"battery_soc": 79.0}},
+        {"oldest_observation_age_seconds": 61.0},
+        {"source": "unverified"},
+    ):
+        original = snap.native_poll_evidence
+        snap.native_poll_evidence = {**original, **change}
+        result = pilot.assess_solar_pilot_readiness(
+            solar_shadow=_candidate(),
+            snapshot=snap,
+            work_mode_observation=_readback(),
+            baseline_restoration_proven=True,
+        )
+        assert "physical_soc_not_fresh_for_pilot" in result["missing_evidence"]
+        assert not result["non_mode_prerequisites_observed"]
+        snap.native_poll_evidence = original
+
+    snap.stale_fields = ("battery_soc",)
+    result = pilot.assess_solar_pilot_readiness(
+        solar_shadow=_candidate(),
+        snapshot=snap,
+        work_mode_observation=_readback(),
+        baseline_restoration_proven=True,
+    )
+    assert "physical_soc_not_fresh_for_pilot" in result["missing_evidence"]
+    assert not result["non_mode_prerequisites_observed"]

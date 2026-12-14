@@ -135,3 +135,92 @@ def test_validation_reports_signed_bias_and_day_rate_import() -> None:
     assert state.latest.actual_grid_import_kwh == 11.875
     assert state.latest.actual_day_rate_import_kwh == 11.875
     assert state.latest.actual_min_battery_soc_percent == 50.5
+
+
+def test_forecast_validation_holdout_uses_only_prior_training_and_paired_days():
+    start = date(2026, 11, 1)
+    records = []
+    forecasts = []
+    for offset in range(22):
+        target = start + timedelta(days=offset)
+        records.extend(_completed_day(target))
+        forecasts.append(
+            _observation(
+                target,
+                forecast_solar=30.0,
+                open_meteo=24.0,
+                fused=30.0 if offset < 15 else 20.0,
+                house=40.0 if offset < 15 else 48.0,
+            )
+        )
+    state = ForecastValidationEngine().analyse(
+        records, forecasts, datetime(2026, 11, 24, tzinfo=UTC)
+    )
+    review = state.qualified_holdout
+    assert review["live_authority"] is False
+    solar = review["solar"]
+    assert solar["training_days"] == 15
+    assert solar["holdout_start"] == "2026-11-16"
+    assert solar["training_correction_factor"] == 0.792
+    # A correction learned on earlier days can make later forecasts worse.
+    assert solar["corrected_mae_kwh"] > solar["baseline_mae_kwh"]
+    assert solar["open_meteo_mae_kwh"] == 0.25
+    assert review["house"]["training_correction_factor"] == 1.188
+
+
+def test_same_day_observation_cannot_replace_day_ahead_forecast():
+    target = date(2026, 11, 1)
+    from dataclasses import replace
+
+    original = _observation(target, forecast_solar=30.0, open_meteo=24.0, fused=25.0)
+    late = replace(
+        original,
+        captured_at=datetime(2026, 11, 1, 12, tzinfo=UTC),
+        fused_solar_kwh=23.75,
+    )
+    state = ForecastValidationEngine().analyse(
+        _completed_day(target), [original, late], datetime(2026, 11, 2, tzinfo=UTC)
+    )
+    assert state.latest.fused_solar_kwh == 25.0
+
+
+def test_stale_and_unbracketed_gap_not_counted_as_forecast_actual():
+    target = date(2026, 11, 1)
+    records = _completed_day(target)
+    records[0].stale_fields = ("solar_power_kw",)
+    # 00:15 to 00:45 is unobserved and cannot be counted as a 15m reading.
+    del records[2]
+    state = ForecastValidationEngine().analyse(
+        records,
+        [_observation(target, forecast_solar=24.0, open_meteo=24.0, fused=24.0)],
+        datetime(2026, 11, 2, tzinfo=UTC),
+    )
+    assert state.latest.actual_solar_kwh == 23.0
+    assert state.latest.actual_house_kwh == 46.5
+    assert state.qualified_holdout["solar"]["qualified_days"] == 0
+
+
+def test_local_day_validation_uses_actual_dst_day_length():
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Europe/London")
+    target = date(2026, 10, 25)
+    start = datetime(2026, 10, 24, 23, tzinfo=UTC)
+    records = [
+        Snapshot(
+            timestamp=start + timedelta(minutes=15 * index),
+            solar_power_kw=1.0,
+            house_load_kw=2.0,
+        )
+        for index in range(100)
+    ]
+    original = _observation(target, forecast_solar=25.0, open_meteo=25.0, fused=25.0)
+    # Previous local day, not midnight at the beginning of the target day.
+    from dataclasses import replace
+
+    forecast = replace(original, captured_at=start - timedelta(hours=1))
+    state = ForecastValidationEngine().analyse(
+        records, [forecast], datetime(2026, 10, 26, 12, tzinfo=tz)
+    )
+    assert state.latest.actual_solar_kwh == 24.75
+    assert state.latest.solar_coverage_percent == 99.0

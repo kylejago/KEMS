@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
+from math import isfinite
 from statistics import fmean
 
 from .models import Snapshot
@@ -107,6 +108,7 @@ class ForecastValidationState:
     suggested_fused_correction_factor: float | None = None
     latest: ForecastValidationDay | None = None
     days: tuple[ForecastValidationDay, ...] = ()
+    qualified_holdout: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         """Return JSON-compatible validation diagnostics."""
@@ -124,6 +126,102 @@ def _error(predicted: float | None, actual: float | None) -> float | None:
     if predicted is None or actual is None:
         return None
     return round(float(predicted) - float(actual), 3)
+
+
+def _usable_energy(value: float | None) -> bool:
+    return value is not None and isfinite(value) and value >= 0.0
+
+
+def _holdout_mae(
+    days: list[ForecastValidationDay],
+    key: str,
+    actual_key: str,
+    multiplier: float = 1.0,
+) -> float:
+    return round(
+        fmean(
+            abs(float(getattr(day, key)) * multiplier - float(getattr(day, actual_key)))
+            for day in days
+        ),
+        3,
+    )
+
+
+def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
+    """Compare candidate corrections on identical, later, near-complete days.
+
+    Never promote a provider, correction, or house reserve from this review.
+    The last seven qualified days are untouched by the training calculation.
+    """
+    result: dict[str, object] = {
+        "scope": "chronological_reporting_only",
+        "minimum_day_coverage_percent": 98.0,
+        "training_minimum_days": 14,
+        "holdout_days": 7,
+        "live_authority": False,
+    }
+    solar = [
+        day
+        for day in days
+        if day.solar_coverage_percent >= 98.0
+        and all(
+            _usable_energy(getattr(day, key))
+            for key in (
+                "actual_solar_kwh",
+                "forecast_solar_kwh",
+                "open_meteo_kwh",
+                "fused_solar_kwh",
+            )
+        )
+    ]
+    house = [
+        day
+        for day in days
+        if day.house_coverage_percent >= 98.0
+        and _usable_energy(day.actual_house_kwh)
+        and _usable_energy(day.house_forecast_kwh)
+    ]
+    for name, eligible in (("solar", solar), ("house", house)):
+        if len(eligible) < 21:
+            result[name] = {
+                "status": "insufficient_evidence",
+                "qualified_days": len(eligible),
+            }
+            continue
+        train, holdout = eligible[:-7], eligible[-7:]
+        actual_key = "actual_solar_kwh" if name == "solar" else "actual_house_kwh"
+        baseline_key = "fused_solar_kwh" if name == "solar" else "house_forecast_kwh"
+        actual_train = sum(float(getattr(day, actual_key)) for day in train)
+        predicted_train = sum(float(getattr(day, baseline_key)) for day in train)
+        if predicted_train < 1.0:
+            result[name] = {
+                "status": "insufficient_training_energy",
+                "qualified_days": len(eligible),
+            }
+            continue
+        factor = min(max(actual_train / predicted_train, 0.70), 1.30)
+
+        report = {
+            "status": "evaluated",
+            "qualified_days": len(eligible),
+            "training_days": len(train),
+            "holdout_start": holdout[0].date.isoformat(),
+            "holdout_end": holdout[-1].date.isoformat(),
+            "training_correction_factor": round(factor, 3),
+            "baseline_mae_kwh": _holdout_mae(holdout, baseline_key, actual_key),
+            "corrected_mae_kwh": _holdout_mae(
+                holdout, baseline_key, actual_key, factor
+            ),
+        }
+        if name == "solar":
+            report.update(
+                forecast_solar_mae_kwh=_holdout_mae(
+                    holdout, "forecast_solar_kwh", actual_key
+                ),
+                open_meteo_mae_kwh=_holdout_mae(holdout, "open_meteo_kwh", actual_key),
+            )
+        result[name] = report
+    return result
 
 
 def _metric(
@@ -169,7 +267,12 @@ class ForecastValidationEngine:
 
         latest_by_date: dict[date, ForecastObservation] = {}
         for forecast in forecasts:
-            if forecast.target_date >= now.date():
+            if (
+                forecast.target_date >= now.date()
+                or forecast.captured_at.tzinfo is None
+                or forecast.captured_at.astimezone(now.tzinfo).date()
+                >= forecast.target_date
+            ):
                 continue
             existing = latest_by_date.get(forecast.target_date)
             if existing is None or forecast.captured_at > existing.captured_at:
@@ -177,9 +280,10 @@ class ForecastValidationEngine:
 
         records_by_date: dict[date, list[Snapshot]] = {}
         for record in records:
-            if record.timestamp.date() >= now.date():
+            local_date = record.timestamp.astimezone(now.tzinfo).date()
+            if local_date >= now.date():
                 continue
-            records_by_date.setdefault(record.timestamp.date(), []).append(record)
+            records_by_date.setdefault(local_date, []).append(record)
 
         days: list[ForecastValidationDay] = []
         for target_date, forecast in sorted(latest_by_date.items()):
@@ -189,7 +293,7 @@ class ForecastValidationEngine:
             )
             if len(day_records) < 2:
                 continue
-            item = self._validate_day(target_date, day_records, forecast)
+            item = self._validate_day(target_date, day_records, forecast, now.tzinfo)
             if (
                 item.solar_coverage_percent >= MIN_DAY_COVERAGE_PERCENT
                 or item.house_coverage_percent >= MIN_DAY_COVERAGE_PERCENT
@@ -270,6 +374,7 @@ class ForecastValidationEngine:
             suggested_fused_correction_factor=correction,
             latest=retained[-1] if retained else None,
             days=retained,
+            qualified_holdout=_qualified_holdout(days),
         )
 
     def _validate_day(
@@ -277,6 +382,7 @@ class ForecastValidationEngine:
         target_date: date,
         records: list[Snapshot],
         forecast: ForecastObservation,
+        local_tz,
     ) -> ForecastValidationDay:
         solar_kwh = 0.0
         house_kwh = 0.0
@@ -287,27 +393,35 @@ class ForecastValidationEngine:
         grid_minutes = 0.0
 
         for current, following in zip(records, records[1:], strict=False):
-            seconds = (following.timestamp - current.timestamp).total_seconds()
-            if seconds <= 0:
+            seconds = (
+                following.timestamp.astimezone(UTC) - current.timestamp.astimezone(UTC)
+            ).total_seconds()
+            if not 0 < seconds <= MAX_SAMPLE_GAP_MINUTES * 60:
                 continue
-            minutes = min(seconds / 60.0, MAX_SAMPLE_GAP_MINUTES)
+            minutes = seconds / 60.0
             hours = minutes / 60.0
-            if current.solar_power_kw is not None:
-                solar_kwh += max(float(current.solar_power_kw), 0.0) * hours
+            stale = current.stale_fields
+            if _usable_energy(current.solar_power_kw) and "solar_power_kw" not in stale:
+                solar_kwh += float(current.solar_power_kw) * hours
                 solar_minutes += minutes
-            if current.house_load_kw is not None:
-                house_kwh += max(float(current.house_load_kw), 0.0) * hours
+            if _usable_energy(current.house_load_kw) and "house_load_kw" not in stale:
+                house_kwh += float(current.house_load_kw) * hours
                 house_minutes += minutes
-            if current.grid_import_kw is not None:
-                imported = max(float(current.grid_import_kw), 0.0) * hours
+            if _usable_energy(current.grid_import_kw) and "grid_import_kw" not in stale:
+                imported = float(current.grid_import_kw) * hours
                 grid_import_kwh += imported
                 grid_minutes += minutes
                 if not current.cheap_period_confirmed:
                     day_rate_import_kwh += imported
 
-        solar_coverage = min(solar_minutes / (24 * 60) * 100.0, 100.0)
-        house_coverage = min(house_minutes / (24 * 60) * 100.0, 100.0)
-        grid_coverage = min(grid_minutes / (24 * 60) * 100.0, 100.0)
+        start = datetime.combine(target_date, time.min, tzinfo=local_tz)
+        end = datetime.combine(
+            target_date + timedelta(days=1), time.min, tzinfo=local_tz
+        )
+        day_minutes = (end.astimezone(UTC) - start.astimezone(UTC)).total_seconds() / 60
+        solar_coverage = min(solar_minutes / day_minutes * 100.0, 100.0)
+        house_coverage = min(house_minutes / day_minutes * 100.0, 100.0)
+        grid_coverage = min(grid_minutes / day_minutes * 100.0, 100.0)
         actual_solar = (
             round(solar_kwh, 3) if solar_coverage >= MIN_DAY_COVERAGE_PERCENT else None
         )

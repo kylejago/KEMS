@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.320
+
+- Reuse the existing matching native physical witness and finite-number helper in solar pilot readiness. Expose non-mode prerequisites and raw/native evidence basis; retain explicit independent mode and restoration blockers, with no new inverter writes.
+- Reject same-day lookahead, stale power and unobserved gaps in forecast validation, use actual local day length, and compare solar providers and bounded correction candidates on identical chronological holdout days. Reporting only; no live forecast or reserve change.
+- Consolidate roadmap into actual development versus accepted behaviour and evidence-limited monitoring. Keep restart architecture deferred and preserve all Alpha9.319 control changes.
+
 ## 0.9.0-alpha9.319
 
 - Stabilise confirmed regular/Intelligent cheap charging: accept up to 75 W measured EV nominal deviation with full measured demand accounted for, not a charger rating or site limit increase. Separate the CT full-ramp bound from explicitly added EV load operands; allow native-poll incremental reserve only when the entire acquisition is within the existing 15-second EV alignment bound. Preserve unknown membership caution, stale/contradictory input and measured overload vetoes, whole-bus MinSOC hold, expiry and physical command gates. No forced-charge dwell through safety vetoes or tariff settlement changes.
