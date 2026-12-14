@@ -132,6 +132,21 @@ def _usable_energy(value: float | None) -> bool:
     return value is not None and isfinite(value) and value >= 0.0
 
 
+def _holdout_mae(
+    days: list[ForecastValidationDay],
+    key: str,
+    actual_key: str,
+    multiplier: float = 1.0,
+) -> float:
+    return round(
+        fmean(
+            abs(float(getattr(day, key)) * multiplier - float(getattr(day, actual_key)))
+            for day in days
+        ),
+        3,
+    )
+
+
 def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
     """Compare candidate corrections on identical, later, near-complete days.
 
@@ -186,18 +201,6 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
             continue
         factor = min(max(actual_train / predicted_train, 0.70), 1.30)
 
-        def mae(key: str, multiplier: float = 1.0) -> float:
-            return round(
-                fmean(
-                    abs(
-                        float(getattr(day, key)) * multiplier
-                        - float(getattr(day, actual_key))
-                    )
-                    for day in holdout
-                ),
-                3,
-            )
-
         report = {
             "status": "evaluated",
             "qualified_days": len(eligible),
@@ -205,13 +208,17 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
             "holdout_start": holdout[0].date.isoformat(),
             "holdout_end": holdout[-1].date.isoformat(),
             "training_correction_factor": round(factor, 3),
-            "baseline_mae_kwh": mae(baseline_key),
-            "corrected_mae_kwh": mae(baseline_key, factor),
+            "baseline_mae_kwh": _holdout_mae(holdout, baseline_key, actual_key),
+            "corrected_mae_kwh": _holdout_mae(
+                holdout, baseline_key, actual_key, factor
+            ),
         }
         if name == "solar":
             report.update(
-                forecast_solar_mae_kwh=mae("forecast_solar_kwh"),
-                open_meteo_mae_kwh=mae("open_meteo_kwh"),
+                forecast_solar_mae_kwh=_holdout_mae(
+                    holdout, "forecast_solar_kwh", actual_key
+                ),
+                open_meteo_mae_kwh=_holdout_mae(holdout, "open_meteo_kwh", actual_key),
             )
         result[name] = report
     return result
