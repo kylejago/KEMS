@@ -537,8 +537,10 @@ def regular_overnight_grid_supply(
     )
     ev_active = bool(ev_known and (snapshot.ev_charging or ev > _EV_ACTIVE_KW))
     demand = max(house, control.grid_bypass_power_kw, 0.0)
+    ev_added_to_demand = 0.0
     if ev_active and snapshot.ev_load_in_house_load is not True:
         demand += ev
+        ev_added_to_demand = ev
     # On the declared higher-capacity profile only, the dynamic ceiling
     # can use a conservative sum for unknown EV membership. Never infer
     # isolation, subtract an unproven EV load, or bypass its freshness gate.
@@ -624,6 +626,7 @@ def regular_overnight_grid_supply(
         approved_ev_max_kw=config.approved_ev_max_charge_kw,
         positive_is_discharge=config.battery_power_positive_is_discharge,
         regular_overnight=True,
+        ev_added_to_non_charge_demand_kw=0.0 if hold_only else ev_added_to_demand,
         reason_out=charge_reason,
     )
     reason = charge_reason.get("reason", "legacy_or_upstream_ceiling")
