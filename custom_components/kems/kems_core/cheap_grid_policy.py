@@ -14,6 +14,8 @@ from typing import Any
 
 EV_CHEAP_BATTERY_CHARGE_CAP_KW = 5.0
 EV_CHEAP_GRID_IMPORT_RESERVE_KW = 0.75
+# Bounded observation deviation, not a new charger setting or circuit rating.
+EV_NOMINAL_POWER_OBSERVATION_TOLERANCE_KW = 0.075
 LEGACY_SITE_IMPORT_CEILING_KW = 14.5
 
 
@@ -159,6 +161,7 @@ def qualified_dynamic_ev_charge_kw(
     positive_is_discharge: bool,
     regular_overnight: bool = False,
     verified_reward_hour: bool = False,
+    ev_added_to_non_charge_demand_kw: float = 0.0,
     reason_out: dict[str, str] | None = None,
 ) -> float | None:
     """Candidate charge ceiling for an explicitly approved higher-capacity site.
@@ -181,6 +184,7 @@ def qualified_dynamic_ev_charge_kw(
         maximum_ev_kw,
         non_charge_demand_kw,
         reserve_kw,
+        ev_added_to_non_charge_demand_kw,
     )
     if any(not isfinite(value) or value < 0.0 for value in values):
         return reject("invalid_limit_inputs")
@@ -270,10 +274,20 @@ def qualified_dynamic_ev_charge_kw(
         & {"grid_import_kw", "house_load_kw", "battery_power_kw", "ev_power_kw"}
     ):
         return reject("stale_or_unverified_power")
-    if ev > maximum_ev_kw:
+    regular_whole_bus = regular_overnight and confirmed_whole_home_tariff(snapshot)
+    nominal_deviation = ev > maximum_ev_kw
+    if nominal_deviation and not (
+        regular_whole_bus
+        and connected is True
+        and charging is True
+        and ev <= maximum_ev_kw + EV_NOMINAL_POWER_OBSERVATION_TOLERANCE_KW
+    ):
         return reject("ev_above_declared_maximum")
+    # Account for the entire observed draw; never clamp it to the nominal
+    # rating or increase the configured charger/site limit.
+    effective_ev_kw = max(maximum_ev_kw, ev)
     if not (
-        (connected is True and charging is True and 0.25 < ev <= maximum_ev_kw)
+        (connected is True and charging is True and 0.25 < ev <= effective_ev_kw)
         or (
             (connected is True or connected is False)
             and charging is False
@@ -328,21 +342,52 @@ def qualified_dynamic_ev_charge_kw(
         measured_load = house + ev
     else:
         return reject("unknown_ev_load_membership")
-    # Use both independent load bounds. Subtract only measured battery
-    # charging, and never take credit for future PV or reduced EV demand.
-    base_demand = max(
-        non_charge_demand_kw,
-        measured_load,
-        grid + power,
+    # A native poll can use incremental EV reserve only when the entire
+    # acquisition and independent EV report satisfy the existing 15s bound.
+    # Otherwise retain the full ramp; do not subtract asynchronous EV from CT.
+    native_ev_aligned = False
+    if native_coherent and regular_whole_bus and connected is True and charging is True:
+        completed = datetime.fromisoformat(
+            snapshot.native_poll_evidence["completed_at"]
+        )
+        completed_age = (snapshot.timestamp - completed).total_seconds()
+        native_ev_aligned = (
+            max(grid_age, ev_age, completed_age) - min(grid_age, ev_age, completed_age)
+            <= 15.0
+        )
+    full_ramp = (
+        conservative_active_skew
+        or delayed_idle_ev
+        or (native_coherent and not native_ev_aligned)
     )
-    # For skewed EV samples never subtract an asynchronous EV reading
-    # from measured CT demand. Unknown membership remains double-counted
-    # and reserves a full further EV ramp, just like excluded membership.
-    prospective_demand = base_demand + (
-        maximum_ev_kw
-        if conservative_active_skew or delayed_idle_ev or native_coherent
-        else (max(maximum_ev_kw - ev, 0.0) if connected is True else 0.0)
+    ramp = (
+        effective_ev_kw
+        if full_ramp
+        else (max(effective_ev_kw - ev, 0.0) if connected is True else 0.0)
     )
+    # The CT bound is independent of the planned/load bound. For asynchronous
+    # EV reports the CT always reserves a full additional ramp. A load bound
+    # with an explicitly added EV operand instead needs the maximum EV once,
+    # not the current EV plus its full maximum. Never infer meter membership.
+    separated_load_bound = bool(
+        regular_whole_bus
+        and full_ramp
+        and connected is True
+        and charging is True
+        and membership is not True
+        and ev_added_to_non_charge_demand_kw == ev
+        and non_charge_demand_kw >= ev
+    )
+    if separated_load_bound:
+        load_bound = (
+            max(non_charge_demand_kw - ev_added_to_non_charge_demand_kw, house)
+            + effective_ev_kw
+        )
+        prospective_demand = max(load_bound, grid + power + ramp)
+    else:
+        prospective_demand = (
+            max(non_charge_demand_kw, measured_load, grid + power) + ramp
+        )
     ceiling = min(
         requested_kw,
         max_charge_kw,
@@ -362,9 +407,17 @@ def qualified_dynamic_ev_charge_kw(
         if delayed_idle_ev:
             reason_out["reason"] += "_delayed_idle_ev_full_ramp_reserved"
         if native_coherent:
-            reason_out["reason"] += "_native_poll_full_ramp_reserved"
+            reason_out["reason"] += (
+                "_native_poll_incremental_ramp_reserved"
+                if native_ev_aligned and not full_ramp
+                else "_native_poll_full_ramp_reserved"
+            )
         if conservative_active_skew:
             reason_out["reason"] += "_active_ev_full_ramp_reserved"
+        if separated_load_bound:
+            reason_out["reason"] += "_independent_load_bound"
+        if nominal_deviation:
+            reason_out["reason"] += "_measured_ev_nominal_deviation"
     return ceiling
 
 
@@ -383,6 +436,7 @@ def shared_cheap_charge_kw(
     positive_is_discharge: bool = True,
     regular_overnight: bool = False,
     verified_reward_hour: bool = False,
+    ev_added_to_non_charge_demand_kw: float = 0.0,
     reason_out: dict[str, str] | None = None,
 ) -> float:
     """Keep the legacy ceiling unless a higher-capacity profile is approved.
@@ -414,6 +468,7 @@ def shared_cheap_charge_kw(
             positive_is_discharge=positive_is_discharge,
             regular_overnight=regular_overnight,
             verified_reward_hour=verified_reward_hour,
+            ev_added_to_non_charge_demand_kw=ev_added_to_non_charge_demand_kw,
             reason_out=reason_out,
         )
         return candidate if candidate is not None else 0.0

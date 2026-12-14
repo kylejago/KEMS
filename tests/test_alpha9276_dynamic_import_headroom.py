@@ -416,7 +416,6 @@ def test_regular_overnight_unknown_ev_membership_counts_both_meters():
     for bad in (
         replace(sample, ev_power_kw=7.5),
         replace(sample, ev_power_age_seconds=31.0),
-        replace(sample, ev_power_age_seconds=29.0),
         replace(sample, grid_import_kw=18.5),
     ):
         assert (
@@ -425,6 +424,10 @@ def test_regular_overnight_unknown_ev_membership_counts_both_meters():
             ).desired_charge_power_kw
             == 0.0
         )
+    skew = replace(sample, ev_power_age_seconds=29.0)
+    assert regular_overnight_grid_supply(
+        skew, _regular_plan(), config
+    ).desired_charge_power_kw == pytest.approx(2.25)
 
 
 def test_regular_overnight_unplugged_ev_independent_fresh_zero():
@@ -490,14 +493,14 @@ def test_regular_overnight_active_ev_skew_conservative_full_ramp_reserve():
     config = _approved_config(approved_ev_max_charge_kw=7.4)
     assert _ceiling(sample, maximum_ev_kw=7.4) is None
     state = regular_overnight_grid_supply(sample, _regular_plan(), config)
-    # The plan's 1.5 kW bypass is higher than the 1 kW measured house.
-    # Retain that upper bound: 18.4 - (1.5 + 3) - 7.4 - 0.75.
-    assert state.desired_charge_power_kw == pytest.approx(5.75)
+    # Independent upper bounds: max(1.5 + 7.4, 9 - 5 + 7.4).
+    # The CT retains its full ramp reserve.
+    assert state.desired_charge_power_kw == pytest.approx(6.25)
     assert state.desired_min_soc_percent == 100.0
     unknown = replace(sample, ev_load_in_house_load=None)
     assert regular_overnight_grid_supply(
         unknown, _regular_plan(), config
-    ).desired_charge_power_kw == pytest.approx(5.75)
+    ).desired_charge_power_kw == pytest.approx(6.25)
     for bad in (
         replace(sample, ev_power_age_seconds=31.0),
         replace(sample, ev_power_kw=7.5),
@@ -703,3 +706,137 @@ def test_full_physical_battery_retains_whole_bus_hold_without_force_charge():
     assert state.desired_min_soc_percent == 100.0
     assert state.desired_total_discharge_power_kw == 0.0
     assert state.plan_safe
+
+
+def test_observed_nominal_ev_deviation_does_not_stop_regular_cheap_charge():
+    config = _approved_config(approved_ev_max_charge_kw=7.4)
+    for ev in (7.387, 7.412, 7.436, 7.442, 7.466, 7.387):
+        sample = _snapshot(
+            off_peak=True,
+            ev_power_kw=ev,
+            ev_load_in_house_load=True,
+            house_load_kw=ev + 0.846,
+            battery_power_kw=-2.119,
+            grid_import_kw=ev + 0.916 + 2.119,
+        )
+        state = regular_overnight_grid_supply(sample, _regular_plan(), config)
+        assert state.desired_charge_power_kw == 7.0
+        assert state.desired_work_mode == "Force Charge"
+        assert state.desired_min_soc_percent == 100.0
+        assert not state.desired_grid_export_allowed
+        assert state.desired_total_discharge_power_kw == 0.0
+    assert (
+        "measured_ev_nominal_deviation"
+        in regular_overnight_grid_supply(
+            replace(sample, ev_power_kw=7.466), _regular_plan(), config
+        ).next_action
+    )
+    for bad in (
+        replace(sample, ev_power_kw=7.5),
+        replace(sample, grid_import_kw=18.4011),
+        replace(sample, ev_power_age_seconds=31.0),
+        replace(sample, battery_power_kw=1.0),
+        replace(sample, stale_fields=("battery_power_kw",)),
+    ):
+        assert (
+            regular_overnight_grid_supply(
+                bad, _regular_plan(), config
+            ).desired_charge_power_kw
+            == 0.0
+        )
+    assert _ceiling(replace(sample, ev_power_kw=7.466), maximum_ev_kw=7.4) is None
+
+
+def test_skew_unknown_membership_replays_zero_target_without_double_ramp():
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 14, 4, 54, tzinfo=UTC)
+    config = _approved_config(approved_ev_max_charge_kw=7.4)
+    sample = _snapshot(
+        timestamp=now,
+        off_peak=True,
+        ev_power_kw=6.555,
+        ev_power_age_seconds=10.0,
+        ev_load_in_house_load=None,
+        house_load_kw=7.191,
+        grid_import_kw=12.515,
+        battery_power_kw=-6.837,
+        source_age_seconds={
+            "grid_import_kw": 6.9,
+            "house_load_kw": 6.9,
+            "battery_power_kw": 31.9,
+        },
+        native_poll_evidence={
+            "source": "foxess_modbus_1.16.0_KH_133",
+            "completed_at": (now - timedelta(seconds=6.9)).isoformat(),
+            "oldest_observation_age_seconds": 31.9,
+            "values": {
+                "grid_import_kw": 12.515,
+                "house_load_kw": 7.191,
+                "battery_power_kw": -6.837,
+            },
+        },
+    )
+    state = regular_overnight_grid_supply(sample, _regular_plan(), config)
+    assert state.desired_charge_power_kw == pytest.approx(3.059)
+    assert state.desired_work_mode == "Force Charge"
+    assert state.desired_min_soc_percent == 100.0
+    assert "independent_load_bound" in state.next_action
+    assert "native_poll_full_ramp_reserved" in state.next_action
+    # CT's independent full ramp can still reduce the charge or stop it.
+    high = replace(
+        sample,
+        grid_import_kw=18.5,
+        native_poll_evidence={},
+    )
+    assert (
+        regular_overnight_grid_supply(
+            high, _regular_plan(), config
+        ).desired_charge_power_kw
+        == 0.0
+    )
+
+
+def test_native_incremental_reserve_requires_entire_acquisition_alignment():
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 14, 4, 7, tzinfo=UTC)
+    config = _approved_config(approved_ev_max_charge_kw=7.4)
+    sample = _snapshot(
+        timestamp=now,
+        off_peak=True,
+        ev_power_kw=6.768,
+        ev_power_age_seconds=15.0,
+        ev_load_in_house_load=True,
+        house_load_kw=7.924,
+        grid_import_kw=14.825,
+        battery_power_kw=-6.834,
+        source_age_seconds={
+            "grid_import_kw": 1.4,
+            "house_load_kw": 1.4,
+            "battery_power_kw": 26.5,
+        },
+        native_poll_evidence={
+            "source": "foxess_modbus_1.16.0_KH_133",
+            "completed_at": (now - timedelta(seconds=12)).isoformat(),
+            "oldest_observation_age_seconds": 26.5,
+            "values": {
+                "grid_import_kw": 14.825,
+                "house_load_kw": 7.924,
+                "battery_power_kw": -6.834,
+            },
+        },
+    )
+    state = regular_overnight_grid_supply(sample, _regular_plan(), config)
+    assert state.desired_charge_power_kw == 7.0
+    assert "native_poll_incremental_ramp_reserved" in state.next_action
+    wide = replace(
+        sample,
+        native_poll_evidence={
+            **sample.native_poll_evidence,
+            "completed_at": (now - timedelta(seconds=1.4)).isoformat(),
+        },
+    )
+    state = regular_overnight_grid_supply(wide, _regular_plan(), config)
+    assert state.desired_charge_power_kw == pytest.approx(2.259)
+    assert "native_poll_full_ramp_reserved" in state.next_action

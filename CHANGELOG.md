@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.319
+
+- Stabilise confirmed regular/Intelligent cheap charging: accept up to 75 W measured EV nominal deviation with full measured demand accounted for, not a charger rating or site limit increase. Separate the CT full-ramp bound from explicitly added EV load operands; allow native-poll incremental reserve only when the entire acquisition is within the existing 15-second EV alignment bound. Preserve unknown membership caution, stale/contradictory input and measured overload vetoes, whole-bus MinSOC hold, expiry and physical command gates. No forced-charge dwell through safety vetoes or tariff settlement changes.
+
 ## 0.9.0-alpha9.318
 
 - Hotfix: accept fresh same-config-entry Intelligent planned-dispatch sensor with general slot on when explicit dispatch attributes are absent. Confirmed primary routes no longer depend on Ohme plan retrieval or sampled allowance, including connected smart-charge pre-start. Preserve explicit conflicting evidence vetoes, fresh EV and whole-home declaration gates, physical protections, and conservative measured Ohme-only fallback. Sensor-only leases expire at the earlier of the half-hour boundary or evidence freshness deadline; no exact dispatch end or supplier settlement is inferred.
