@@ -1,6 +1,6 @@
 # Original-scope solar Feed-in First — supervised KH7 pilot gate
 
-**Status (20 November 2026): observational design only. No hardware actuation is
+**Status (14 December 2026): observational design only. No hardware actuation is
 authorised by this document, `solar_routing_shadow.py`, or
 `solar_routing_pilot.py`.** Live Agile battery Force Discharge and the
 15%/10% battery floors already exist separately; do not reimplement them.
@@ -71,6 +71,16 @@ Do not guess register numbers from other inverter generations.
   failure to restore, reboots, HA/Modbus unavailability, EV transitions,
   low-SOC, Power Down and Happy Hour priority, zero/misaligned PV and
   high PV + battery capacity competition before authorising new writes.
+
+## Updated evidence and remaining blockers
+
+The 5 December observed 2.926 kW PV, 2.057 kW household, 0.840 kW battery
+charge and zero import establish normal solar capture. They do not establish
+an economic Feed-in First transition. Alpha9.320 uses the same matching
+native telemetry validator for pilot freshness as for the existing economic
+decision. It reports non-mode prerequisites separately, so an obsolete raw
+SOC timestamp cannot obscure the actual remaining mode/rollback blockers.
+The independent work-mode and physical rollback requirements remain explicit.
 
 ## Why the pilot cannot be declared ready today
 

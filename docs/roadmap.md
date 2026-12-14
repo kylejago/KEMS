@@ -1,28 +1,46 @@
-# KEMS roadmap — live alpha9 priorities (20 November 2026)
+# KEMS roadmap — Alpha9.320 consolidation (14 December 2026)
 
-**Current installed diagnostic:** `0.9.0-alpha9.239` (commissioned Control,
-with established 7 kW/15%/10% physical limits). The historic v0.6/v0.7
-roadmap below documents initial development; it is **not today's to-do list**.
+Last verified installed release: Alpha9.319. Do not infer installation or
+physical acceptance from publication of a subsequent release.
 
-1. **Legacy Intelligent cleanup (#498, #449):** the obsolete KEMS Intelligent option, KEMS-owned sensors, dashboard display and WhatsApp trigger were retired in alpha9.240–242. Preserve Ohme-triggered EV protection, and keep #498 open only for supplier daytime-rate clarification and actual post-23:30 charging/restoration acceptance. Do not reintroduce unverified tariff authority.
-2. **Complete original price-aware solar-only routing (#365):** the
-   read-only candidate currently recommends Self Use versus Feed-in First,
-   while live Agile battery Force Discharge already works. Do not duplicate the
-   optimiser; require measured benefit, physical command readback, rollback and
-   anti-flapping protections before authorising new work-mode writes.
-3. **Happy Hour (#349 closed):** normal joined sessions and restoration were accepted on live evidence and the exceptional cases are already regression-tested. New alpha9.248 candidate adds HA coordinator-reload cache invalidation, with no change to event priority or FoxESS commands.
-4. **History and meter provenance (#352, #487):** maintain truthful incomplete
-   periods and separately labelled estimated credits; never invent kWh or
-   supplier awards. Use independent counter evidence before approving backfill.
-5. **Performance (#405):** preserve every state-mutating Agile publication,
-   safety guard and hardware dispatch; measure multi-morning scan percentiles
-   and change only output-equivalent bottlenecks.
-6. **UX/documentation:** expose Live KEMS versus No-KEMS clearly, keep the
-   underlying what-if engine only when required for verified control planning,
-   and archive outdated version-specific operator instructions.
+## Active development
 
-The installation gate remains **06:00–06:30 Europe/London**, with safe-first
-deferral during paid export, EV charging or Octoplus events.
+1. Finish original price-aware solar-only routing (#365). Normal Self Use
+   PV capture and existing paid battery export are proven; the separate
+   automatic economic Feed-in First path is not. Reuse native poll evidence
+   and the existing reviewed command/rollback architecture. The pilot reports
+   remaining independent work-mode and restoration blockers; no new writes
+   until verified. Do not repeat unrelated commissioning.
+2. Consolidate remaining overlapping runtime paths (#590), audit dynamic
+   imports/patches, external entity references, diagnostics and storage.
+   Exact duplicate removal is complete (16 pairs); retain required migration,
+   replay, financial and independent safety semantics.
+3. Improve forecast and battery recharge models using chronologically held-out
+   evidence; no automatic promotion of a candidate solely on a training fit.
+4. Reconcile new supplier financial and reward evidence, and qualify automatic
+   gas conversion where possible (#487, #352). Historical data already supplied
+   is accepted as the available record; never reconstruct unavailable history
+   or infer settlement. Completed price recovery is not an open task.
+5. Simplify Live/No-KEMS dashboard, entities and reporting, measure
+   output-equivalent performance, prepare stable release.
+
+## Acceptance and monitoring, not new development
+
+- Alpha9.319 complete overnight and simultaneous EV/house/battery acceptance.
+  Explicit Intelligent dispatch worked on 14 December; dedicated sensor-only
+  path and fallback remain targeted acceptance cases.
+- Routine household residual import is normal inverter regulation; reopen only
+  on evidence of incorrect KEMS intent or sustained unexplained operation.
+- Previously accepted 15% deliberate export and 10% household floor, 7 kW DNO
+  cap, normal Happy Hour/Power Down, shared cheap policy, and EV protection
+  are not new features. Preserve safety regression tests. Configured 18.4 kW
+  import is user-declared, not independent electrical certification.
+- Financial gaps without independent evidence are retained and labelled.
+  No fabricated energy, prices, supplier awards, or completeness.
+
+Deferred: zero-downtime/hot reload and separate engine architecture.
+The installation gate remains 06:00–06:30 Europe/London with safe-first
+deferral during protected energy activity. No forced restart.
 
 ---
 
