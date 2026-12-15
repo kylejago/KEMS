@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.322
+
+- Replace the Alpha9.46 forecast method monkey patch with an explicitly injected retained daily solar counter on the production recorder. Preserve direct-counter and integrated fallback behaviour and run the real recorder in HA regression checks.
+- Stop legacy free-event net routing from treating paid Intelligent daytime cheap slots as Happy Hour. Require zero-price projection inside a joined hour and preserve canonical reward-model routes. Invalidate old calculated replay cache, not raw energy or supplier ledgers.
+- Share registered Intelligent sensor discovery with low-frequency event refresh, including changed dispatch details. Keep existing qualification, freshness, explicit-off veto and import/export safeguards.
+- No new solar work-mode writes, forecast reserve authority, or restart architecture changes.
+
 ## 0.9.0-alpha9.321
 
 - Repair Alpha9.320 startup regression by forwarding the local timezone through the installed Alpha9.46 daily-solar forecast wrapper, preserving authoritative daily solar totals.

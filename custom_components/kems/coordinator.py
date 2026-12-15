@@ -126,6 +126,7 @@ from .kems_core.shared_bus_balance import (
     summarise_shared_bus_audits,
 )
 from .kems_core.whole_home_cheap import (
+    registered_dispatch_refresh_entities,
     registered_primary_dispatch,
     resolve_whole_home_extra,
 )
@@ -296,7 +297,11 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         # transitions are low-frequency authority inputs; requesting an
         # immediate coordinator refresh lets the existing Alpha9.72 safety
         # gates react as soon as Home Assistant publishes the transition.
+        self._intelligent_dispatch_refresh_entities = (
+            registered_dispatch_refresh_entities(er.async_get(hass))
+        )
         self._critical_refresh_entities = critical_control_refresh_entity_ids(
+            *self._intelligent_dispatch_refresh_entities,
             entities.ev_status,
             entities.ev_connected,
             entities.ev_charging,
@@ -392,6 +397,10 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                 return
         elif not meaningful_control_state_transition(
             str(old_state.state), str(new_state.state)
+        ) and not (
+            entity_id in self._intelligent_dispatch_refresh_entities
+            and old_state.attributes.get("plannedDispatches")
+            != new_state.attributes.get("plannedDispatches")
         ):
             return
         self._last_critical_refresh_event = {

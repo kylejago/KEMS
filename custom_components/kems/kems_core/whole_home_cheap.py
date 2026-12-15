@@ -155,15 +155,45 @@ def primary_dispatch_observation(state, now):
     }
 
 
-def registered_primary_dispatch(registry, states, now):
-    """Use the same registry selection for live control and diagnostics."""
-    candidates = [
-        entity.entity_id
+def _registered_primary_entities(registry):
+    return [
+        entity
         for entity in registry.entities.values()
         if entity.platform == "octopus_intelligent"
         and entity.domain == "binary_sensor"
         and entity.unique_id == "octopus_intelligent_slot"
     ]
+
+
+def _registered_dispatch_entities(registry, primary):
+    entry_id = getattr(primary, "config_entry_id", None)
+    return [
+        entity.entity_id
+        for entity in registry.entities.values()
+        if entry_id is not None
+        and getattr(entity, "config_entry_id", None) == entry_id
+        and entity.platform == "octopus_intelligent"
+        and entity.domain == "binary_sensor"
+        and entity.unique_id == "octopus_intelligent_planned_dispatch_slot"
+    ]
+
+
+def registered_dispatch_refresh_entities(registry):
+    """Watch only unambiguous registered primary and same-entry dispatch inputs."""
+    candidates = _registered_primary_entities(registry)
+    if len(candidates) != 1:
+        return ()
+    primary = candidates[0]
+    dispatches = _registered_dispatch_entities(registry, primary)
+    if len(dispatches) == 1:
+        return (primary.entity_id, *dispatches)
+    return (primary.entity_id,)
+
+
+def registered_primary_dispatch(registry, states, now):
+    """Use the same registry selection for live control and diagnostics."""
+    primary_entities = _registered_primary_entities(registry)
+    candidates = [entity.entity_id for entity in primary_entities]
     if len(candidates) > 1:
         return {"state": True, "reason": "ambiguous_primary_sources"}
     result = primary_dispatch_observation(
@@ -174,21 +204,7 @@ def registered_primary_dispatch(registry, states, now):
         return result
     # The v1.9.1 dedicated sensor reflects smart-charge dispatch, not the
     # general fixed schedule. Only accept one from the same config entry.
-    primary_entity = next(
-        entity
-        for entity in registry.entities.values()
-        if entity.entity_id == candidates[0]
-    )
-    entry_id = getattr(primary_entity, "config_entry_id", None)
-    dispatches = [
-        entity.entity_id
-        for entity in registry.entities.values()
-        if entry_id is not None
-        and getattr(entity, "config_entry_id", None) == entry_id
-        and entity.platform == "octopus_intelligent"
-        and entity.domain == "binary_sensor"
-        and entity.unique_id == "octopus_intelligent_planned_dispatch_slot"
-    ]
+    dispatches = _registered_dispatch_entities(registry, primary_entities[0])
     if len(dispatches) != 1:
         return result
     state = states.get(dispatches[0])
