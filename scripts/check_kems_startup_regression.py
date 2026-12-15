@@ -7,8 +7,6 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from scripts.check_kems_event_classification import check_event_classification
-
 from custom_components.kems import alpha946_solar_actual as solar
 from custom_components.kems.coordinator import KEMSCoordinator
 from custom_components.kems.forecast_validation import ForecastValidationRecorder
@@ -18,6 +16,7 @@ from custom_components.kems.kems_core.forecast_validation import (
     ForecastValidationEngine,
 )
 from custom_components.kems.kems_core.models import Snapshot
+from scripts.check_kems_event_classification import check_event_classification
 
 
 def check_forecast():
