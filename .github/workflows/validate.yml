@@ -117,6 +117,9 @@ jobs:
               print(f"Imported {module}")
           PY
 
+      - name: Exercise installed forecast compatibility and failed startup cleanup
+        run: python -m scripts.check_kems_startup_regression
+
   ha-core-2026-12-0-import-smoke:
     name: HA Core 2026.12.0 integration import smoke
     runs-on: ubuntu-latest
@@ -151,6 +154,9 @@ jobs:
               import_module(module)
               print(f"Imported {module}")
           PY
+
+      - name: Exercise installed forecast compatibility and failed startup cleanup
+        run: python -m scripts.check_kems_startup_regression
 
   panel-compile:
     name: ESPHome panel compile
