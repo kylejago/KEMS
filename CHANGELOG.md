@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.321
+
+- Repair Alpha9.320 startup regression by forwarding the local timezone through the installed Alpha9.46 daily-solar forecast wrapper, preserving authoritative daily solar totals.
+- Make failed-first-refresh shutdown safe when coordinator data is absent: retain ownership, issue no FoxESS restore or Ohme resume, and continue other cleanup. No normal shutdown or live dispatch policy change.
+- Exercise the actual installed forecast wrapper with retained history and both absent-data shutdown paths against real supported Home Assistant APIs in release validation.
+
 ## 0.9.0-alpha9.320
 
 - Reuse the existing matching native physical witness and finite-number helper in solar pilot readiness. Expose non-mode prerequisites and raw/native evidence basis; retain explicit independent mode and restoration blockers, with no new inverter writes.

@@ -2571,7 +2571,8 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         await self._ohme_charge_plan.async_shutdown()
         await self._happy_hour_ohme.async_shutdown(
             external_pause_guard=(
-                physical_grid_dispatch_blocked(self.data.snapshot)
+                self.data is None
+                or physical_grid_dispatch_blocked(self.data.snapshot)
                 or self._foxess_control.ohme_pause_owned
             )
         )

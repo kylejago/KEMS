@@ -405,8 +405,8 @@ def _install_forecast_validation_authority() -> None:
 
     original = ForecastValidationEngine._validate_day
 
-    def patched(self, target_date, records, forecast):
-        result = original(self, target_date, records, forecast)
+    def patched(self, target_date, records, forecast, local_tz):
+        result = original(self, target_date, records, forecast, local_tz)
         direct = _direct_for_day(
             records,
             target_date,

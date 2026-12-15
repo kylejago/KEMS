@@ -1731,6 +1731,19 @@ class FoxESSControlBackend:
 
     async def async_shutdown(self, coordinator: Any) -> None:
         """Restore FoxESS protection before resuming a KEMS-paused Ohme."""
+        if coordinator.data is None:
+            # First refresh failed. Without a validated snapshot, neither a
+            # restore command nor a charger resume is safe. Preserve persisted
+            # ownership for recovery on the next successful setup.
+            self._last_write_result = "Shutdown deferred: no initial KEMS snapshot"
+            self._status = {
+                **self._status,
+                "shutdown_release_attempted": False,
+                "shutdown_release_restored": False,
+                "owned_by_kems": self._owned,
+                "last_write_result": self._last_write_result,
+            }
+            return
         min_soc_entity: str | None = None
         # Unloading must not resume a charger during a latched grid transfer.
         keep_paused = physical_grid_dispatch_blocked(coordinator.data.snapshot)
