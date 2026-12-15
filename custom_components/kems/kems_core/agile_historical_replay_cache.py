@@ -73,7 +73,7 @@ def exact_snapshot_values_equal(previous: Any, current: Any) -> bool:
 # A release-scoped format identifier prevents replay results produced by earlier
 # simulation code from silently becoming authoritative after an integration upgrade.
 # Bump this whenever the historical comparison algorithm changes.
-PERSISTED_REPLAY_FORMAT = "alpha9.153-historical-replay-v1"
+PERSISTED_REPLAY_FORMAT = "alpha9.322-historical-replay-v2"
 
 # Preserve the historical cache across the digest optimisation. Each persisted
 # entry declares its exact hash scheme; old unlabelled entries are validated

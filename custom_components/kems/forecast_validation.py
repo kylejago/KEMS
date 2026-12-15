@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from .alpha946_solar_actual import retained_daily_solar_actual
 from .const import DOMAIN, STORAGE_NAMESPACE
 from .kems_core import (
     ForecastObservation,
@@ -34,7 +35,9 @@ class ForecastValidationRecorder:
             f"{DOMAIN}.{entry_id}.{STORAGE_NAMESPACE}.forecast_validation",
         )
         self._forecasts: list[ForecastObservation] = []
-        self._engine = ForecastValidationEngine()
+        self._engine = ForecastValidationEngine(
+            daily_solar_actual=retained_daily_solar_actual
+        )
         self._state = ForecastValidationState()
         self._dirty = False
 

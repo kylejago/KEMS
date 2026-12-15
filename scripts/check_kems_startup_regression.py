@@ -7,8 +7,11 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from scripts.check_kems_event_classification import check_event_classification
+
 from custom_components.kems import alpha946_solar_actual as solar
 from custom_components.kems.coordinator import KEMSCoordinator
+from custom_components.kems.forecast_validation import ForecastValidationRecorder
 from custom_components.kems.foxess_control_backend import FoxESSControlBackend
 from custom_components.kems.kems_core.forecast_validation import (
     ForecastObservation,
@@ -35,21 +38,20 @@ def check_forecast():
             fused_solar_kwh=25.0,
         )
     ]
-    # This is the real setup-time installer, not a stubbed forecast engine.
-    solar._install_forecast_validation_authority()
-    solar._install_forecast_validation_authority()
+    # Exercise the real recorder's explicit dependency, without a global patch.
+    original = ForecastValidationEngine._validate_day
+    with patch("custom_components.kems.forecast_validation.Store"):
+        recorder = ForecastValidationRecorder(SimpleNamespace(), "startup-regression")
+    recorder._forecasts = forecasts
     with patch.object(solar, "_direct_for_day", return_value=None):
-        result = ForecastValidationEngine().analyse(
-            records, forecasts, start + timedelta(days=1)
-        )
+        result = recorder.analyse(records, start + timedelta(days=1))
         assert result.latest.actual_solar_kwh == 23.75
     with patch.object(solar, "_direct_for_day", return_value=26.0):
-        result = ForecastValidationEngine().analyse(
-            records, forecasts, start + timedelta(days=1)
-        )
+        result = recorder.analyse(records, start + timedelta(days=1))
         assert result.latest.actual_solar_kwh == 26.0
         assert result.latest.solar_coverage_percent == 100.0
         assert result.latest.fused_solar_error_kwh == -1.0
+    assert ForecastValidationEngine._validate_day is original
 
 
 async def check_failed_refresh_shutdown():
@@ -108,5 +110,6 @@ async def check_failed_refresh_shutdown():
 
 if __name__ == "__main__":
     check_forecast()
+    check_event_classification()
     asyncio.run(check_failed_refresh_shutdown())
     print("Installed forecast wrapper and failed-first-refresh cleanup passed")

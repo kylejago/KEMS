@@ -53,17 +53,31 @@ def _manual_event_slot_starts(
     records: list[Any],
     rates: list[Any],
     tariff: TariffSettings,
+    reward_windows: tuple = (),
 ) -> set[datetime]:
-    """Find daytime snapshots projected to cheap only by the manual event layer."""
+    """Require an independent joined hour and an explicitly free projection."""
+
     starts: set[datetime] = set()
     for item in records:
         if not bool(getattr(item, "cheap_period_confirmed", False)):
+            continue
+        evidence = getattr(item, "intelligent_slot_evidence", {}) or {}
+        if (
+            getattr(item, "intelligent_slot", None) is True
+            or evidence.get("whole_home_extra_slot") is True
+            or _number(getattr(item, "current_import_rate", None)) != 0.0
+            or "current_import_rate" in getattr(item, "tariff_stale_fields", ())
+            or not any(start <= item.timestamp < end for start, end in reward_windows)
+        ):
             continue
         local = item.timestamp.astimezone(agile.LONDON)
         if agile._in_window(local.time(), tariff.offpeak_start, tariff.offpeak_end):
             continue
         rate = agile._rate_at(rates, item.timestamp)
-        if rate is not None:
+        if rate is not None and any(
+            start <= rate.valid_from and rate.valid_to <= end
+            for start, end in reward_windows
+        ):
             starts.add(rate.valid_from.astimezone(UTC))
     return starts
 
@@ -362,13 +376,22 @@ def install_event_settlement_reconciliation() -> None:
                 initial_soc,
             )
             replay_records = list(records)
-            event_starts = _manual_event_slot_starts(replay_records, rates, tariff)
+            event_starts = _manual_event_slot_starts(
+                replay_records,
+                rates,
+                tariff,
+                getattr(self, "_kems_reward_replay_windows", ()),
+            )
             if not event_starts:
                 return summary, plan
             deltas = []
             for item in plan:
                 start = _dt(item.get("valid_from"))
-                if start is None or start not in event_starts:
+                if (
+                    start is None
+                    or start not in event_starts
+                    or item.get("reward_model_routing")
+                ):
                     continue
                 delta = _net_event_slot(self, item, replay_records, config)
                 if delta is not None:

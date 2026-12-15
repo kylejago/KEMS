@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from math import isfinite
 from statistics import fmean
@@ -255,6 +256,13 @@ def _metric(
 class ForecastValidationEngine:
     """Compare retained day-ahead forecasts with completed observed days."""
 
+    def __init__(
+        self,
+        *,
+        daily_solar_actual: Callable[[list[Snapshot], date], float | None] | None = None,
+    ) -> None:
+        self._daily_solar_actual = daily_solar_actual
+
     def analyse(
         self,
         records: list[Snapshot],
@@ -294,6 +302,20 @@ class ForecastValidationEngine:
             if len(day_records) < 2:
                 continue
             item = self._validate_day(target_date, day_records, forecast, now.tzinfo)
+            if self._daily_solar_actual is not None:
+                direct = self._daily_solar_actual(day_records, target_date)
+                if _usable_energy(direct):
+                    actual = round(direct, 3)
+                    item = replace(
+                        item,
+                        solar_coverage_percent=100.0,
+                        actual_solar_kwh=actual,
+                        forecast_solar_error_kwh=_error(
+                            forecast.forecast_solar_kwh, actual
+                        ),
+                        open_meteo_error_kwh=_error(forecast.open_meteo_kwh, actual),
+                        fused_solar_error_kwh=_error(forecast.fused_solar_kwh, actual),
+                    )
             if (
                 item.solar_coverage_percent >= MIN_DAY_COVERAGE_PERCENT
                 or item.house_coverage_percent >= MIN_DAY_COVERAGE_PERCENT

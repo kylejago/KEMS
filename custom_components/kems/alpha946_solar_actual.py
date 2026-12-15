@@ -29,7 +29,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .collector import Collector
-from .kems_core.forecast_validation import ForecastValidationEngine
 from .kems_core.models import Snapshot
 from .kems_core.simulation import SimulationEngine
 
@@ -253,12 +252,6 @@ def _direct_for_day(
     return max(value for _, value in candidates)
 
 
-def _error(predicted: float | None, actual: float | None) -> float | None:
-    if predicted is None or actual is None:
-        return None
-    return round(float(predicted) - float(actual), 3)
-
-
 def solar_actual_authority_state() -> dict[str, Any]:
     """Return the latest read-only Alpha9.46 accounting diagnostic."""
     return dict(_LAST_STATUS)
@@ -398,34 +391,11 @@ def _install_simulation_authority() -> None:
     SimulationEngine._kems_alpha946_solar_actual = True
 
 
-def _install_forecast_validation_authority() -> None:
-    """Use complete retained FoxESS day totals for forecast-vs-actual validation."""
-    if getattr(ForecastValidationEngine, "_kems_alpha946_solar_actual", False):
-        return
-
-    original = ForecastValidationEngine._validate_day
-
-    def patched(self, target_date, records, forecast, local_tz):
-        result = original(self, target_date, records, forecast, local_tz)
-        direct = _direct_for_day(
-            records,
-            target_date,
-            require_day_end=True,
-        )
-        if direct is None:
-            return result
-        actual = round(direct, 3)
-        return replace(
-            result,
-            solar_coverage_percent=100.0,
-            actual_solar_kwh=actual,
-            forecast_solar_error_kwh=_error(forecast.forecast_solar_kwh, actual),
-            open_meteo_error_kwh=_error(forecast.open_meteo_kwh, actual),
-            fused_solar_error_kwh=_error(forecast.fused_solar_kwh, actual),
-        )
-
-    ForecastValidationEngine._validate_day = patched
-    ForecastValidationEngine._kems_alpha946_solar_actual = True
+def retained_daily_solar_actual(
+    records: list[Snapshot], target_date: date
+) -> float | None:
+    """Explicit forecast input; retain the existing completed-day witness."""
+    return _direct_for_day(records, target_date, require_day_end=True)
 
 
 def _install_sensor_diagnostics() -> None:
@@ -457,5 +427,4 @@ def install_alpha946_solar_actual() -> None:
     _install_snapshot_sidecar()
     _install_collector_capture()
     _install_simulation_authority()
-    _install_forecast_validation_authority()
     _install_sensor_diagnostics()

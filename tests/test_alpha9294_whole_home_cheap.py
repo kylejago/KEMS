@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from kems_core.models import Snapshot
 from kems_core.whole_home_cheap import (
     primary_dispatch_observation,
+    registered_dispatch_refresh_entities,
     registered_primary_dispatch,
     resolve_whole_home_extra,
     sampled_allowance,
@@ -386,3 +387,28 @@ def test_live_dedicated_dispatch_uses_freshness_bounded_lease():
         assert not _resolve(
             primary=primary, policy=policy, plan={}, history=[]
         ).cheap_period_confirmed
+
+
+def test_refresh_watch_uses_same_unambiguous_registry_authority():
+    common = dict(
+        platform="octopus_intelligent",
+        domain="binary_sensor",
+        config_entry_id="same",
+    )
+    primary = SimpleNamespace(
+        **common, unique_id="octopus_intelligent_slot", entity_id="binary_sensor.a"
+    )
+    dispatch = SimpleNamespace(
+        **common,
+        unique_id="octopus_intelligent_planned_dispatch_slot",
+        entity_id="binary_sensor.b",
+    )
+    registry = SimpleNamespace(entities={"a": primary, "b": dispatch})
+    assert registered_dispatch_refresh_entities(registry) == (
+        "binary_sensor.a",
+        "binary_sensor.b",
+    )
+    dispatch.config_entry_id = "other"
+    assert registered_dispatch_refresh_entities(registry) == ("binary_sensor.a",)
+    registry.entities["duplicate"] = primary
+    assert registered_dispatch_refresh_entities(registry) == ()
