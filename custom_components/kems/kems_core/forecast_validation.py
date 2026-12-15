@@ -259,7 +259,9 @@ class ForecastValidationEngine:
     def __init__(
         self,
         *,
-        daily_solar_actual: Callable[[list[Snapshot], date], float | None] | None = None,
+        daily_solar_actual: (
+            Callable[[list[Snapshot], date], float | None] | None
+        ) = None,
     ) -> None:
         self._daily_solar_actual = daily_solar_actual
 
