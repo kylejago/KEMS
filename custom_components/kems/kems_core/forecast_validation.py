@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from math import isfinite
 from statistics import fmean
 
+from .cheap_grid_policy import physical_source_age
 from .models import Snapshot
 
 MAX_SAMPLE_GAP_MINUTES = 15.0
@@ -61,6 +62,9 @@ class ForecastValidationDay:
     grid_coverage_percent: float = 0.0
     actual_solar_kwh: float | None = None
     actual_house_kwh: float | None = None
+    non_ev_house_coverage_percent: float = 0.0
+    actual_non_ev_house_kwh: float | None = None
+    observed_ev_in_house_kwh: float | None = None
     actual_grid_import_kwh: float | None = None
     actual_day_rate_import_kwh: float | None = None
     actual_min_battery_soc_percent: float | None = None
@@ -133,6 +137,39 @@ def _usable_energy(value: float | None) -> bool:
     return value is not None and isfinite(value) and value >= 0.0
 
 
+def _non_ev_house_observation(snapshot: Snapshot) -> tuple[float, float, str] | None:
+    """Separate EV only with explicit membership or independently idle power."""
+    house = snapshot.house_load_kw
+    ev = snapshot.ev_power_kw
+    house_age = physical_source_age(snapshot, "house_load_kw")
+    ev_age = snapshot.ev_power_age_seconds
+    if (
+        not _usable_energy(house)
+        or not _usable_energy(ev)
+        or house_age is None
+        or not 0 <= house_age <= 90
+        or ev_age is None
+        or not 0 <= ev_age <= 90
+        or {"house_load_kw", "ev_power_kw", "ev_status"} & set(snapshot.stale_fields)
+    ):
+        return None
+    if (
+        snapshot.ev_connected in (True, False)
+        and snapshot.ev_charging is False
+        and ev <= 0.05
+    ):
+        return float(house), 0.0, "idle"
+    if not (
+        snapshot.ev_connected is True and snapshot.ev_charging is True and ev >= 0.25
+    ):
+        return None
+    if snapshot.ev_load_in_house_load is False:
+        return float(house), 0.0, "excluded"
+    if snapshot.ev_load_in_house_load is True and ev <= house:
+        return float(house - ev), float(ev), "included"
+    return None
+
+
 def _holdout_mae(
     days: list[ForecastValidationDay],
     key: str,
@@ -182,7 +219,22 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
         and _usable_energy(day.actual_house_kwh)
         and _usable_energy(day.house_forecast_kwh)
     ]
-    for name, eligible in (("solar", solar), ("house", house)):
+    non_ev_house = [
+        day
+        for day in days
+        if day.non_ev_house_coverage_percent >= 98.0
+        and _usable_energy(day.actual_non_ev_house_kwh)
+        and _usable_energy(day.house_forecast_kwh)
+    ]
+    result["house_non_ev_note"] = (
+        "Compare existing house forecast with independently EV-separated "
+        "observations; original forecast training may still include EV load."
+    )
+    for name, eligible in (
+        ("solar", solar),
+        ("house", house),
+        ("house_non_ev", non_ev_house),
+    ):
         if len(eligible) < 21:
             result[name] = {
                 "status": "insufficient_evidence",
@@ -190,7 +242,11 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
             }
             continue
         train, holdout = eligible[:-7], eligible[-7:]
-        actual_key = "actual_solar_kwh" if name == "solar" else "actual_house_kwh"
+        actual_key = {
+            "solar": "actual_solar_kwh",
+            "house": "actual_house_kwh",
+            "house_non_ev": "actual_non_ev_house_kwh",
+        }[name]
         baseline_key = "fused_solar_kwh" if name == "solar" else "house_forecast_kwh"
         actual_train = sum(float(getattr(day, actual_key)) for day in train)
         predicted_train = sum(float(getattr(day, baseline_key)) for day in train)
@@ -414,12 +470,18 @@ class ForecastValidationEngine:
         day_rate_import_kwh = 0.0
         solar_minutes = 0.0
         house_minutes = 0.0
+        non_ev_house_minutes = 0.0
+        non_ev_house_kwh = 0.0
+        ev_in_house_kwh = 0.0
         grid_minutes = 0.0
+        previous_house = _non_ev_house_observation(records[0])
 
         for current, following in zip(records, records[1:], strict=False):
             seconds = (
                 following.timestamp.astimezone(UTC) - current.timestamp.astimezone(UTC)
             ).total_seconds()
+            left_house = previous_house
+            previous_house = _non_ev_house_observation(following)
             if not 0 < seconds <= MAX_SAMPLE_GAP_MINUTES * 60:
                 continue
             minutes = seconds / 60.0
@@ -431,6 +493,15 @@ class ForecastValidationEngine:
             if _usable_energy(current.house_load_kw) and "house_load_kw" not in stale:
                 house_kwh += float(current.house_load_kw) * hours
                 house_minutes += minutes
+            if (
+                left_house is not None
+                and previous_house is not None
+                and left_house[2] == previous_house[2]
+                and seconds <= 360.0
+            ):
+                non_ev_house_kwh += left_house[0] * hours
+                ev_in_house_kwh += left_house[1] * hours
+                non_ev_house_minutes += minutes
             if _usable_energy(current.grid_import_kw) and "grid_import_kw" not in stale:
                 imported = float(current.grid_import_kw) * hours
                 grid_import_kwh += imported
@@ -446,6 +517,7 @@ class ForecastValidationEngine:
         solar_coverage = min(solar_minutes / day_minutes * 100.0, 100.0)
         house_coverage = min(house_minutes / day_minutes * 100.0, 100.0)
         grid_coverage = min(grid_minutes / day_minutes * 100.0, 100.0)
+        non_ev_coverage = min(non_ev_house_minutes / day_minutes * 100.0, 100.0)
         actual_solar = (
             round(solar_kwh, 3) if solar_coverage >= MIN_DAY_COVERAGE_PERCENT else None
         )
@@ -464,6 +536,17 @@ class ForecastValidationEngine:
             grid_coverage_percent=round(grid_coverage, 1),
             actual_solar_kwh=actual_solar,
             actual_house_kwh=actual_house,
+            non_ev_house_coverage_percent=round(non_ev_coverage, 1),
+            actual_non_ev_house_kwh=(
+                round(non_ev_house_kwh, 3)
+                if non_ev_coverage >= MIN_DAY_COVERAGE_PERCENT
+                else None
+            ),
+            observed_ev_in_house_kwh=(
+                round(ev_in_house_kwh, 3)
+                if non_ev_coverage >= MIN_DAY_COVERAGE_PERCENT
+                else None
+            ),
             actual_grid_import_kwh=(
                 round(grid_import_kwh, 3)
                 if grid_coverage >= MIN_DAY_COVERAGE_PERCENT

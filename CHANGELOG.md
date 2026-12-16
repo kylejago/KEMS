@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.323
+
+- Recognise a fresh Charging/zero-power Ohme start as a pending EV only during an independently confirmed supplier dispatch. Never qualify Ohme-only fallback, extend the dispatch deadline, or allow battery Force Charge during uncertain EV draw. Keep physical replacement, grid and overload gates.
+- Add separate, reporting-only household demand validation with explicitly proved EV inclusion/exclusion or fresh idle observations and bounded paired sample intervals. Preserve the original forecast and all live reserve calculations; expose independent coverage and chronological holdout separately.
+- Keep Alpha9.322 replay, source registration and runtime startup checks. No new solar mode authority or changes to physical capacity, settlement or updater.
+
 ## 0.9.0-alpha9.322
 
 - Replace the Alpha9.46 forecast method monkey patch with an explicitly injected retained daily solar counter on the production recorder. Preserve direct-counter and integrated fallback behaviour and run the real recorder in HA regression checks.

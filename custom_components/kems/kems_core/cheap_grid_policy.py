@@ -445,6 +445,11 @@ def shared_cheap_charge_kw(
     idle EVs reserve their prospective draw before the first ramp. Missing
     physical evidence never grants a higher-capacity charging setpoint.
     """
+    evidence = getattr(snapshot, "intelligent_slot_evidence", None) or {}
+    if evidence.get("whole_home_extra_start_transition") is True:
+        if reason_out is not None:
+            reason_out["reason"] = "supplier_confirmed_ev_start_power_pending"
+        return 0.0
     profile_requested = site_limit_kw > LEGACY_SITE_IMPORT_CEILING_KW
     if profile_requested:
         if (

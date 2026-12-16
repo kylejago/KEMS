@@ -304,6 +304,19 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
         and 0 <= power <= 0.05
         and "ev_status" not in snapshot.stale_fields
     )
+    # Ohme may report Charging before its power sensor leaves zero. An
+    # explicit, current supplier dispatch can qualify this as prestart,
+    # exactly as for a connected idle EV. Never use this for Ohme-only
+    # fallback and never assume measured EV demand or extend the lease.
+    start_transition = (
+        primary.get("state") is True
+        and policy.get("observed_charger_status") == "charging"
+        and snapshot.ev_charging is True
+        and power is not None
+        and 0 <= power <= 0.05
+        and "ev_status" not in snapshot.stale_fields
+    )
+    pending = pending or start_transition
     reason = "unconfirmed"
     source = None
     end = None
@@ -322,6 +335,7 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
         or age is None
         or not 0 <= age <= 90
         or "ev_power_kw" in snapshot.stale_fields
+        or "ev_status" in snapshot.stale_fields
     ):
         reason = "fresh_smart_charge_and_savings_declaration_required"
     elif policy.get("declared_extra_slot_tariff") != "whole_home":
@@ -368,6 +382,7 @@ def resolve_whole_home_extra(snapshot, *, primary, plan, policy, history):
             "regular_schedule_off_peak": False,
             "whole_home_extra_slot": qualified,
             "whole_home_extra_prestart": qualified and pending,
+            "whole_home_extra_start_transition": qualified and start_transition,
             "whole_home_extra_ev_measured": measured,
             "whole_home_extra_source": source,
             "whole_home_extra_reason": reason,

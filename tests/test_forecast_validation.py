@@ -224,3 +224,47 @@ def test_local_day_validation_uses_actual_dst_day_length():
     )
     assert state.latest.actual_solar_kwh == 24.75
     assert state.latest.solar_coverage_percent == 99.0
+
+
+def test_non_ev_validation_separates_only_observed_house_membership():
+    target = date(2026, 11, 1)
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    forecast = _observation(target, forecast_solar=24, open_meteo=24, fused=24)
+    records = [
+        Snapshot(
+            timestamp=start + timedelta(minutes=5 * index),
+            house_load_kw=5.0,
+            ev_connected=True,
+            ev_charging=True,
+            ev_power_kw=3.0,
+            ev_power_age_seconds=5.0,
+            ev_load_in_house_load=True,
+            source_age_seconds={"house_load_kw": 5.0},
+            solar_power_kw=1.0,
+        )
+        for index in range(288)
+    ]
+
+    def analyse():
+        return ForecastValidationEngine().analyse(
+            records, [forecast], start + timedelta(days=1)
+        ).latest
+
+    result = analyse()
+    assert result.actual_house_kwh == 119.583
+    assert result.actual_non_ev_house_kwh == 47.833
+    assert result.observed_ev_in_house_kwh == 71.75
+    assert result.non_ev_house_coverage_percent == 99.7
+    for record in records:
+        record.ev_load_in_house_load = False
+    assert analyse().actual_non_ev_house_kwh == 119.583
+    for record in records:
+        record.ev_load_in_house_load = None
+    assert analyse().actual_non_ev_house_kwh is None
+    for record in records:
+        record.ev_charging = False
+        record.ev_power_kw = 0.0
+    assert analyse().actual_non_ev_house_kwh == 119.583
+    for record in records:
+        record.ev_power_age_seconds = 91.0
+    assert analyse().actual_non_ev_house_kwh is None
