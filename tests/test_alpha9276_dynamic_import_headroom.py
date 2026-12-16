@@ -878,13 +878,16 @@ def test_supplier_confirmed_ev_start_only_holds_and_never_adds_charge():
         )
         assert state.desired_charge_power_kw == 0.0
         assert not state.plan_safe
-    assert shared_cheap_charge_kw(
-        snap,
-        requested_kw=7.0,
-        max_charge_kw=7.0,
-        site_limit_kw=14.5,
-        non_charge_demand_kw=3.691,
-        observed_grid_kw=3.618,
-        ev_active=True,
-        reserve_kw=0.75,
-    ) == 0.0
+    assert (
+        shared_cheap_charge_kw(
+            snap,
+            requested_kw=7.0,
+            max_charge_kw=7.0,
+            site_limit_kw=14.5,
+            non_charge_demand_kw=3.691,
+            observed_grid_kw=3.618,
+            ev_active=True,
+            reserve_kw=0.75,
+        )
+        == 0.0
+    )

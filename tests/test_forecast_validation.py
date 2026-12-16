@@ -246,9 +246,11 @@ def test_non_ev_validation_separates_only_observed_house_membership():
     ]
 
     def analyse():
-        return ForecastValidationEngine().analyse(
-            records, [forecast], start + timedelta(days=1)
-        ).latest
+        return (
+            ForecastValidationEngine()
+            .analyse(records, [forecast], start + timedelta(days=1))
+            .latest
+        )
 
     result = analyse()
     assert result.actual_house_kwh == 119.583
