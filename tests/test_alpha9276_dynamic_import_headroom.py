@@ -840,3 +840,54 @@ def test_native_incremental_reserve_requires_entire_acquisition_alignment():
     state = regular_overnight_grid_supply(wide, _regular_plan(), config)
     assert state.desired_charge_power_kw == pytest.approx(2.259)
     assert "native_poll_full_ramp_reserved" in state.next_action
+
+
+def test_supplier_confirmed_ev_start_only_holds_and_never_adds_charge():
+    snap = _snapshot(
+        off_peak=True,
+        ev_power_kw=0.0,
+        ev_power_age_seconds=30.4,
+        house_load_kw=3.691,
+        grid_import_kw=3.618,
+        battery_power_kw=-0.052,
+        battery_soc=100.0,
+        ev_load_in_house_load=None,
+        intelligent_slot_evidence={"whole_home_extra_start_transition": True},
+    )
+    for config in (
+        _approved_config(),
+        _approved_config(site_import_limit_kw=14.5),
+    ):
+        state = regular_overnight_grid_supply(
+            snap, _regular_plan(), config, verified_overnight_hold=True
+        )
+        assert state.desired_min_soc_percent == 100.0
+        assert state.desired_charge_power_kw == 0.0
+        assert state.desired_work_mode == "Self Use"
+        assert not state.desired_grid_export_allowed
+    for changes in (
+        {"grid_import_kw": 18.5},
+        {"source_age_seconds": {}},
+        {"grid_import_kw": 17.0, "battery_power_kw": 2.0},
+    ):
+        state = regular_overnight_grid_supply(
+            replace(snap, **changes),
+            _regular_plan(),
+            _approved_config(),
+            verified_overnight_hold=True,
+        )
+        assert state.desired_charge_power_kw == 0.0
+        assert not state.plan_safe
+    assert (
+        shared_cheap_charge_kw(
+            snap,
+            requested_kw=7.0,
+            max_charge_kw=7.0,
+            site_limit_kw=14.5,
+            non_charge_demand_kw=3.691,
+            observed_grid_kw=3.618,
+            ev_active=True,
+            reserve_kw=0.75,
+        )
+        == 0.0
+    )

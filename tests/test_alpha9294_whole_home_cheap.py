@@ -412,3 +412,33 @@ def test_refresh_watch_uses_same_unambiguous_registry_authority():
     assert registered_dispatch_refresh_entities(registry) == ("binary_sensor.a",)
     registry.entities["duplicate"] = primary
     assert registered_dispatch_refresh_entities(registry) == ()
+
+
+def test_supplier_confirmed_start_status_precedes_power_without_extending_slot():
+    snapshot = _sample(ev_charging=True, ev_power_kw=0.0, ev_power_age_seconds=30.4)
+    args = dict(primary=_primary(), plan=_plan(), policy=_policy(), history=[])
+    result = resolve_whole_home_extra(snapshot, **args)
+    assert result.cheap_period_confirmed
+    assert result.offpeak_end == NOW.replace(minute=30)
+    assert result.intelligent_slot_evidence["whole_home_extra_start_transition"]
+    assert result.intelligent_slot_evidence["whole_home_extra_prestart"]
+    assert not result.intelligent_slot_evidence["whole_home_extra_ev_measured"]
+    assert result.ev_power_kw == 0.0
+    for primary in (
+        {"state": False},
+        {"state": None},
+        {"state": True, "reason": "primary_dispatch_details_missing"},
+        {**_primary(), "end": NOW},
+    ):
+        assert not resolve_whole_home_extra(
+            snapshot, **{**args, "primary": primary}
+        ).cheap_period_confirmed
+    for changes in (
+        {"ev_power_age_seconds": 91},
+        {"stale_fields": ("ev_status",)},
+        {"ev_connected": False},
+        {"saving_session_active": True},
+    ):
+        assert not resolve_whole_home_extra(
+            _sample(ev_power_kw=0, **changes), **args
+        ).cheap_period_confirmed
