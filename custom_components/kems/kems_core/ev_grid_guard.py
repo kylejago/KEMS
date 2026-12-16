@@ -590,11 +590,12 @@ def regular_overnight_grid_supply(
     start_transition = (snapshot.intelligent_slot_evidence or {}).get(
         "whole_home_extra_start_transition"
     ) is True
-    if start_transition:
-        # No new grid-supply hold on an unbounded EV ramp. A previously
-        # verified hold can stay in place only while the fresh CT/battery
-        # replacement check and all existing safety gates still pass.
-        if physical_bound is None or (
+    # No new grid-supply hold on an unbounded EV ramp. A previously
+    # verified hold can stay in place only while the fresh CT/battery
+    # replacement check and all existing safety gates still pass.
+    if start_transition and (
+        physical_bound is None
+        or (
             not verified_overnight_hold
             and (
                 not conservative_scope
@@ -603,15 +604,16 @@ def regular_overnight_grid_supply(
                 + _EV_CHEAP_GRID_IMPORT_RESERVE_KW
                 > limit
             )
-        ):
-            return replace(
-                control,
-                desired_work_mode="No change",
-                desired_charge_power_kw=0.0,
-                plan_safe=False,
-                site_import_limit_exceeded=True,
-                blocked_reason="Supplier-confirmed EV start replacement unverified",
-            )
+        )
+    ):
+        return replace(
+            control,
+            desired_work_mode="No change",
+            desired_charge_power_kw=0.0,
+            plan_safe=False,
+            site_import_limit_exceeded=True,
+            blocked_reason="Supplier-confirmed EV start replacement unverified",
+        )
     hold_only = start_transition or not charge_known or demand > limit
     if hold_only and physical_bound is None and ev_active and verified_overnight_hold:
         physical_bound = _charging_overnight_hold_bound(
