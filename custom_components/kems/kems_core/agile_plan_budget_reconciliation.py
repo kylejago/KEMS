@@ -115,6 +115,41 @@ def total_discharge_gap_breakdown(plan: dict[str, Any]) -> dict[str, Any]:
             result["attribution_unavailable_reason"] = (
                 "event_or_forecast_path_changes_accounting_basis"
             )
+    # The total-discharge ledger reserves an AC household allowance while the
+    # selected-slot profile can predict less household discharge. When both
+    # identities reconcile, distinguish this retained margin from unavailable
+    # inverter capacity. It is not spare export authority.
+    house_cap = _number(plan.get("physical_house_allocation_cap_ac_kwh"))
+    house_plan = _number(plan.get("predicted_house_battery_discharge_kwh"))
+    export_cap = _number(plan.get("physical_ac_export_budget_kwh"))
+    export_plan = _number(plan.get("planned_battery_export_kwh"))
+    evidence = plan.get("physical_house_budget_evidence")
+    if (
+        not path_active
+        and event_credit == 0
+        and plan.get("physical_ac_export_budget_applied") is True
+        and isinstance(evidence, dict)
+        and evidence.get("available") is True
+        and all(
+            value is not None and value >= 0
+            for value in (house_cap, house_plan, export_cap, export_plan)
+        )
+        and abs(required - house_cap - export_cap) <= 0.01
+        and abs(planned - house_plan - export_plan) <= 0.01
+    ):
+        reserve_gap = max(house_cap - house_plan, 0.0)
+        export_gap = max(export_cap - export_plan, 0.0)
+        result["reserve_vs_slot_profile"] = {
+            "status": "reconciled_arithmetic",
+            "house_allowance_ac_kwh": round(house_cap, 3),
+            "planned_house_discharge_ac_kwh": round(house_plan, 3),
+            "unused_house_allowance_ac_kwh": round(reserve_gap, 3),
+            "unused_export_budget_ac_kwh": round(export_gap, 3),
+            "remaining_unexplained_ac_kwh": round(
+                max(shortfall - reserve_gap - export_gap, 0.0), 3
+            ),
+            "may_release_reserve": False,
+        }
     return result
 
 

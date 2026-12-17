@@ -79,6 +79,7 @@ class ForecastValidationDay:
     protection_state: str | None = None
     required_morning_soc_percent: float | None = None
     forecast_confidence_percent: float | None = None
+    non_ev_house_excluded_minutes: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         """Return JSON-compatible validation details."""
@@ -270,6 +271,19 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
                 holdout, baseline_key, actual_key, factor
             ),
         }
+        if name == "house_non_ev":
+            # Independent constant-demand candidate trained ONLY on the prior
+            # qualified EV-separated observations. The existing forecast may
+            # include EV load, so scaling it is not the only useful comparator.
+            independent_mean = actual_train / len(train)
+            report["independent_daily_mean_kwh"] = round(independent_mean, 3)
+            report["independent_daily_mean_mae_kwh"] = round(
+                fmean(
+                    abs(independent_mean - float(day.actual_non_ev_house_kwh))
+                    for day in holdout
+                ),
+                3,
+            )
         if name == "solar":
             report.update(
                 forecast_solar_mae_kwh=_holdout_mae(
@@ -475,6 +489,7 @@ class ForecastValidationEngine:
         ev_in_house_kwh = 0.0
         grid_minutes = 0.0
         previous_house = _non_ev_house_observation(records[0])
+        excluded_minutes: dict[str, float] = {}
 
         for current, following in zip(records, records[1:], strict=False):
             seconds = (
@@ -483,6 +498,10 @@ class ForecastValidationEngine:
             left_house = previous_house
             previous_house = _non_ev_house_observation(following)
             if not 0 < seconds <= MAX_SAMPLE_GAP_MINUTES * 60:
+                if seconds > 0:
+                    excluded_minutes["sample_gap"] = (
+                        excluded_minutes.get("sample_gap", 0.0) + seconds / 60.0
+                    )
                 continue
             minutes = seconds / 60.0
             hours = minutes / 60.0
@@ -502,6 +521,15 @@ class ForecastValidationEngine:
                 non_ev_house_kwh += left_house[0] * hours
                 ev_in_house_kwh += left_house[1] * hours
                 non_ev_house_minutes += minutes
+            else:
+                reason = (
+                    "sample_gap"
+                    if seconds > 360.0
+                    else "missing_or_unverified_endpoint"
+                    if left_house is None or previous_house is None
+                    else "ev_scope_transition"
+                )
+                excluded_minutes[reason] = excluded_minutes.get(reason, 0.0) + minutes
             if _usable_energy(current.grid_import_kw) and "grid_import_kw" not in stale:
                 imported = float(current.grid_import_kw) * hours
                 grid_import_kwh += imported
@@ -518,6 +546,11 @@ class ForecastValidationEngine:
         house_coverage = min(house_minutes / day_minutes * 100.0, 100.0)
         grid_coverage = min(grid_minutes / day_minutes * 100.0, 100.0)
         non_ev_coverage = min(non_ev_house_minutes / day_minutes * 100.0, 100.0)
+        unbracketed = max(
+            day_minutes - non_ev_house_minutes - sum(excluded_minutes.values()), 0.0
+        )
+        if unbracketed > 0:
+            excluded_minutes["unbracketed_day_edges"] = unbracketed
         actual_solar = (
             round(solar_kwh, 3) if solar_coverage >= MIN_DAY_COVERAGE_PERCENT else None
         )
@@ -537,6 +570,10 @@ class ForecastValidationEngine:
             actual_solar_kwh=actual_solar,
             actual_house_kwh=actual_house,
             non_ev_house_coverage_percent=round(non_ev_coverage, 1),
+            non_ev_house_excluded_minutes={
+                reason: round(minutes, 2)
+                for reason, minutes in excluded_minutes.items()
+            },
             actual_non_ev_house_kwh=(
                 round(non_ev_house_kwh, 3)
                 if non_ev_coverage >= MIN_DAY_COVERAGE_PERCENT

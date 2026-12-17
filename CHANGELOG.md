@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.324
+
+- Reconcile the final total-discharge shortfall against the reserved AC household allowance and selected-slot household profile when both ledger identities match. Do not release any reserve or change the physical export guard.
+- Report why EV-separated household sample intervals were excluded, and compare a prior-data-only independent household demand candidate against the existing forecast on the same qualified holdout. No live forecast promotion.
+- Tighten advisory solar pilot readiness against active Intelligent dispatch and stale or nonzero EV power. Independent KH7 mode and restoration evidence remain mandatory.
+- Expose existing physical Power Down evidence and its unresolved supplier baseline reason in the recovery queue without valuing unconfirmed rewards.
+
 ## 0.9.0-alpha9.323
 
 - Recognise a fresh Charging/zero-power Ohme start as a pending EV only during an independently confirmed supplier dispatch. Never qualify Ohme-only fallback, extend the dispatch deadline, or allow battery Force Charge during uncertain EV draw. Keep physical replacement, grid and overload gates.

@@ -138,3 +138,22 @@ def test_unconfirmed_bookings_never_become_roi_income():
     )
     assert result["entries"] == []
     assert result["included_total_pence"] == 0
+
+
+def test_completed_export_without_supplier_baseline_stays_unvalued():
+    item = event("9514", "2026-11-03T18:00:00+00:00")
+    item.reward_evidence_status = "octopus_net_baseline_unavailable"
+    result = build_reward_audit(
+        {},
+        {},
+        [],
+        [item],
+        now=NOW,
+        commissioning_date=datetime(2026, 9, 12, tzinfo=UTC).date(),
+    )
+    pending = result["completed_event_recovery"]["unresolved_events"][0]
+    assert pending["physical_export_verified"] is True
+    assert pending["physical_grid_export_kwh"] == 3.268
+    assert pending["reward_evidence_status"] == "octopus_net_baseline_unavailable"
+    assert pending["supplier_settlement_inferred"] is False
+    assert result["included_total_pence"] == 0.0

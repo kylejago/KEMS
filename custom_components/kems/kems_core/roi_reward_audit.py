@@ -325,6 +325,10 @@ def build_reward_audit(
                     "end": row.get("end"),
                     "status": status,
                     "coverage_percent": row.get("coverage_percent"),
+                    "reward_evidence_status": row.get("reward_evidence_status"),
+                    "physical_export_verified": row.get("physical_export_verified"),
+                    "physical_grid_export_kwh": row.get("physical_grid_export_kwh"),
+                    "supplier_settlement_inferred": False,
                 }
             )
     return {

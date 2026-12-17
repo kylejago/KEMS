@@ -54,6 +54,20 @@ def assess_solar_pilot_readiness(
         reasons.append("ev_disconnection_not_independently_confirmed")
     if getattr(snapshot, "ev_charging", None) is not False:
         reasons.append("ev_idle_not_independently_confirmed")
+    ev_power = _num(getattr(snapshot, "ev_power_kw", None))
+    ev_age = _num(getattr(snapshot, "ev_power_age_seconds", None))
+    if (
+        ev_power is None
+        or not 0 <= ev_power <= 0.05
+        or ev_age is None
+        or not 0 <= ev_age <= 90.0
+    ):
+        reasons.append("fresh_zero_ev_power_not_proven")
+    if (
+        getattr(snapshot, "intelligent_slot", None) is True
+        or getattr(snapshot, "cheap_period_confirmed", False) is True
+    ):
+        reasons.append("intelligent_or_confirmed_cheap_priority")
     if getattr(snapshot, "off_peak", None) is not False:
         reasons.append("offpeak_or_unknown_tariff")
     if getattr(snapshot, "tariff_stale_fields", None):
