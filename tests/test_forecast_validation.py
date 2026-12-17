@@ -257,12 +257,17 @@ def test_non_ev_validation_separates_only_observed_house_membership():
     assert result.actual_non_ev_house_kwh == 47.833
     assert result.observed_ev_in_house_kwh == 71.75
     assert result.non_ev_house_coverage_percent == 99.7
+    assert result.non_ev_house_excluded_minutes == {"unbracketed_day_edges": 5.0}
     for record in records:
         record.ev_load_in_house_load = False
     assert analyse().actual_non_ev_house_kwh == 119.583
     for record in records:
         record.ev_load_in_house_load = None
     assert analyse().actual_non_ev_house_kwh is None
+    assert (
+        analyse().non_ev_house_excluded_minutes["missing_or_unverified_endpoint"]
+        == 1435.0
+    )
     for record in records:
         record.ev_charging = False
         record.ev_power_kw = 0.0
@@ -270,3 +275,23 @@ def test_non_ev_validation_separates_only_observed_house_membership():
     for record in records:
         record.ev_power_age_seconds = 91.0
     assert analyse().actual_non_ev_house_kwh is None
+
+
+def test_independent_household_candidate_uses_only_prior_qualified_days():
+    from kems_core.forecast_validation import ForecastValidationDay, _qualified_holdout
+
+    start = date(2026, 11, 1)
+    days = [
+        ForecastValidationDay(
+            date=start + timedelta(days=index),
+            actual_non_ev_house_kwh=24.0 if index < 14 else 30.0,
+            non_ev_house_coverage_percent=99.0,
+            house_forecast_kwh=40.0,
+        )
+        for index in range(21)
+    ]
+    report = _qualified_holdout(days)["house_non_ev"]
+    assert report["independent_daily_mean_kwh"] == 24.0
+    assert report["independent_daily_mean_mae_kwh"] == 6.0
+    assert report["baseline_mae_kwh"] == 10.0
+    assert report["holdout_start"] == "2026-11-15"

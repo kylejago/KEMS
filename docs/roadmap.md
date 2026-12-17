@@ -1,6 +1,6 @@
-# KEMS roadmap — Alpha9.320 consolidation (14 December 2026)
+# KEMS roadmap — Alpha9.324 evidence development (17 December 2026)
 
-Last verified installed release: Alpha9.319. Do not infer installation or
+Last verified installed release: Alpha9.323. Do not infer installation or
 physical acceptance from publication of a subsequent release.
 
 ## Active development
@@ -23,6 +23,20 @@ physical acceptance from publication of a subsequent release.
    or infer settlement. Completed price recovery is not an open task.
 5. Simplify Live/No-KEMS dashboard, entities and reporting, measure
    output-equivalent performance, prepare stable release.
+
+## Alpha9.324 scope and evidence boundaries
+
+- The 17 December 06:38 diagnostic reported 40.154 kWh required, with
+  15.033 kWh export and 11.722 kWh modelled household discharge. The
+  25.121 kWh independent AC household allowance minus the slot-profile
+  household allocation explains 13.399 kWh arithmetically. It is not
+  recoverable export authority; leave the existing protection in place.
+- The EV-separated holdout had only two qualified days. Report gaps and
+  compare an independent prior-data-only mean once qualified; never
+  lower the coverage gate to enable a new live demand model.
+- Power Down 9514 had physical export evidence but no supplier baseline
+  or monetary award. Do not manufacture credit. The solar shadow had no
+  surplus and no independently verified mode readback or rollback.
 
 ## Acceptance and monitoring, not new development
 
