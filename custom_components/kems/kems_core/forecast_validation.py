@@ -525,9 +525,11 @@ class ForecastValidationEngine:
                 reason = (
                     "sample_gap"
                     if seconds > 360.0
-                    else "missing_or_unverified_endpoint"
-                    if left_house is None or previous_house is None
-                    else "ev_scope_transition"
+                    else (
+                        "missing_or_unverified_endpoint"
+                        if left_house is None or previous_house is None
+                        else "ev_scope_transition"
+                    )
                 )
                 excluded_minutes[reason] = excluded_minutes.get(reason, 0.0) + minutes
             if _usable_energy(current.grid_import_kw) and "grid_import_kw" not in stale:

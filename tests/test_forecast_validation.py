@@ -264,9 +264,10 @@ def test_non_ev_validation_separates_only_observed_house_membership():
     for record in records:
         record.ev_load_in_house_load = None
     assert analyse().actual_non_ev_house_kwh is None
-    assert analyse().non_ev_house_excluded_minutes[
-        "missing_or_unverified_endpoint"
-    ] == 1435.0
+    assert (
+        analyse().non_ev_house_excluded_minutes["missing_or_unverified_endpoint"]
+        == 1435.0
+    )
     for record in records:
         record.ev_charging = False
         record.ev_power_kw = 0.0
