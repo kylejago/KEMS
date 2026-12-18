@@ -295,3 +295,25 @@ def test_independent_household_candidate_uses_only_prior_qualified_days():
     assert report["independent_daily_mean_mae_kwh"] == 6.0
     assert report["baseline_mae_kwh"] == 10.0
     assert report["holdout_start"] == "2026-11-15"
+
+
+def test_weekday_weekend_candidate_is_prior_only_and_evidence_gated():
+    from kems_core.forecast_validation import ForecastValidationDay, _qualified_holdout
+
+    start = date(2026, 11, 1)
+    days = [
+        ForecastValidationDay(
+            date=start + timedelta(days=index),
+            actual_non_ev_house_kwh=(
+                20.0 if (start + timedelta(days=index)).weekday() < 5 else 30.0
+            ),
+            non_ev_house_coverage_percent=99.0,
+            house_forecast_kwh=40.0,
+        )
+        for index in range(21)
+    ]
+    pending = _qualified_holdout(days[:2])["house_non_ev"]
+    assert pending["remaining_qualified_days"] == 19
+    result = _qualified_holdout(days)["house_non_ev"]
+    assert result["weekday_weekend_training_counts"] == {"weekday": 10, "weekend": 4}
+    assert result["weekday_weekend_candidate_mae_kwh"] == 0.0

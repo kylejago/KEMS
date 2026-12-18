@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any
 
-from .models import ControlConfig, ControlState, SimulationState
+from .cheap_grid_policy import (
+    confirmed_whole_home_tariff,
+    observed_battery_power,
+    physical_source_age,
+)
+from .models import ControlConfig, ControlState, SimulationState, Snapshot
 
 _EPSILON = 1e-6
 TRACKING_TOLERANCE_KW = 0.35
@@ -127,6 +133,8 @@ def validate_shadow_command(
     ]
     failed = [item for item in checks if not item["passed"]]
     return {
+        "scope": "desired_command_envelope_only",
+        "physical_delivery_verified": False,
         "passed": not failed,
         "passed_checks": len(checks) - len(failed),
         "total_checks": len(checks),
@@ -199,6 +207,89 @@ def shadow_plan_vs_outcome(
         "tracking_score_percent": score,
         "available": bool(scored),
     }
+
+
+def cheap_outcome_safety(
+    control: ControlState,
+    simulation: SimulationState,
+    snapshot: Snapshot,
+    config: ControlConfig,
+) -> dict[str, Any]:
+    """Separate zero-discharge intent, simulated routing and measured CT flow.
+
+    The shadow twin can diverge from the resolved live tariff. A modelled
+    export is not a meter observation. Even simultaneous physical export
+    and battery discharge do not establish the export's battery fraction.
+    Report sample evidence only; never grant or revoke hardware authority.
+    """
+    result: dict[str, Any] = {
+        "reporting_only": True,
+        "hardware_write_authorised": False,
+        "scope": "confirmed_whole_home_cheap_zero_discharge_intent",
+        "model_status": "not_applicable",
+        "physical_status": "not_applicable",
+        "physical_battery_export_proven": False,
+        "tolerance_kw": TRACKING_TOLERANCE_KW,
+    }
+    if (
+        not confirmed_whole_home_tariff(snapshot)
+        or control.desired_grid_export_allowed
+        or control.desired_total_discharge_power_kw > 0.01
+        or control.island_mode_active
+        or not control.grid_available
+    ):
+        return result
+
+    def power(value: Any) -> float | None:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if isfinite(value) and value >= 0.0:
+                return float(value)
+        return None
+
+    home = power(simulation.current_simulated_battery_to_home_power_kw)
+    export = power(simulation.current_simulated_battery_export_power_kw)
+    result["model_battery_export_kw"] = export
+    result["model_battery_discharge_kw"] = (
+        home + export if home is not None and export is not None else None
+    )
+    result["model_status"] = (
+        "unexpected_simulated_discharge"
+        if (home or 0.0) + (export or 0.0) > TRACKING_TOLERANCE_KW
+        else (
+            "within_tolerance"
+            if home is not None and export is not None
+            else "unverified"
+        )
+    )
+    grid = power(snapshot.grid_export_kw)
+    grid_age = physical_source_age(snapshot, "grid_export_kw")
+    battery = observed_battery_power(snapshot, max_age_seconds=60.0)
+    result["physical_grid_export_kw"] = grid
+    result["grid_export_age_seconds"] = grid_age
+    result["physical_status"] = "unverified"
+    if (
+        grid is None
+        or grid_age is None
+        or not 0 <= grid_age <= 60.0
+        or "grid_export_kw" in snapshot.stale_fields
+        or battery is None
+        or abs(grid_age - battery[1]) > 5.0
+    ):
+        return result
+    signed = battery[0] * (1 if config.battery_power_positive_is_discharge else -1)
+    result["physical_battery_discharge_kw"] = max(signed, 0.0)
+    result["battery_power_age_seconds"] = battery[1]
+    if grid > TRACKING_TOLERANCE_KW:
+        result["physical_status"] = (
+            "grid_export_and_battery_discharge_observed"
+            if signed > TRACKING_TOLERANCE_KW
+            else "grid_export_observed_battery_discharge_not_observed"
+        )
+    elif signed > TRACKING_TOLERANCE_KW:
+        result["physical_status"] = "battery_discharge_observed"
+    else:
+        result["physical_status"] = "within_tolerance"
+    return result
 
 
 def shadow_recorder_status(

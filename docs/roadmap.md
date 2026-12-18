@@ -1,6 +1,6 @@
-# KEMS roadmap — Alpha9.324 evidence development (17 December 2026)
+# KEMS roadmap — Alpha9.325 evidence development (18 December 2026)
 
-Last verified installed release: Alpha9.323. Do not infer installation or
+Last verified installed release: Alpha9.324. Do not infer installation or
 physical acceptance from publication of a subsequent release.
 
 ## Active development
@@ -23,6 +23,21 @@ physical acceptance from publication of a subsequent release.
    or infer settlement. Completed price recovery is not an open task.
 5. Simplify Live/No-KEMS dashboard, entities and reporting, measure
    output-equivalent performance, prepare stable release.
+
+## Alpha9.325 scope and evidence boundaries
+
+- Correct the Agile planner's qualified whole-home Intelligent handover,
+  including primary connected pre-start and bounded sampled fallback.
+- Retain only bounded existing charging for a small included-meter mismatch
+  with coherent fresh inverter evidence and a full additional EV reserve.
+  Contradictory status, stale evidence, start transitions, large mismatch,
+  expiry and actual overload still fail closed.
+- Separate desired command safety, simulated routing and physical meter
+  evidence. The 18 December simulated overnight export was not a measured
+  export in the morning snapshot. Retain guard operands on transitions.
+- Add a prior-only weekday/weekend non-EV forecast candidate, reward evidence
+  recovery labels and a physical grid-transfer solar pilot veto. No live
+  forecast promotion, inferred supplier settlement or solar mode writes.
 
 ## Alpha9.324 scope and evidence boundaries
 

@@ -17,6 +17,8 @@ EV_CHEAP_GRID_IMPORT_RESERVE_KW = 0.75
 # Bounded observation deviation, not a new charger setting or circuit rating.
 EV_NOMINAL_POWER_OBSERVATION_TOLERANCE_KW = 0.075
 LEGACY_SITE_IMPORT_CEILING_KW = 14.5
+# Only a small included-meter mismatch can use the bounded retention path.
+EV_INCLUDED_LOAD_RETENTION_TOLERANCE_KW = 0.35
 
 
 def effective_site_import_limit_kw(
@@ -286,15 +288,67 @@ def qualified_dynamic_ev_charge_kw(
     # Account for the entire observed draw; never clamp it to the nominal
     # rating or increase the configured charger/site limit.
     effective_ev_kw = max(maximum_ev_kw, ev)
-    if not (
+    contradictory_ev = not (
         (connected is True and charging is True and 0.25 < ev <= effective_ev_kw)
         or (
             (connected is True or connected is False)
             and charging is False
             and ev <= 0.05
         )
-    ):
+    )
+    included_mismatch = membership is True and ev > house + 0.05
+    if contradictory_ev:
         return reject("contradictory_ev_state")
+    # A small included-meter disagreement can retain some ALREADY measured
+    # charging, but never start or increase a charge. Both independent load
+    # bounds reserve the full EV maximum without subtracting ambiguous EV.
+    if included_mismatch:
+        retain_reason = "ev_exceeds_reported_house_load"
+        coherent_inverter = (
+            max(grid_age, house_age, battery[1]) - min(grid_age, house_age, battery[1])
+            <= 5.0
+        )
+        power = battery[0] if positive_is_discharge else -battery[0]
+        if (
+            not regular_whole_bus
+            or connected is not True
+            or charging is not True
+            or "ev_status" in stale
+            or not coherent_inverter
+            or max(grid_age, house_age, battery[1]) > 30.0
+            or power >= -0.25
+            or ev > house + EV_INCLUDED_LOAD_RETENTION_TOLERANCE_KW
+        ):
+            return reject(retain_reason)
+        if grid > site_limit_kw + 0.001:
+            reject("measured_site_overload")
+            return 0.0
+        # Never assume the EV is included in house or current CT. If the
+        # caller already added it, conservatively replace that term by the
+        # maximum. Keep the independent CT + full ramp bound as well.
+        explicitly_added_ev = (
+            ev_added_to_non_charge_demand_kw
+            if ev_added_to_non_charge_demand_kw == ev and non_charge_demand_kw >= ev
+            else 0.0
+        )
+        load_bound = (
+            max(house, non_charge_demand_kw - explicitly_added_ev) + effective_ev_kw
+        )
+        ct_bound = max(grid + power, 0.0) + effective_ev_kw
+        retained = min(
+            requested_kw,
+            max_charge_kw,
+            -power,
+            max(
+                site_limit_kw
+                - max(load_bound, ct_bound)
+                - max(reserve_kw, EV_CHEAP_GRID_IMPORT_RESERVE_KW),
+                0.0,
+            ),
+        )
+        if reason_out is not None:
+            reason_out["reason"] = retain_reason + "_bounded_existing_charge_retention"
+        return retained
     # A separately fresh, explicitly idle EV zero need not share the
     # inverter poll timestamp. A connected EV still reserves its full
     # prospective draw; a confirmed disconnected EV has no current draw.
@@ -333,8 +387,6 @@ def qualified_dynamic_ev_charge_kw(
     if power > 0.15:
         return reject("battery_discharging")
     if membership is True:
-        if ev > house + 0.05:
-            return reject("ev_exceeds_reported_house_load")
         measured_load = house
     elif membership is False or ev <= 0.05 or whole_bus_cheap:
         # Unknown membership is never treated as included. The worst-case

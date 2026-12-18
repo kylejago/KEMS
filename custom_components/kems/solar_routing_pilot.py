@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from .kems_core.grid_transfer_guard import physical_grid_dispatch_blocked
 from .solar_routing_shadow import _num, _physical_age
 
 _PILOT_POWER_AGE_SECONDS = 90.0
@@ -50,6 +51,8 @@ def assess_solar_pilot_readiness(
     if solar_shadow.get("scope") != "shadow_only":
         reasons.append("financial_shadow_scope_unverified")
 
+    if physical_grid_dispatch_blocked(snapshot):
+        reasons.append("physical_grid_transfer_or_recovery_hold")
     if getattr(snapshot, "ev_connected", None) is not False:
         reasons.append("ev_disconnection_not_independently_confirmed")
     if getattr(snapshot, "ev_charging", None) is not False:

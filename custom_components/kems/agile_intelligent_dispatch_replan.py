@@ -75,6 +75,56 @@ def _confirmed_intelligent_dispatch(
     confirmation = str(
         getattr(snapshot, "intelligent_slot_confirmation", "") or ""
     ).lower()
+    if confirmation in {
+        "qualified_primary_whole_home_cheap",
+        "qualified_sampled_whole_home_cheap",
+    }:
+        # The whole-home resolver has already qualified the supplier lease.
+        # Primary dispatch can include connected pre-start, unlike the old
+        # EV-only path. Do not infer dispatch from raw Ohme or slot state.
+        end = getattr(snapshot, "offpeak_end", None)
+        try:
+            evidence_end = datetime.fromisoformat(evidence["whole_home_extra_end"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if (
+            not isinstance(end, datetime)
+            or end.utcoffset() is None
+            or now.utcoffset() is None
+            or evidence_end.utcoffset() is None
+            or not now < end == evidence_end
+        ):
+            return False
+        primary = confirmation == "qualified_primary_whole_home_cheap"
+        return bool(
+            getattr(snapshot, "off_peak", None) is True
+            and getattr(snapshot, "cheap_period_confirmed", False)
+            and getattr(snapshot, "intelligent_slot", None) is True
+            and not getattr(snapshot, "saving_session_active", False)
+            and not set(stale)
+            & {"off_peak", "intelligent_slot", "current_import_rate", "offpeak_end"}
+            and evidence.get("whole_home_extra_slot") is True
+            and evidence.get("whole_home_extra_reason") == confirmation
+            and evidence.get("large_import_permitted") is True
+            and (
+                (
+                    evidence.get("primary_slot_state") is True
+                    and evidence.get("whole_home_extra_source")
+                    in {
+                        "octopus_intelligent_tariff",
+                        "octopus_intelligent_planned_dispatch_sensor",
+                    }
+                )
+                if primary
+                else (
+                    evidence.get("primary_slot_state") is None
+                    and evidence.get("whole_home_extra_source")
+                    == "kems_ohme_plan_fallback"
+                    and evidence.get("whole_home_extra_ev_measured") is True
+                    and getattr(snapshot, "ev_charging", None) is True
+                )
+            )
+        )
     return bool(
         getattr(snapshot, "intelligent_slot", None) is True
         and "intelligent_slot" not in stale
