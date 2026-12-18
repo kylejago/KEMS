@@ -241,9 +241,13 @@ def cheap_outcome_safety(
         return result
 
     def power(value: Any) -> float | None:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            if isfinite(value) and value >= 0.0:
-                return float(value)
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and isfinite(value)
+            and value >= 0.0
+        ):
+            return float(value)
         return None
 
     home = power(simulation.current_simulated_battery_to_home_power_kw)

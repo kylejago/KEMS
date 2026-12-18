@@ -332,7 +332,7 @@ def test_start_and_end_transitions_are_explicit() -> None:
 
 
 def test_resolved_whole_home_primary_prestart_protects_current_slot():
-    module, _, Snapshot, TariffSettings, _ = _load_module()
+    module, SimulationConfig, Snapshot, TariffSettings, rolling = _load_module()
     snapshot = _snapshot(Snapshot, charging=False, confirmed=False)
     now = datetime(2026, 12, 18, 6, 38, tzinfo=LONDON)
     end = now.replace(minute=0, hour=7)
@@ -357,6 +357,19 @@ def test_resolved_whole_home_primary_prestart_protects_current_slot():
         )
 
     assert confirmed()
+    module.install_intelligent_dispatch_replan()
+    manager = types.SimpleNamespace(_alpha864_current_snapshot=snapshot)
+    active = {"label": "06:30", "valid_from": "active", "active": True}
+    future = {"label": "07:00", "valid_from": "future", "active": False}
+    plan = rolling._rolling_plan(
+        manager,
+        {"today_slots": [active, future]},
+        now=now,
+        config=SimulationConfig(),
+        tariff=TariffSettings(),
+    )
+    assert manager._test_seen_slots == [future]
+    assert plan["intelligent_dispatch_slot_excluded_from_export_plan"] is True
     assert not confirmed(end)
     snapshot.tariff_stale_fields = ("offpeak_end",)
     assert not confirmed()
