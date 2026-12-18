@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.326
+
+- Add a compact diagnostic projection, offline comparisons, focused test groups and a persistent development handover. Preserve full diagnostics and all existing control protections.
+- Retry eligible network checkout failures once and verify published bundle bytes, checksum, version and tag against the validated commit.
+
 ## 0.9.0-alpha9.325
 
 - Use the resolved, fresh whole-home Intelligent dispatch lease in Agile rolling allocation and routing, including confirmed supplier pre-start and qualified measured fallback. Never extend expiry or infer a dispatch from raw Ohme state.

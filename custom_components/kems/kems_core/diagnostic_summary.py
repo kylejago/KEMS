@@ -1,0 +1,63 @@
+"""Bounded read-only projection of native and downloaded KEMS diagnostics."""
+
+import re
+
+
+def _section(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _value(value):
+    if isinstance(value, (float, int)) and abs(value) < 1e12:
+        return value
+    return None
+
+
+def summary(document):
+    """Exclude settings, identifiers, free text and detailed histories."""
+    root = _section(document)
+    data = _section(root.get("data", root))
+    version = _section(data.get("updates")).get("running_kems_version")
+    version = version or _section(root.get("integration_manifest")).get("version")
+    valid = re.fullmatch(r"[0-9]+[.][0-9a-zA-Z.-]{1,46}", str(version))
+    result = {
+        "running_version": version if valid else None,
+        "last_update_success": _value(data.get("last_update_success")),
+    }
+    fields = {
+        "snapshot": (
+            "battery_soc grid_import_kw grid_export_kw house_load_kw battery_power_kw "
+            "solar_power_kw ev_connected ev_charging ev_power_kw off_peak "
+            "intelligent_slot saving_session_active"
+        ),
+        "quality": "score configured available",
+        "source_freshness": "cheap_period_confirmed",
+        "control": (
+            "plan_safe commands_permitted grid_available island_mode_active "
+            "desired_charge_power_kw desired_battery_export_power_kw "
+            "site_import_limit_kw site_import_limit_exceeded"
+        ),
+        "updates": "restart_activation_pending pending",
+        "simulation": "current_simulated_battery_export_power_kw",
+    }
+    for section, keys in fields.items():
+        source = _section(data.get(section))
+        for key in keys.split():
+            result[f"{section}.{key}"] = _value(source.get(key))
+    for key in ("stale_fields", "tariff_stale_fields"):
+        stale = _section(data.get("source_freshness")).get(key)
+        count = len(stale) if isinstance(stale, (list, tuple)) else None
+        result[key + "_count"] = count
+    recovery = _section(data.get("roi_reward_audit")).get("completed_event_recovery")
+    result["unresolved_rewards"] = _value(_section(recovery).get("unresolved_count"))
+    return result
+
+
+def changes(before, after):
+    """Report changed selected values, including lost observations."""
+    old, new = summary(before), summary(after)
+    return {
+        key: {"before": old[key], "after": value}
+        for key, value in new.items()
+        if old[key] != value or isinstance(old[key], bool) != isinstance(value, bool)
+    }
