@@ -197,6 +197,7 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
         "minimum_day_coverage_percent": 98.0,
         "training_minimum_days": 14,
         "holdout_days": 7,
+        "required_qualified_days": 21,
         "live_authority": False,
     }
     solar = [
@@ -240,6 +241,7 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
             result[name] = {
                 "status": "insufficient_evidence",
                 "qualified_days": len(eligible),
+                "remaining_qualified_days": 21 - len(eligible),
             }
             continue
         train, holdout = eligible[:-7], eligible[-7:]
@@ -284,6 +286,35 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
                 ),
                 3,
             )
+        if name == "house_non_ev":
+            # A second prior-only candidate can reflect weekday/weekend
+            # demand without using EV demand, future actuals or a small bin.
+            weekday = [
+                float(day.actual_non_ev_house_kwh)
+                for day in train
+                if day.date.weekday() < 5
+            ]
+            weekend = [
+                float(day.actual_non_ev_house_kwh)
+                for day in train
+                if day.date.weekday() >= 5
+            ]
+            report["weekday_weekend_training_counts"] = {
+                "weekday": len(weekday),
+                "weekend": len(weekend),
+            }
+            if min(len(weekday), len(weekend)) >= 3:
+                weekday_mean, weekend_mean = fmean(weekday), fmean(weekend)
+                report["weekday_weekend_candidate_mae_kwh"] = round(
+                    fmean(
+                        abs(
+                            (weekday_mean if day.date.weekday() < 5 else weekend_mean)
+                            - float(day.actual_non_ev_house_kwh)
+                        )
+                        for day in holdout
+                    ),
+                    3,
+                )
         if name == "solar":
             report.update(
                 forecast_solar_mae_kwh=_holdout_mae(

@@ -316,6 +316,16 @@ def build_reward_audit(
             status = "estimated_awaiting_supplier_confirmation"
         counts[status] = counts.get(status, 0) + 1
         if status != "supplier_award_confirmed":
+            if status == "missing_valued_receipt_or_baseline":
+                missing = (
+                    "individual_meter_intervals_and_applicable_tariff_receipt"
+                    if kind == "happy_hour"
+                    else "supplier_net_baseline_or_explicit_awarded_octopoints"
+                )
+            elif status == "partial_estimate_requires_more_meter_evidence":
+                missing = "unobserved_event_meter_intervals_and_supplier_receipt"
+            else:
+                missing = "supplier_settled_receipt_or_award"
             recovery_rows.append(
                 {
                     "type": kind,
@@ -324,6 +334,7 @@ def build_reward_audit(
                     "start": row.get("start"),
                     "end": row.get("end"),
                     "status": status,
+                    "missing_evidence": missing,
                     "coverage_percent": row.get("coverage_percent"),
                     "reward_evidence_status": row.get("reward_evidence_status"),
                     "physical_export_verified": row.get("physical_export_verified"),

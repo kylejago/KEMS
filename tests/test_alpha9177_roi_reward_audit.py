@@ -155,5 +155,8 @@ def test_completed_export_without_supplier_baseline_stays_unvalued():
     assert pending["physical_export_verified"] is True
     assert pending["physical_grid_export_kwh"] == 3.268
     assert pending["reward_evidence_status"] == "octopus_net_baseline_unavailable"
+    assert pending["missing_evidence"] == (
+        "supplier_net_baseline_or_explicit_awarded_octopoints"
+    )
     assert pending["supplier_settlement_inferred"] is False
     assert result["included_total_pence"] == 0.0

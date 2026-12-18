@@ -142,3 +142,38 @@ def test_shadow_hard_floor_stays_ten_when_normal_reserve_is_lower() -> None:
         desired_min_soc_percent=9.0,
     )
     assert "minimum_soc" in validate_shadow_command(non_export, config)["failed_checks"]
+
+
+def test_simulated_cheap_export_is_not_evidence_of_physical_battery_export():
+    from kems_core.models import Snapshot
+    from kems_core.shadow_validation import cheap_outcome_safety
+
+    control = _control(
+        desired_grid_export_allowed=False,
+        desired_total_discharge_power_kw=0.0,
+        desired_battery_to_home_power_kw=0.0,
+        desired_battery_export_power_kw=0.0,
+    )
+    simulation = SimulationState(
+        current_simulated_battery_to_home_power_kw=0.0,
+        current_simulated_battery_export_power_kw=1.964,
+    )
+    snapshot = Snapshot(
+        off_peak=True,
+        grid_export_kw=0.0,
+        battery_power_kw=-0.046,
+        source_age_seconds={"grid_export_kw": 5.0, "battery_power_kw": 5.0},
+    )
+    config = ControlConfig(battery_power_positive_is_discharge=True)
+    result = cheap_outcome_safety(control, simulation, snapshot, config)
+    assert result["model_status"] == "unexpected_simulated_discharge"
+    assert result["physical_status"] == "within_tolerance"
+    assert result["physical_battery_export_proven"] is False
+    snapshot.grid_export_kw = 1.0
+    snapshot.battery_power_kw = 1.0
+    result = cheap_outcome_safety(control, simulation, snapshot, config)
+    assert result["physical_status"] == "grid_export_and_battery_discharge_observed"
+    assert result["physical_battery_export_proven"] is False
+    snapshot.stale_fields = ("grid_export_kw",)
+    result = cheap_outcome_safety(control, simulation, snapshot, config)
+    assert result["physical_status"] == "unverified"

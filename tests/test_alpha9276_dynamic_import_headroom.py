@@ -891,3 +891,43 @@ def test_supplier_confirmed_ev_start_only_holds_and_never_adds_charge():
         )
         == 0.0
     )
+
+
+def test_included_meter_mismatch_can_retain_only_coherent_existing_charge():
+    reason = {}
+    sample = _snapshot(
+        off_peak=True,
+        ev_load_in_house_load=True,
+        house_load_kw=7.45,
+        grid_import_kw=12.6,
+        battery_power_kw=-5.0,
+    )
+    params = {"regular_overnight": True, "reason_out": reason}
+    assert _ceiling(sample, **params) == pytest.approx(2.45)
+    state = regular_overnight_grid_supply(sample, _regular_plan(), _approved_config())
+    assert state.desired_charge_power_kw == pytest.approx(2.45)
+    assert not state.desired_grid_export_allowed
+    assert state.desired_min_soc_percent == 100.0
+    assert reason["reason"] == (
+        "ev_exceeds_reported_house_load_bounded_existing_charge_retention"
+    )
+    assert _ceiling(replace(sample, grid_import_kw=18.5), **params) == 0.0
+    for changed in (
+        {"house_load_kw": 7.0},
+        {"battery_power_kw": 0.0},
+        {"ev_charging": False},
+        {"stale_fields": ("ev_status",)},
+        {"ev_power_age_seconds": 31.0},
+        {"off_peak": False},
+        {
+            "source_age_seconds": {
+                "grid_import_kw": 17.0,
+                "house_load_kw": 5.0,
+                "battery_power_kw": 5.0,
+            }
+        },
+    ):
+        assert _ceiling(replace(sample, **changed), **params) is None
+    assert _ceiling(sample, requested_kw=1.0, **params) == 1.0
+    assert _ceiling(sample, max_charge_kw=1.0, **params) == 1.0
+    assert _ceiling(sample) is None

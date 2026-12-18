@@ -1,3 +1,10 @@
+## 0.9.0-alpha9.325
+
+- Use the resolved, fresh whole-home Intelligent dispatch lease in Agile rolling allocation and routing, including confirmed supplier pre-start and qualified measured fallback. Never extend expiry or infer a dispatch from raw Ohme state.
+- Bound small included EV/house-load inconsistencies using only existing measured battery charging, coherent fresh inverter evidence, full EV ramp reserve and independent CT/load ceilings. Preserve overload, stale/contradictory input, start-transition, tariff expiry and fixed capacity gates.
+- Separate shadow desired-command safety, simulated cheap-period discharge and measured grid/battery evidence; retain guard inputs and independent sample status counts. No inferred physical battery export or changes to settled accounting.
+- Compare a weekday/weekend non-EV household forecast candidate on the same chronological holdout and show remaining evidence requirements; no live forecast promotion. Identify missing reward settlement evidence and apply the existing physical grid-transfer veto to advisory solar readiness. Keep solar mode writes disabled.
+
 ## 0.9.0-alpha9.324
 
 - Reconcile the final total-discharge shortfall against the reserved AC household allowance and selected-slot household profile when both ledger identities match. Do not release any reserve or change the physical export guard.

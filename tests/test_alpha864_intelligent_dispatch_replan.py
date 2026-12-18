@@ -329,3 +329,66 @@ def test_start_and_end_transitions_are_explicit() -> None:
     )
     assert manager._state["intelligent_dispatch_replan"]["plan_invalidated"] is True
     assert manager._state["intelligent_dispatch_replan"]["active"] is False
+
+
+def test_resolved_whole_home_primary_prestart_protects_current_slot():
+    module, SimulationConfig, Snapshot, TariffSettings, rolling = _load_module()
+    snapshot = _snapshot(Snapshot, charging=False, confirmed=False)
+    now = datetime(2026, 12, 18, 6, 38, tzinfo=LONDON)
+    end = now.replace(minute=0, hour=7)
+    snapshot.off_peak = True
+    snapshot.cheap_period_confirmed = True
+    snapshot.offpeak_end = end
+    snapshot.intelligent_slot_confirmation = "qualified_primary_whole_home_cheap"
+    snapshot.intelligent_slot_evidence.update(
+        whole_home_extra_slot=True,
+        whole_home_extra_reason=snapshot.intelligent_slot_confirmation,
+        whole_home_extra_source="octopus_intelligent_tariff",
+        whole_home_extra_prestart=True,
+        whole_home_extra_ev_measured=False,
+        whole_home_extra_end=end.isoformat(),
+        primary_slot_state=True,
+        large_import_permitted=True,
+    )
+
+    def confirmed(at=now):
+        return module._confirmed_intelligent_dispatch(
+            snapshot, now=at, tariff=TariffSettings()
+        )
+
+    assert confirmed()
+    module.install_intelligent_dispatch_replan()
+    manager = types.SimpleNamespace(_alpha864_current_snapshot=snapshot)
+    active = {"label": "06:30", "valid_from": "active", "active": True}
+    future = {"label": "07:00", "valid_from": "future", "active": False}
+    plan = rolling._rolling_plan(
+        manager,
+        {"today_slots": [active, future]},
+        now=now,
+        config=SimulationConfig(),
+        tariff=TariffSettings(),
+    )
+    assert manager._test_seen_slots == [future]
+    assert plan["intelligent_dispatch_slot_excluded_from_export_plan"] is True
+    assert not confirmed(end)
+    snapshot.tariff_stale_fields = ("offpeak_end",)
+    assert not confirmed()
+    snapshot.tariff_stale_fields = ()
+    snapshot.saving_session_active = True
+    assert not confirmed()
+    snapshot.saving_session_active = False
+    snapshot.intelligent_slot_evidence["primary_slot_state"] = False
+    assert not confirmed()
+
+    snapshot.intelligent_slot_confirmation = "qualified_sampled_whole_home_cheap"
+    snapshot.intelligent_slot_evidence.update(
+        whole_home_extra_reason=snapshot.intelligent_slot_confirmation,
+        whole_home_extra_source="kems_ohme_plan_fallback",
+        primary_slot_state=None,
+        whole_home_extra_ev_measured=True,
+    )
+    assert not confirmed()
+    snapshot.ev_charging = True
+    assert confirmed()
+    snapshot.intelligent_slot_evidence["whole_home_extra_end"] = "invalid"
+    assert not confirmed()

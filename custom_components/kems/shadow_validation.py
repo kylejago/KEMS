@@ -15,6 +15,7 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 from .kems_core import ControlConfig, ControlState, SimulationState, Snapshot
 from .kems_core.shadow_validation import (
+    cheap_outcome_safety,
     shadow_plan_vs_outcome,
     shadow_recorder_status,
     validate_shadow_command,
@@ -118,8 +119,10 @@ class ShadowValidationRecorder:
         """Validate and retain one coordinator-scan shadow decision."""
         safety = validate_shadow_command(control, config)
         tracking = shadow_plan_vs_outcome(control, simulation)
+        outcome_safety = cheap_outcome_safety(control, simulation, snapshot, config)
+        tracking["cheap_outcome_safety"] = outcome_safety
         self._update_half_hour(now, control, safety, tracking, agile_state)
-        self._record_decision(now, control, safety, tracking, agile_state)
+        self._record_decision(now, control, safety, tracking, agile_state, snapshot)
 
         ready = bool(
             safety.get("passed")
@@ -151,6 +154,7 @@ class ShadowValidationRecorder:
             "operating_mode": control.operating_mode,
             "command_safety": safety,
             "tracking": tracking,
+            "cheap_outcome_safety": outcome_safety,
             "operating_reason": control.operating_reason,
             "desired_work_mode": control.desired_work_mode,
             "next_action": control.next_action,
@@ -232,6 +236,8 @@ class ShadowValidationRecorder:
                 "outcome_sums": {name: 0.0 for name in _TRACKED_FIELDS},
                 "outcome_counts": {name: 0 for name in _TRACKED_FIELDS},
                 "safety_passed_all": True,
+                "cheap_model_status_counts": {},
+                "cheap_physical_status_counts": {},
                 "reasons": [],
                 "agile_actions": [],
             }
@@ -252,6 +258,12 @@ class ShadowValidationRecorder:
         active["safety_passed_all"] = bool(
             active["safety_passed_all"] and safety.get("passed")
         )
+        outcome_safety = tracking.get("cheap_outcome_safety", {})
+        for source in ("model", "physical"):
+            status = outcome_safety.get(f"{source}_status")
+            if status and status != "not_applicable":
+                counts = active.setdefault(f"cheap_{source}_status_counts", {})
+                counts[status] = counts.get(status, 0) + 1
         reason = str(control.operating_reason)
         if reason not in active["reasons"]:
             active["reasons"].append(reason)
@@ -303,6 +315,11 @@ class ShadowValidationRecorder:
             "difference": difference,
             "tracking_score_percent": score,
             "safety_passed_all": bool(active.get("safety_passed_all")),
+            "safety_scope": "desired_command_envelope_only",
+            "cheap_model_status_counts": active.get("cheap_model_status_counts", {}),
+            "cheap_physical_status_counts": active.get(
+                "cheap_physical_status_counts", {}
+            ),
             "operating_reasons": list(active.get("reasons", [])),
             "agile_actions": list(active.get("agile_actions", [])),
         }
@@ -314,14 +331,30 @@ class ShadowValidationRecorder:
         safety: dict[str, Any],
         tracking: dict[str, Any],
         agile_state: dict[str, Any],
+        snapshot: Snapshot | None = None,
     ) -> None:
-        """Retain command changes rather than writing a duplicate every scan."""
+        """Retain command changes and outcome classification transitions."""
         target = tracking.get("target", {})
+        outcome_safety = tracking.get("cheap_outcome_safety", {})
+        guard_reason = next(
+            (
+                reason
+                for reason in (
+                    "ev_exceeds_reported_house_load",
+                    "contradictory_ev_state",
+                )
+                if reason in control.next_action
+            ),
+            None,
+        )
         signature = (
             control.operating_reason,
             control.desired_work_mode,
             *(target.get(name) for name in _TRACKED_FIELDS),
             agile_state.get("current_action"),
+            outcome_safety.get("model_status"),
+            outcome_safety.get("physical_status"),
+            guard_reason,
         )
         if signature == self._last_signature:
             return
@@ -334,6 +367,24 @@ class ShadowValidationRecorder:
                 "target": dict(target),
                 "tracking_score_percent": tracking.get("tracking_score_percent"),
                 "safety_passed": bool(safety.get("passed")),
+                "safety_scope": "desired_command_envelope_only",
+                "cheap_outcome_safety": dict(outcome_safety),
+                "charge_guard_evidence": (
+                    {
+                        "ev_connected": snapshot.ev_connected,
+                        "ev_charging": snapshot.ev_charging,
+                        "ev_power_kw": snapshot.ev_power_kw,
+                        "ev_power_age_seconds": snapshot.ev_power_age_seconds,
+                        "ev_load_in_house_load": snapshot.ev_load_in_house_load,
+                        "house_load_kw": snapshot.house_load_kw,
+                        "grid_import_kw": snapshot.grid_import_kw,
+                        "battery_power_kw": snapshot.battery_power_kw,
+                        "source_age_seconds": dict(snapshot.source_age_seconds),
+                        "stale_fields": list(snapshot.stale_fields),
+                    }
+                    if snapshot is not None and guard_reason is not None
+                    else None
+                ),
                 "agile_action": agile_state.get("current_action"),
                 "next_action": control.next_action,
             }

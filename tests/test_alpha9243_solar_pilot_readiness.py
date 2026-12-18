@@ -256,3 +256,19 @@ def test_pilot_reuses_matching_native_soc_without_promoting_mode_authority():
     )
     assert "physical_soc_not_fresh_for_pilot" in result["missing_evidence"]
     assert not result["non_mode_prerequisites_observed"]
+
+
+def test_off_grid_recovery_veto_prevents_solar_pilot_readiness():
+    snapshot = _snapshot()
+    snapshot.physical_grid_transfer = {
+        "status": "grid_recovery_hold",
+        "blocks_grid_dispatch": True,
+    }
+    result = pilot.assess_solar_pilot_readiness(
+        solar_shadow=_candidate(),
+        snapshot=snapshot,
+        work_mode_observation=_readback(),
+        baseline_restoration_proven=True,
+    )
+    assert "physical_grid_transfer_or_recovery_hold" in result["missing_evidence"]
+    assert not result["supervised_pilot_prerequisites_observed"]
