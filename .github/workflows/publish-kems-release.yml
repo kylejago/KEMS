@@ -39,6 +39,7 @@ jobs:
           # Never rely on a previously green PR head or an unrelated main run.
           for workflow in validate.yml hacs.yml hassfest.yml; do
             verified=false
+            failed_checks=0
             for attempt in $(seq 1 120); do
               runs="$(gh run list --repo "$GITHUB_REPOSITORY" \
                 --workflow "$workflow" --commit "$GITHUB_SHA" --event push \
@@ -72,6 +73,12 @@ jobs:
                   break
                   ;;
                 failure)
+                  # Allow the checkout recovery workflow to schedule its single retry.
+                  failed_checks=$((failed_checks + 1))
+                  if [[ "$failed_checks" -le 6 ]]; then
+                    sleep 20
+                    continue
+                  fi
                   echo "$workflow failed on $GITHUB_SHA; no KEMS release will be created." >&2
                   exit 1
                   ;;
@@ -177,3 +184,18 @@ jobs:
             kems-bundle.json \
             kems-bundle.json.sha256 \
             --clobber
+
+      - name: Verify published tag and both downloaded assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$VERSION" > "$dir/release.json"
+          gh release download "$VERSION" --dir "$dir" --pattern 'kems-bundle.json*'
+          cmp kems-bundle.json "$dir/kems-bundle.json"
+          cmp kems-bundle.json.sha256 "$dir/kems-bundle.json.sha256"
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)"
+          python scripts/kems_dev.py verify "$dir" "$GITHUB_SHA" "$tag_sha" | tee -a "$GITHUB_STEP_SUMMARY"

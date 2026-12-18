@@ -39,6 +39,7 @@ from .kems_core.diagnostic_evidence import (
     recent_household_import_review,
     reward_settlement_evidence,
 )
+from .kems_core.diagnostic_summary import summary
 from .kems_core.historical_scope import commissioning_history_scope
 from .kems_core.history_gap_provenance import history_gap_provenance
 from .kems_core.meter_gap_anchor_evidence import meter_gap_anchor_evidence
@@ -297,7 +298,7 @@ async def async_get_config_entry_diagnostics(
         reward_audit=data.roi.reward_audit,
     )
 
-    return {
+    report = {
         "integration": {
             "entry_id": entry.entry_id,
             "title": entry.title,
@@ -615,3 +616,4 @@ async def async_get_config_entry_diagnostics(
             else None
         ),
     }
+    return {"compact_summary": summary(report), **report}
