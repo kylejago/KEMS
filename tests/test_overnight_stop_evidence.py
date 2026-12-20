@@ -1,0 +1,60 @@
+"""Exercise the HA-independent trace projection with current and legacy rows."""
+
+import ast
+from collections import Counter, defaultdict
+from datetime import UTC, datetime
+from math import isfinite
+from pathlib import Path
+
+from kems_core.diagnostic_summary import summary
+
+
+def test_overnight_stops_distinguish_full_hold_and_measured_delivery():
+    path = Path(__file__).parents[1] / "custom_components/kems/ev_charge_trace.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = {
+        "_cheap_trace_scope",
+        "_finite_number",
+        "_ev_connection_scope",
+        "_charge_stop",
+        "_overnight_charge_summary",
+    }
+    tree.body = [
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names
+    ]
+    scope = {
+        "Counter": Counter,
+        "defaultdict": defaultdict,
+        "datetime": datetime,
+        "UTC": UTC,
+        "isfinite": isfinite,
+    }
+    exec(compile(tree, str(path), "exec"), scope)
+    rows = []
+    for i in range(7):
+        rows.append(
+            {
+                "off_peak": True,
+                "cheap_period_confirmed": True,
+                "timestamp": f"2026-12-20T03:0{i}:00+00:00",
+                "ev_cheap_charge_cap_audit": {
+                    "control_next_action": (
+                        "physical_battery_full" if i == 0 else "meter discrepancy"
+                    ),
+                    "desired_battery_charge_power_kw": 0.0,
+                    "fresh_observed_battery_charge_kw": 4.7,
+                },
+            }
+        )
+    rows[-1].update(house_load_kw=7.0, source_age_seconds={"house_load_kw": 5})
+    result = scope["_overnight_charge_summary"](rows)
+    stops = result["half_hours"][0]["recent_other_zero_targets"]
+    assert len(stops) == 5
+    assert stops[0]["house_load_kw"] is None
+    assert stops[-1]["house_load_kw"] == 7.0
+    assert stops[-1]["source_age_seconds"]["house_load_kw"] == 5
+    assert stops[-1]["fresh_observed_battery_charge_kw"] == 4.7
+    data = summary({"ev_charge_trace": {"regular_overnight_charge_summary": result}})
+    assert data["overnight.other_zero_target_samples"] == 6
+    assert data["overnight.full_hold_samples"] == 1
+    assert summary({})["overnight.full_hold_samples"] is None

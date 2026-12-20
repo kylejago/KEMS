@@ -317,12 +317,28 @@ def qualified_dynamic_ev_charge_kw(
             or not coherent_inverter
             or max(grid_age, house_age, battery[1]) > 30.0
             or power >= -0.25
-            or ev > house + EV_INCLUDED_LOAD_RETENTION_TOLERANCE_KW
         ):
             return reject(retain_reason)
         if grid > site_limit_kw + 0.001:
             reject("measured_site_overload")
             return 0.0
+        # For a larger discrepancy require independent CT demand covering
+        # the observed EV plus margin. Reserve the entire EV again AND
+        # deduct the disagreement. Never infer inclusion from this check.
+        extra_reserve = 0.0
+        if ev > house + EV_INCLUDED_LOAD_RETENTION_TOLERANCE_KW:
+            ct_demand = grid + power
+            if (
+                max(grid_age, house_age, battery[1], ev_age) > 15.0
+                or ct_demand < ev + 0.05
+                or ct_demand - house > EV_CHEAP_GRID_IMPORT_RESERVE_KW
+                or getattr(snapshot, "grid_export_kw", None) != 0.0
+                or "grid_export_kw" in stale
+                or verified_reward_hour
+            ):
+                return reject(retain_reason)
+            extra_reserve = ct_demand - house
+            retain_reason += "_ct_corroborated"
         # Never assume the EV is included in house or current CT. If the
         # caller already added it, conservatively replace that term by the
         # maximum. Keep the independent CT + full ramp bound as well.
@@ -342,6 +358,7 @@ def qualified_dynamic_ev_charge_kw(
             max(
                 site_limit_kw
                 - max(load_bound, ct_bound)
+                - extra_reserve
                 - max(reserve_kw, EV_CHEAP_GRID_IMPORT_RESERVE_KW),
                 0.0,
             ),

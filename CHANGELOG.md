@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.327
+
+- Retain a bounded portion of measured battery charging where fresh CT demand supports the EV draw. Reserve a full additional EV ramp plus the discrepancy and preserve the import ceiling, hold and discharge protections.
+- Separate battery-full holds from other overnight zero targets. Keep recent meter readings, source ages and sampled delivery in each retained half-hour.
+
 ## 0.9.0-alpha9.326
 
 - Add a compact diagnostic projection, offline comparisons, focused test groups and a persistent development handover. Preserve full diagnostics and all existing control protections.

@@ -1,10 +1,11 @@
 # Development handover
 
-Baseline: alpha9.325, reported published 18 December 2026. Installation not yet verified. Development scope: alpha9.326 (development efficiency).
+Baseline alpha9.326 published 18 December 2026 and confirmed running in the
+20 December diagnostic. Development scope is alpha9.327.
 
 ## Backlog
 
-- P0: Verify 325 installation and overnight physical control evidence.
+- P0: Verify 327 installation and review retained overnight zero targets alongside measured delivery.
 - P2: Qualify EV-separated household forecasting and solar routing with independent evidence before granting control authority.
 - P2: Reconcile supplier rewards only with verified settlement evidence.
 
@@ -14,7 +15,12 @@ Record branch, PR, exact tested SHA, full validation results, merged SHA, releas
 
 ## Current status
 
-The 326 implementation is on alpha9326-development-efficiency. Use GitHub for
+Branch alpha9327-overnight-continuity adds a CT-corroborated retention path
+for existing charging only. Full EV ramp and discrepancy are both reserved.
+The previous night had four zero targets before full, without retained raw
+meter evidence for those decisions. Check recent_other_zero_targets and
+full_hold_samples after the next overnight cycle. Verify publication and
+installation separately. Use GitHub for
 live evidence. The source version alone cannot confirm release or installation.
 
 ## Quick review from the repository root
