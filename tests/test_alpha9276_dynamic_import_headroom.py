@@ -931,3 +931,39 @@ def test_included_meter_mismatch_can_retain_only_coherent_existing_charge():
     assert _ceiling(sample, requested_kw=1.0, **params) == 1.0
     assert _ceiling(sample, max_charge_kw=1.0, **params) == 1.0
     assert _ceiling(sample) is None
+
+
+def test_ct_supported_retention_reserves_full_ramp_and_meter_difference():
+    sample = _snapshot(
+        off_peak=True,
+        ev_load_in_house_load=True,
+        house_load_kw=7.2,
+        grid_import_kw=12.8,
+        grid_export_kw=0.0,
+        battery_power_kw=-5.0,
+    )
+    reason = {}
+    params = {"regular_overnight": True, "reason_out": reason}
+    # 18.4 - (7.8 + 7.6) - 0.75 - 0.6
+    assert _ceiling(sample, **params) == pytest.approx(1.65)
+    assert "ct_corroborated" in reason["reason"]
+    state = regular_overnight_grid_supply(sample, _regular_plan(), _approved_config())
+    assert state.desired_charge_power_kw == pytest.approx(1.65)
+    assert state.desired_min_soc_percent == 100
+    assert not state.desired_grid_export_allowed
+    for changed in (
+        {"grid_import_kw": 12.6},
+        {"grid_import_kw": 13.1},
+        {"grid_export_kw": 0.1},
+        {"grid_export_kw": None},
+        {"ev_power_age_seconds": 16.0},
+        {"ev_charging": False},
+        {"ev_connected": False},
+        {"stale_fields": ("battery_power_kw",)},
+        {"battery_power_kw": 0.0},
+        {"off_peak": False},
+    ):
+        assert _ceiling(replace(sample, **changed), **params) is None
+    assert _ceiling(sample, requested_kw=0.5, **params) == 0.5
+    light = replace(sample, grid_import_kw=8.2, battery_power_kw=-0.4)
+    assert _ceiling(light, **params) == pytest.approx(0.4)

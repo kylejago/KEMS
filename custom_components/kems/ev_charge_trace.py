@@ -677,6 +677,38 @@ def _ev_connection_scope(row):
     return "unknown_or_conflicting"
 
 
+def _charge_stop(row, audit, reason):
+    """Preserve decision-time observations without claiming a physical stop."""
+    fields = (
+        "timestamp",
+        "ev_connected",
+        "ev_charging",
+        "ev_power_kw",
+        "ev_power_age_seconds",
+        "ev_load_in_house_load",
+        "house_load_kw",
+        "grid_import_kw",
+        "grid_export_kw",
+        "battery_power_kw",
+        "battery_soc",
+        "stale_fields",
+    )
+    ages = row.get("source_age_seconds")
+    return {
+        **{key: row.get(key) for key in fields},
+        "reason": reason,
+        "source_age_seconds": {
+            key: ages.get(key) if isinstance(ages, dict) else None
+            for key in ("grid_import_kw", "house_load_kw", "battery_power_kw")
+        },
+        "fresh_observed_battery_charge_kw": audit.get(
+            "fresh_observed_battery_charge_kw"
+        ),
+        "site_import_limit_kw": audit.get("site_import_limit_kw"),
+        "site_import_headroom_kw": audit.get("site_import_headroom_kw"),
+    }
+
+
 def _overnight_charge_summary(records):
     """Bounded sampled target/delivery evidence, not integrated energy."""
     slots = defaultdict(list)
@@ -708,6 +740,8 @@ def _overnight_charge_summary(records):
         socs = []
         soc_sample_times = []
         reasons = Counter()
+        exceptions = []
+        full = 0
         for row in rows:
             audit = row.get("ev_cheap_charge_cap_audit") or {}
             if not isinstance(audit, dict):
@@ -721,6 +755,11 @@ def _overnight_charge_summary(records):
                         "control_blocked_reason"
                     )
                     reasons[str(reason or "not_recorded")] += 1
+                    if target <= 0.001:
+                        if "physical_battery_full" in str(reason):
+                            full += 1
+                        else:
+                            exceptions.append(_charge_stop(row, audit, reason))
             if _finite_number(delivered):
                 observed.append(delivered)
             if _finite_number(row.get("battery_soc")):
@@ -748,6 +787,9 @@ def _overnight_charge_summary(records):
                 "target_samples": len(targets),
                 "zero_target_samples": sum(v <= 0.001 for v in targets),
                 "reduced_target_action_counts": dict(reasons),
+                "full_hold_samples": full,
+                "other_zero_target_samples": len(exceptions),
+                "recent_other_zero_targets": exceptions[-5:],
                 "mean_target_kw": (
                     round(sum(targets) / len(targets), 3) if targets else None
                 ),
@@ -1307,6 +1349,10 @@ class EVChargeTraceRecorder:
                         "ev_power_age_seconds",
                         "ev_load_in_house_load",
                         "battery_soc",
+                        "house_load_kw",
+                        "grid_export_kw",
+                        "source_age_seconds",
+                        "stale_fields",
                         "grid_import_kw",
                         "solar_power_kw",
                         "battery_power_kw",

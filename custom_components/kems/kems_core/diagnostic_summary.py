@@ -50,6 +50,17 @@ def summary(document):
         result[key + "_count"] = count
     recovery = _section(data.get("roi_reward_audit")).get("completed_event_recovery")
     result["unresolved_rewards"] = _value(_section(recovery).get("unresolved_count"))
+    trace = _section(data.get("ev_charge_trace"))
+    overnight = _section(trace.get("regular_overnight_charge_summary"))
+    slots = overnight.get("half_hours")
+    for key in ("other_zero_target_samples", "full_hold_samples"):
+        counts = (
+            [_section(slot).get(key) for slot in slots]
+            if isinstance(slots, list)
+            else []
+        )
+        valid = counts and all(type(n) is int and n >= 0 for n in counts)
+        result[f"overnight.{key}"] = sum(counts) if valid else None
     return result
 
 
