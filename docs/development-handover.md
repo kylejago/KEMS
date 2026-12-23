@@ -1,27 +1,23 @@
 # Development handover
 
-Baseline alpha9.326 published 18 December 2026 and confirmed running in the
-20 December diagnostic. Development scope is alpha9.327.
+Alpha9.327 published 20 December and confirmed running 23 December 2026.
+Alpha9.328 branch alpha9328-charge-evidence changes overnight retention
+and diagnostic coverage. Verify the published assets and running version
+independently. Check the next concurrent EV night for measured delivery
+at zero targets. An unplugged night cannot qualify EV behaviour.
 
 ## Backlog
 
-- P0: Verify 327 installation and review retained overnight zero targets alongside measured delivery.
-- P2: Qualify EV-separated household forecasting and solar routing with independent evidence before granting control authority.
-- P2: Reconcile supplier rewards only with verified settlement evidence.
+- Check import review coverage before interpreting zero sustained import.
+- Compare Agile budget and stage time, primary slot state and qualification,
+  independent non-EV and solar holdouts and solar shadow continuity.
+- Keep provisional rewards separate until supplier evidence arrives.
+- Preserve existing authority for dispatch, tariffs and settlement.
 
 ## Release checklist
 
-Record branch, PR, exact tested SHA, full validation results, merged SHA, release tag, bundle checksum and installation evidence. Distinguish pending, failed and verified stages. Update this file when work stops or changes scope.
-
-## Current status
-
-Branch alpha9327-overnight-continuity adds a CT-corroborated retention path
-for existing charging only. Full EV ramp and discrepancy are both reserved.
-The previous night had four zero targets before full, without retained raw
-meter evidence for those decisions. Check recent_other_zero_targets and
-full_hold_samples after the next overnight cycle. Verify publication and
-installation separately. Use GitHub for
-live evidence. The source version alone cannot confirm release or installation.
+Record PR, tested SHA, checks, merged SHA, release verification and HA
+installation evidence separately. Use GitHub for current workflow results.
 
 ## Quick review from the repository root
 

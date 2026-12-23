@@ -742,6 +742,7 @@ def _overnight_charge_summary(records):
         reasons = Counter()
         exceptions = []
         full = 0
+        zero_delivery = Counter()
         for row in rows:
             audit = row.get("ev_cheap_charge_cap_audit") or {}
             if not isinstance(audit, dict):
@@ -760,6 +761,12 @@ def _overnight_charge_summary(records):
                             full += 1
                         else:
                             exceptions.append(_charge_stop(row, audit, reason))
+                            if not _finite_number(delivered) or delivered < 0:
+                                zero_delivery["unknown"] += 1
+                            elif delivered > 0.001:
+                                zero_delivery["charging"] += 1
+                            else:
+                                zero_delivery["idle"] += 1
             if _finite_number(delivered):
                 observed.append(delivered)
             if _finite_number(row.get("battery_soc")):
@@ -789,6 +796,9 @@ def _overnight_charge_summary(records):
                 "reduced_target_action_counts": dict(reasons),
                 "full_hold_samples": full,
                 "other_zero_target_samples": len(exceptions),
+                "zero_while_charging_samples": zero_delivery["charging"],
+                "zero_without_charge_samples": zero_delivery["idle"],
+                "zero_delivery_unknown_samples": zero_delivery["unknown"],
                 "recent_other_zero_targets": exceptions[-5:],
                 "mean_target_kw": (
                     round(sum(targets) / len(targets), 3) if targets else None
