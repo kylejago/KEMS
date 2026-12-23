@@ -967,3 +967,38 @@ def test_ct_supported_retention_reserves_full_ramp_and_meter_difference():
     assert _ceiling(sample, requested_kw=0.5, **params) == 0.5
     light = replace(sample, grid_import_kw=8.2, battery_power_kw=-0.4)
     assert _ceiling(light, **params) == pytest.approx(0.4)
+
+
+def test_corroborated_excursion_retains_only_existing_overnight_charge():
+    sample = _snapshot(
+        off_peak=True,
+        cheap_period_confirmed=True,
+        ev_power_kw=7.484,
+        ev_power_age_seconds=8.9,
+        ev_load_in_house_load=True,
+        house_load_kw=7.852,
+        battery_power_kw=-2.088,
+        grid_import_kw=10.023,
+        grid_export_kw=0.0,
+    )
+
+    def limit(row, **kwargs):
+        return _ceiling(row, maximum_ev_kw=7.4, regular_overnight=True, **kwargs)
+
+    assert limit(sample) == pytest.approx(2.088)
+    assert limit(sample, requested_kw=1.0) == 1.0
+    assert limit(sample, non_charge_demand_kw=17.0) == pytest.approx(0.65)
+    assert _ceiling(sample, maximum_ev_kw=7.4) is None
+    assert limit(sample, verified_reward_hour=True) is None
+    for bad in (
+        replace(sample, ev_power_kw=7.491),
+        replace(sample, grid_import_kw=9.0),
+        replace(sample, house_load_kw=7.1),
+        replace(sample, battery_power_kw=0.0),
+        replace(sample, ev_power_age_seconds=16.0),
+        replace(sample, ev_charging=False),
+        replace(sample, grid_export_kw=0.1),
+        replace(sample, stale_fields=("ev_status",)),
+        replace(sample, cheap_period_confirmed=False),
+    ):
+        assert limit(bad) is None

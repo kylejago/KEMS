@@ -1,3 +1,8 @@
+## 0.9.0-alpha9.328
+
+- Keep existing overnight battery charging through a narrow EV reading excursion only with fresh, aligned house and grid corroboration. Preserve the site ceiling, reserve and discharge guards.
+- Split non-full zero targets by measured delivery. Add compact import coverage, Agile budget, Intelligent source, forecast, solar, reward and scan timing evidence. No tariff, settlement or export authority changes.
+
 ## 0.9.0-alpha9.327
 
 - Retain a bounded portion of measured battery charging where fresh CT demand supports the EV draw. Reserve a full additional EV ramp plus the discrepancy and preserve the import ceiling, hold and discharge protections.

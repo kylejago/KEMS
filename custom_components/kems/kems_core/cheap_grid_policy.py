@@ -16,6 +16,7 @@ EV_CHEAP_BATTERY_CHARGE_CAP_KW = 5.0
 EV_CHEAP_GRID_IMPORT_RESERVE_KW = 0.75
 # Bounded observation deviation, not a new charger setting or circuit rating.
 EV_NOMINAL_POWER_OBSERVATION_TOLERANCE_KW = 0.075
+EV_CORROBORATED_RETENTION_TOLERANCE_KW = 0.090
 LEGACY_SITE_IMPORT_CEILING_KW = 14.5
 # Only a small included-meter mismatch can use the bounded retention path.
 EV_INCLUDED_LOAD_RETENTION_TOLERANCE_KW = 0.35
@@ -278,11 +279,33 @@ def qualified_dynamic_ev_charge_kw(
         return reject("stale_or_unverified_power")
     regular_whole_bus = regular_overnight and confirmed_whole_home_tariff(snapshot)
     nominal_deviation = ev > maximum_ev_kw
-    if nominal_deviation and not (
-        regular_whole_bus
-        and connected is True
-        and charging is True
-        and ev <= maximum_ev_kw + EV_NOMINAL_POWER_OBSERVATION_TOLERANCE_KW
+    # An excursion beyond the usual observation band can only retain
+    # existing delivery when both independent meters cover the entire EV.
+    retention_only = ev > maximum_ev_kw + EV_NOMINAL_POWER_OBSERVATION_TOLERANCE_KW
+    if retention_only:
+        signed_power = battery[0] if positive_is_discharge else -battery[0]
+        ct_demand = grid + signed_power
+        ages = (grid_age, house_age, battery[1], ev_age)
+        if (
+            not regular_whole_bus
+            or verified_reward_hour
+            or getattr(snapshot, "intelligent_slot", False)
+            or connected is not True
+            or charging is not True
+            or membership is not True
+            or ev > maximum_ev_kw + EV_CORROBORATED_RETENTION_TOLERANCE_KW
+            or stale & {"ev_status", "grid_export_kw"}
+            or getattr(snapshot, "grid_export_kw", None) != 0.0
+            or max(ages) > 15.0
+            or max(ages) - min(ages) > 5.0
+            or signed_power >= -0.25
+            or min(ct_demand, house) < ev + 0.05
+            or abs(ct_demand - house) > 0.35
+        ):
+            return reject("ev_above_declared_maximum")
+        max_charge_kw = min(max_charge_kw, -signed_power)
+    elif nominal_deviation and not (
+        regular_whole_bus and connected is True and charging is True
     ):
         return reject("ev_above_declared_maximum")
     # Account for the entire observed draw; never clamp it to the nominal
@@ -485,6 +508,8 @@ def qualified_dynamic_ev_charge_kw(
             reason_out["reason"] += "_active_ev_full_ramp_reserved"
         if separated_load_bound:
             reason_out["reason"] += "_independent_load_bound"
+        if retention_only:
+            reason_out["reason"] += "_corroborated_existing_charge_only"
         if nominal_deviation:
             reason_out["reason"] += "_measured_ev_nominal_deviation"
     return ceiling

@@ -53,7 +53,36 @@ def summary(document):
     trace = _section(data.get("ev_charge_trace"))
     overnight = _section(trace.get("regular_overnight_charge_summary"))
     slots = overnight.get("half_hours")
-    for key in ("other_zero_target_samples", "full_hold_samples"):
+    # Project only existing results. Never run the planner or load history.
+    metrics = {
+        "whole_home_cheap_slot_detection.primary": "state age_seconds",
+        "whole_home_cheap_slot_detection": "operationally_qualified",
+        "agile_budget_reconciliation": "plan_above_physical_budget_kwh",
+        "recent_household_import_review": (
+            "eligible_bracketed_seconds both_endpoints_import_at_least_500w_seconds"
+        ),
+        "solar_routing_shadow_continuity": "ha_state_matches_cached_status",
+        "roi_reward_audit": "supplier_settled_pence unsettled_total_pence",
+        "coordinator_performance": "scan_elapsed_seconds scan_thread_cpu_seconds",
+        "coordinator_performance.stage_seconds": "agile_rolling_price_optimisation",
+    }
+    for group in ("solar", "house", "house_non_ev"):
+        metrics[f"forecast_validation.qualified_holdout.{group}"] = (
+            "qualified_days baseline_mae_kwh corrected_mae_kwh"
+        )
+    for path, keys in metrics.items():
+        source = data
+        for part in path.split("."):
+            source = _section(source.get(part))
+        for key in keys.split():
+            result[f"{path}.{key}"] = _value(source.get(key))
+    for key in (
+        "other_zero_target_samples",
+        "full_hold_samples",
+        "zero_while_charging_samples",
+        "zero_without_charge_samples",
+        "zero_delivery_unknown_samples",
+    ):
         counts = (
             [_section(slot).get(key) for slot in slots]
             if isinstance(slots, list)

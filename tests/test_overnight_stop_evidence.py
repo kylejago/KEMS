@@ -47,6 +47,8 @@ def test_overnight_stops_distinguish_full_hold_and_measured_delivery():
             }
         )
     rows[-1].update(house_load_kw=7.0, source_age_seconds={"house_load_kw": 5})
+    rows[1]["ev_cheap_charge_cap_audit"]["fresh_observed_battery_charge_kw"] = None
+    rows[2]["ev_cheap_charge_cap_audit"]["fresh_observed_battery_charge_kw"] = 0.0
     result = scope["_overnight_charge_summary"](rows)
     stops = result["half_hours"][0]["recent_other_zero_targets"]
     assert len(stops) == 5
@@ -58,3 +60,21 @@ def test_overnight_stops_distinguish_full_hold_and_measured_delivery():
     assert data["overnight.other_zero_target_samples"] == 6
     assert data["overnight.full_hold_samples"] == 1
     assert summary({})["overnight.full_hold_samples"] is None
+    assert data["overnight.zero_while_charging_samples"] == 4
+    assert data["overnight.zero_without_charge_samples"] == 1
+    assert data["overnight.zero_delivery_unknown_samples"] == 1
+
+
+def test_review_preserves_off_and_missing_evidence():
+    result = summary(
+        {
+            "whole_home_cheap_slot_detection": {"primary": {"state": False}},
+            "roi_reward_audit": {"supplier_settled_pence": 521},
+            "recent_household_import_review": {"eligible_bracketed_seconds": 0},
+        }
+    )
+    assert result["whole_home_cheap_slot_detection.primary.state"] is False
+    assert result["roi_reward_audit.supplier_settled_pence"] == 521
+    assert result["roi_reward_audit.unsettled_total_pence"] is None
+    assert result["recent_household_import_review.eligible_bracketed_seconds"] == 0
+    assert result["overnight.zero_delivery_unknown_samples"] is None
