@@ -972,7 +972,6 @@ def test_ct_supported_retention_reserves_full_ramp_and_meter_difference():
 def test_corroborated_excursion_retains_only_existing_overnight_charge():
     sample = _snapshot(
         off_peak=True,
-        cheap_period_confirmed=True,
         ev_power_kw=7.484,
         ev_power_age_seconds=8.9,
         ev_load_in_house_load=True,
@@ -999,6 +998,6 @@ def test_corroborated_excursion_retains_only_existing_overnight_charge():
         replace(sample, ev_charging=False),
         replace(sample, grid_export_kw=0.1),
         replace(sample, stale_fields=("ev_status",)),
-        replace(sample, cheap_period_confirmed=False),
+        replace(sample, off_peak=False),
     ):
         assert limit(bad) is None
