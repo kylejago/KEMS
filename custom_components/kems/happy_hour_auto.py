@@ -8,7 +8,7 @@ entities, settings, services or coordinator state are modified.
 
 The upstream Home Assistant payload does not retain the GraphQL ``eventType``.
 KEMS therefore applies a deliberately conservative classification: only
-code-less, weekend, one/two-hour Power Up windows are eligible. Two consecutive
+code-less weekend windows or individual Christmas 2026 rewards are eligible. Two consecutive
 one-hour rewards are merged. Ambiguous non-contiguous candidates fail safe to
 the existing manual Happy Hour input.
 """
@@ -23,6 +23,8 @@ from zoneinfo import ZoneInfo
 
 from .happy_hour import (
     HAPPY_HOUR_FAIR_USE_KWH_PER_REWARD,
+    CHRISTMAS_2026,
+    christmas_reward_hour,
     manual_happy_hour_event,
 )
 
@@ -72,18 +74,28 @@ def _event_dict(
 ) -> dict[str, Any] | None:
     """Normalise one public-event dict or coordinator object."""
     if isinstance(value, Mapping):
+        kind = value.get("event_type") or value.get("eventType") or value.get("type")
         event_id = value.get("id")
         code = value.get("code")
         start = _dt(value.get("start"))
         end = _dt(value.get("end"))
         duration_value = value.get("duration_in_minutes")
     else:
+        kind = (
+            getattr(value, "event_type", None)
+            or getattr(value, "eventType", None)
+            or getattr(value, "type", None)
+        )
         event_id = getattr(value, "id", None)
         code = getattr(value, "code", None)
         start = _dt(getattr(value, "start", None))
         end = _dt(getattr(value, "end", None))
         duration_value = getattr(value, "duration_in_minutes", None)
     if start is None or end is None or end <= start:
+        return None
+    if start.astimezone(_LONDON).date() == CHRISTMAS_2026 and not christmas_reward_hour(
+        start, end, kind
+    ):
         return None
     try:
         duration_minutes = float(duration_value)
@@ -191,6 +203,11 @@ def _eligible(event: dict[str, Any], now: datetime) -> bool:
     if event.get("code"):
         return False
     local_start = start.astimezone(_LONDON)
+    if local_start.date() == CHRISTMAS_2026:
+        return (
+            christmas_reward_hour(start, end, None)
+            and event.get("duration_minutes") == 60
+        )
     if local_start.weekday() < 5:
         return False
     duration = float(event.get("duration_minutes") or 0.0)
@@ -212,7 +229,11 @@ def _merge_consecutive(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         combined_minutes = (
             event["end"] - groups[-1][0]["start"]
         ).total_seconds() / 60.0
-        if gap <= _CONTIGUOUS_TOLERANCE_SECONDS and combined_minutes <= 125.0:
+        if (
+            gap <= _CONTIGUOUS_TOLERANCE_SECONDS
+            and combined_minutes <= 125.0
+            and prior["start"].date() == event["start"].date()
+        ):
             groups[-1].append(event)
         else:
             groups.append([event])
@@ -248,6 +269,10 @@ def _select_candidate(
     if len(upcoming) == 1:
         return upcoming[0], "detected_upcoming"
     if len(upcoming) > 1:
+        if upcoming[0]["start"].date() == CHRISTMAS_2026 and all(
+            a["end"] <= b["start"] for a, b in zip(upcoming, upcoming[1:], strict=False)
+        ):
+            return upcoming[0], "detected_upcoming"
         return None, "ambiguous_upcoming_power_up_events"
 
     recent = [event for event in eligible if event["end"] >= now - _RECENT_GRACE]
