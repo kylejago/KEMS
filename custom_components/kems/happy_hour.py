@@ -11,8 +11,27 @@ the manual source without changing dispatch policy.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+
+CHRISTMAS_2026 = date(2026, 12, 25)
+
+
+def christmas_reward_hour(start: datetime, end: datetime, kind: Any) -> bool:
+    """Validate a single Christmas reward on the UK settlement grid."""
+    return (
+        start.date() == CHRISTMAS_2026
+        and end - start == timedelta(hours=1)
+        and start.minute in (0, 30)
+        and start.second == start.microsecond == 0
+        and end <= datetime(2026, 12, 26, tzinfo=UTC)
+        and (
+            not kind
+            or str(kind).upper()
+            in {"WEEKEND_HAPPY_HOUR", "CHRISTMAS_HAPPY_HOUR", "HAPPY_HOUR"}
+        )
+    )
+
 
 CONF_HAPPY_HOUR_ENABLED = "weekend_happy_hour_enabled"
 CONF_HAPPY_HOUR_START = "weekend_happy_hour_start"

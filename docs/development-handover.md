@@ -1,5 +1,13 @@
 # Development handover
 
+Alpha9.329 on alpha9329-christmas covers 25 December 2026 only. Check
+christmas_confirmed_hours, confirmed_booked_windows and the next physical
+headroom calculation after each block. Forecast blocks assume overnight
+recharge and average demand and PV. They grant no control authority.
+Allow two tokens per hour and require independent Octopus confirmation.
+Check version and bookings separately after a safe Home Assistant update.
+Use the PR and main workflow history for publication evidence.
+
 Alpha9.327 published 20 December and confirmed running 23 December 2026.
 Alpha9.328 branch alpha9328-charge-evidence changes overnight retention
 and diagnostic coverage. Verify the published assets and running version

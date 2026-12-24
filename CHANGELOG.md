@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.329
+
+- Allow up to four independently confirmed one-hour Christmas Day rewards on 25 December 2026. Compare split schedules using forecast battery headroom and export rates. Require two explicit tokens per new hour and keep normal weekend limits, physical preparation and per-hour accounting unchanged.
+
 ## 0.9.0-alpha9.328
 
 - Keep existing overnight battery charging through a narrow EV reading excursion only with fresh, aligned house and grid corroboration. Preserve the site ceiling, reserve and discharge guards.

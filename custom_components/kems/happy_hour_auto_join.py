@@ -14,17 +14,21 @@ the reward hour and enforces the independent 16 kWh-per-reward-hour ledgers.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
+from itertools import combinations
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_NAMESPACE
+from .happy_hour import CHRISTMAS_2026, christmas_reward_hour
 from .product_types import (
     EXPORT_TARIFF_TYPE_AGILE,
     EXPORT_TARIFF_TYPE_FIXED,
@@ -42,6 +46,22 @@ HAPPY_HOUR_REWARD_CAP_KWH_PER_HOUR = 16.0
 HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY = 2
 HAPPY_HOUR_COORDINATOR_SESSIONS_PER_REWARD = 2
 _LONDON = ZoneInfo("Europe/London")
+
+
+def _reward_limit(day: date) -> int:
+    if day == CHRISTMAS_2026:
+        return 4
+    return HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY if day.weekday() >= 5 else 0
+
+
+def _eligible_event(raw: Any, start: datetime, end: datetime) -> bool:
+    day = start.astimezone(_LONDON).date()
+    if day != CHRISTMAS_2026:
+        return bool(_reward_limit(day))
+    kind = _field(raw, "event_type") or _field(raw, "eventType") or _field(raw, "type")
+    return christmas_reward_hour(start, end, kind)
+
+
 _POWER_UP_SUFFIX = "_octoplus_power_up_events"
 _WEEKEND_HAPPY_HOURS_SUFFIX = "_octoplus_weekend_happy_hours"
 _WEEKEND_TOKEN_SUFFIX = "_octoplus_weekend_happy_hour_tokens"
@@ -186,7 +206,7 @@ def _normalise_candidate(
     duration = (end - start).total_seconds() / 60.0
     if not 55.0 <= duration <= 125.0:
         return None
-    if start.astimezone(_LONDON).weekday() < 5:
+    if not _eligible_event(raw, start, end):
         return None
     if availability.strip().lower() == "full":
         return None
@@ -364,6 +384,8 @@ def _octopus_weekend_token_balance(hass: Any) -> int | None:
 
 def _weekend_start(day: date) -> date:
     """Identify the Saturday of an Octopus weekend in local time."""
+    if day == CHRISTMAS_2026:
+        return day
     return day - timedelta(days=(day.weekday() - 5) % 7)
 
 
@@ -471,7 +493,11 @@ def discover_available_happy_hours(
         "weekend_happy_hours_raw_coordinator": coordinator_raw_count,
         "weekend_happy_hours_available": None,
         "weekend_happy_hours_legacy_estimate": legacy_hour_estimate,
-        "weekend_happy_hours_event_day_limit": HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY,
+        "weekend_happy_hours_event_day_limit": (
+            4
+            if now_utc.astimezone(_LONDON).date() + timedelta(days=1) == CHRISTMAS_2026
+            else HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY
+        ),
         "weekend_happy_hours_redeemable_event_day": None,
         "weekend_happy_hours_token_cost_per_hour": None,
         "weekend_happy_hours_balance_basis": (
@@ -512,7 +538,7 @@ def verified_octopus_joined_bookings(
             continue
         if not 55 <= (end - start).total_seconds() / 60 <= 65:
             continue
-        if start.astimezone(_LONDON).weekday() < 5:
+        if not _eligible_event(raw, start, end):
             continue
         if historical_since is None:
             if end < now - timedelta(days=7) or start > now + timedelta(days=7):
@@ -959,6 +985,7 @@ def confirmed_booking_windows(booking: Mapping[str, Any]) -> list[dict[str, Any]
         if (
             previous
             and start == previous["end"]
+            and previous["start"].date() == start.date()
             and end - previous["start"] <= timedelta(hours=2)
             and len(previous["event_codes"]) < 2
         ):
@@ -967,6 +994,139 @@ def confirmed_booking_windows(booking: Mapping[str, Any]) -> list[dict[str, Any]
         else:
             groups.append({"start": start, "end": end, "event_codes": [code]})
     return groups
+
+
+def _christmas_choices(
+    candidates, windows, tokens, config, rates, tariff, scores, data, state
+):
+    """Compare affordable schedules including fixed manual receipts. No dispatch."""
+    fixed = sorted((w["start"], w["end"]) for w in windows)
+    remaining = min(4 - sum(len(w["event_codes"]) for w in windows), tokens // 2)
+    if remaining <= 0:
+        return []
+    hour = timedelta(hours=1)
+    available = {}
+    for item in sorted(candidates, key=lambda c: c.start):
+        if (
+            item.token_cost == 2
+            and item.end - item.start == hour
+            and item.start.astimezone(_LONDON).date() == CHRISTMAS_2026
+            and not any(item.start < b and item.end > a for a, b in fixed)
+        ):
+            available.setdefault(item.start, item)
+    if not available:
+        return []
+    capacity = max(0.0, float(config.battery_capacity_kwh))
+    reserve = min(100.0, max(15.0, float(config.battery_reserve_percent)))
+    usable = capacity * (1 - reserve / 100)
+    charge = min(1.0, max(0.01, float(config.charge_efficiency)))
+    discharge = min(1.0, max(0.01, float(config.discharge_efficiency)))
+    house = max(0.0, _forecast_value(data, "expected_house_tomorrow_kwh") or 0.0) / 24
+    solar = max(0.0, _forecast_value(data, "expected_solar_tomorrow_kwh") or 0.0) / 24
+    input_kw = max(
+        0.0,
+        min(float(config.max_charge_kw), HAPPY_HOUR_REWARD_CAP_KWH_PER_HOUR - house),
+    )
+    output_kw = max(
+        0.0,
+        min(
+            7.0,
+            float(config.export_limit_kw),
+            float(config.max_discharge_kw) - max(0.0, house - solar),
+        ),
+    )
+    morning = datetime(2026, 12, 25, 5, 30, tzinfo=UTC)
+
+    @lru_cache(maxsize=625)
+    def opportunities(left, right):
+        # Count each published half-hour once. Do not assume overnight export.
+        result = []
+        while left + hour / 2 <= right:
+            if tariff == EXPORT_TARIFF_TYPE_AGILE:
+                price = weighted_rate(rates, left, left + hour / 2)
+            elif tariff == EXPORT_TARIFF_TYPE_FIXED:
+                price = float(config.export_rate_pence)
+            else:
+                price = None
+            if price and price > 0:
+                result.append(price)
+            left += hour / 2
+        return sorted(result, reverse=True)
+
+    def evaluate(group):
+        intervals = sorted(fixed + [(c.start, c.end) for c in group])
+        blocks = []
+        for start, end in intervals:
+            if blocks and blocks[-1][1] == start:
+                blocks[-1] = (blocks[-1][0], end)
+            else:
+                blocks.append((start, end))
+        # Conservative full overnight recharge forecast, never physical evidence.
+        stored = usable
+        previous = morning
+        revenue = refill = 0.0
+        plan = []
+        for start, end in blocks:
+            gap = max(0.0, (start - previous) / hour)
+            stored = min(
+                usable,
+                max(
+                    0.0,
+                    stored
+                    - gap * max(house - solar, 0.0) / discharge
+                    + gap * max(solar - house, 0.0) * charge,
+                ),
+            )
+            target = min(usable, input_kw * charge * ((end - start) / hour))
+            need = max(0.0, target - (usable - stored)) * discharge
+            exported = 0.0
+            for price in opportunities(previous, start):
+                amount = min(need, output_kw / 2)
+                exported += amount
+                revenue += amount * price
+                need -= amount
+                if need <= 0:
+                    break
+            stored = max(0.0, stored - exported / discharge)
+            added = min(target, usable - stored)
+            stored += added
+            refill += added
+            plan.append((start, end, exported, added / charge))
+            previous = max(previous, end)
+        benefit = sum(
+            scores[c.code].free_house_value_pence
+            - scores[c.code].solar_opportunity_cost_pence
+            for c in group
+            if c.code in scores
+        )
+        pairs = sum(b - a == 2 * hour for a, b in blocks)
+        return (
+            round(revenue + benefit, 6),
+            round(refill, 6),
+            pairs,
+            -len(blocks),
+        ), plan
+
+    for count in range(min(remaining, len(available)), 0, -1):
+        groups = (
+            g
+            for g in combinations(available.values(), count)
+            if len({c.code for c in g}) == count
+            and all(a.end <= b.start for a, b in zip(g, g[1:], strict=False))
+        )
+        winner = max(groups, key=lambda g: evaluate(g)[0], default=None)
+        if winner:
+            state["christmas_forecast_blocks"] = [
+                {
+                    "start": a.isoformat(),
+                    "end": b.isoformat(),
+                    "pre_export_kwh": round(out, 3),
+                    "battery_input_kwh": round(inp, 3),
+                }
+                for a, b, out, inp in evaluate(winner)[1]
+            ]
+            return [c.code for c in winner]
+    return []
 
 
 def select_reward_booking_codes(
@@ -1281,6 +1441,12 @@ class HappyHourAutoJoinController:
             for item in candidates
             if item.start.astimezone(_LONDON).date() == decision_day
         ]
+        if decision_day == CHRISTMAS_2026:
+            state["target_reward_hours"] = 4
+            state["christmas_confirmed_hours"] = sum(
+                _dt(row["start"]).date() == decision_day
+                for row in independently_confirmed_reward_hours(state)
+            )
         if not day_candidates:
             upcoming_days = sorted(
                 {item.start.astimezone(_LONDON).date() for item in candidates}
@@ -1302,6 +1468,7 @@ class HappyHourAutoJoinController:
             for item in booked
             if (_dt(item.get("start")) or now).astimezone(_LONDON).date() == pending_day
         ]
+        limit = _reward_limit(pending_day)
         weekend_start = _weekend_start(pending_day)
         weekend_booked = [
             item
@@ -1312,11 +1479,15 @@ class HappyHourAutoJoinController:
         state["target_day"] = pending_day.isoformat()
         state["booked_target_day_hours"] = len(day_booked)
         state["booked_weekend_hours"] = len(weekend_booked)
-        state["weekend_booking_limit"] = HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY
-        state["booking_limit_reached"] = (
-            len(weekend_booked) >= HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY
-        )
-        if state["booking_limit_reached"]:
+        state["weekend_booking_limit"] = limit
+        state["booking_limit_reached"] = len(weekend_booked) >= limit
+        if state["booking_limit_reached"] and not (
+            pending_day == CHRISTMAS_2026
+            and any(
+                item.get("booking_source") == "octopus_service_pending"
+                for item in weekend_booked
+            )
+        ):
             # A joined pair remains "booked"; the cap is an independent flag.
             if current_or_next is None:
                 state["status"] = "weekend_booking_limit_reached"
@@ -1349,7 +1520,7 @@ class HappyHourAutoJoinController:
             return
         # No assumed token-per-hour price. This is the per-weekend cap,
         # not the number of hours the account can definitely afford.
-        target_count = HAPPY_HOUR_MAX_REWARDS_PER_EVENT_DAY
+        target_count = limit
         state["target_reward_hours"] = target_count
         state["booking_attempts_subject_to_supplier_validation"] = True
 
@@ -1440,17 +1611,32 @@ class HappyHourAutoJoinController:
         # available too. The candidate selector excludes overlapping windows
         # regardless of whether Octopus supplied a booking event code.
         preferred = self._persisted.get("preferred_event_codes")
-        choices = select_reward_booking_codes(
-            candidates=day_candidates,
-            booked_codes=booked_codes,
-            booked_windows=day_windows,
-            scored=scored,
-            target_count=target_count,
-            preferred_codes=preferred if isinstance(preferred, list) else None,
-            token_budget=(
-                int(tokens) if discovery.get("token_cost_required") else None
-            ),
-        )
+        if pending_day == CHRISTMAS_2026:
+            state["decision_policy"] = "christmas_2026_split_forecast"
+            choices = await asyncio.to_thread(
+                _christmas_choices,
+                [item for item in day_candidates if item.code not in booked_codes],
+                day_windows,
+                int(tokens),
+                config,
+                export_rates,
+                export_type,
+                scored,
+                data,
+                state,
+            )
+        else:
+            choices = select_reward_booking_codes(
+                candidates=day_candidates,
+                booked_codes=booked_codes,
+                booked_windows=day_windows,
+                scored=scored,
+                target_count=target_count,
+                preferred_codes=preferred if isinstance(preferred, list) else None,
+                token_budget=(
+                    int(tokens) if discovery.get("token_cost_required") else None
+                ),
+            )
         if not choices:
             if not day_booked:
                 state["status"] = (
@@ -1574,6 +1760,14 @@ class HappyHourAutoJoinController:
                 self.hass, now=now
             )
             current_balance = current_evidence.get("weekend_happy_hours_tokens")
+            if (
+                pending_day == CHRISTMAS_2026
+                and verified_octopus_joined_bookings(self.hass, now=now)
+                != externally_joined
+            ):
+                state["status"] = "joined_events_changed"
+                self.state = state
+                return
             matching = [
                 item
                 for item in current_candidates
