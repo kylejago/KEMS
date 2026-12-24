@@ -47,7 +47,7 @@ def _runtime_dashboard():
     compare = module._replace_between(
         compare,
         "          - type: markdown\n            title: Live\n",
-        "      - type: markdown\n        title: Today — side by side\n",
+        "      - type: grid\n",
         _legacy_compare_live_card(),
     )
     after_alpha95 = prefix + compare
@@ -58,10 +58,10 @@ def _runtime_dashboard():
 
 def _cards(data):
     view = next(view for view in data["views"] if view.get("path") == "compare")
-    grid = next(card for card in view["cards"] if card.get("type") == "grid")
-    live = next(card for card in grid["cards"] if card.get("title") == "Live")
+    cards = [c for section in view["sections"] for c in section["cards"]]
+    live = next(card for card in cards if card.get("title") == "Live")
     comparison = next(
-        card for card in view["cards"] if card.get("title") == "Today — side by side"
+        card for card in cards if card.get("title") == "Today — side by side"
     )
     return live["content"], comparison["content"]
 
@@ -131,7 +131,7 @@ def test_final_managed_compare_matches_home_after_legacy_rewriter() -> None:
     assert "£-2.20" in rendered_table
     assert "Est. Happy Hour refund (pending)" in rendered_table
     assert "£3.74" not in rendered_table
-    assert "**Live system value vs no system:** £13.12" in rendered_table
+    assert "**Total KEMS savings** £13.12" in rendered_table
     assert "Measured property data after estimated" in final
 
 

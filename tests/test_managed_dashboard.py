@@ -44,8 +44,8 @@ def test_managed_dashboard_has_only_live_data_and_kems_products() -> None:
     content = PACKAGED.read_text(encoding="utf-8")
     assert "# Live Data" in content
     assert "# KEMS" in content
-    assert "Live Data vs KEMS" in content
-    assert "Without KEMS" in content
+    assert "Live vs No KEMS" in content
+    assert "No KEMS" in content
     assert "counterfactual" in content.lower()
     assert "Battery & Solar" not in content
     assert "Full KEMS Agile" not in content

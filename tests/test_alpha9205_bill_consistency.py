@@ -18,13 +18,18 @@ def _cards(path: Path):
     dashboard = yaml.safe_load(path.read_text(encoding="utf-8"))
     compare = next(view for view in dashboard["views"] if view.get("path") == "compare")
     comparison_grid = next(
-        card for card in compare["cards"] if card.get("type") == "grid"
+        card
+        for card in compare["sections"]
+        if any(c.get("title") == "Live" for c in card["cards"])
     )
     live = next(
         card for card in comparison_grid["cards"] if card.get("title") == "Live"
     )
     side_by_side = next(
-        card for card in compare["cards"] if card.get("title") == "Today — side by side"
+        card
+        for section in compare["sections"]
+        for card in section["cards"]
+        if card.get("title") == "Today — side by side"
     )
     return live["content"], side_by_side["content"]
 
@@ -81,7 +86,7 @@ def test_compare_live_card_uses_home_refund_adjusted_total() -> None:
         assert "£-0.06" in rendered_table
         assert "Est. Happy Hour refund (pending)" in rendered_table
         assert "£-1.99" in rendered_table
-        assert "Live system value vs no system:" in rendered_table
+        assert "Total KEMS savings" in rendered_table
 
 
 def test_unverified_credit_is_not_silently_filled_with_gross_cost() -> None:

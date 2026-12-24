@@ -343,7 +343,7 @@ views:
           What the property **actually did**. Solar and battery cards are already in place and will automatically begin drawing history once the physical system is commissioned.
 
       - type: grid
-        columns: 2
+        columns: 1
         square: false
         cards:
           - type: markdown
@@ -406,54 +406,50 @@ views:
         content: |
           Each graph has its own scale so low-power flows remain readable. Optional solar and battery sources will show no trace until those live sensors are commissioned.
 
-      - type: grid
-        columns: 2
-        square: false
-        cards:
-          - type: history-graph
-            title: House demand
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_house_load
-                name: House load
-          - type: history-graph
-            title: Grid import
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_grid_import
-                name: Grid import
-          - type: history-graph
-            title: Grid export
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_grid_export
-                name: Grid export
-          - type: history-graph
-            title: Solar
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_solar_power
-                name: Solar
-          - type: history-graph
-            title: Battery power
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_battery_power
-                name: Battery power
-          - type: history-graph
-            title: Battery SOC
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_battery_state_of_charge
-                name: Physical FoxESS SOC
-          - type: history-graph
-            title: Energy cost
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_observed_cost_today
-                name: Electricity
-              - entity: sensor.kems_gas_cost_today
-                name: Gas
+      - type: history-graph
+        title: House demand
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_house_load
+            name: House load
+      - type: history-graph
+        title: Grid import
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_grid_import
+            name: Grid import
+      - type: history-graph
+        title: Grid export
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_grid_export
+            name: Grid export
+      - type: history-graph
+        title: Solar
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_solar_power
+            name: Solar
+      - type: history-graph
+        title: Battery power
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_battery_power
+            name: Battery power
+      - type: history-graph
+        title: Battery SOC
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_battery_state_of_charge
+            name: Physical FoxESS SOC
+      - type: history-graph
+        title: Energy cost
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_observed_cost_today
+            name: Electricity
+          - entity: sensor.kems_gas_cost_today
+            name: Gas
 
   - title: KEMS
     path: kems
@@ -462,7 +458,7 @@ views:
       - type: markdown
         content: |
           # KEMS
-          The digital twin of the same property. This page mirrors **Live Data** but every power and energy figure is what KEMS would have done using the configured system, tariff and strategy.
+          Planning model for your configured strategy. Use **History** for Live vs No KEMS savings.
 
           **Strategy:** {{ state_attr('sensor.kems_energy_cost_comparison', 'selected_kems_strategy_label') or states('select.kems_export_tariff') }}  
           **Mode:** {{ states('select.kems_operating_mode') }}
@@ -488,7 +484,7 @@ views:
           _The simulated SOC is a **counterfactual scenario**, not a second meter. Its difference from physical SOC is not an inverter error. The overnight ceiling is a **forecast based on projected starting SOC**, not an observed charge result or a battery charge limit. Actual SOC can exceed that old projection if the battery starts charging at a higher SOC. The 100% preference is a target, not a requirement._
 
       - type: grid
-        columns: 2
+        columns: 1
         square: false
         cards:
           - type: markdown
@@ -596,76 +592,66 @@ views:
         content: |
           These graphs use the KEMS simulated equivalents of the Live Data page so both views can be compared on the same structure.
 
-      - type: grid
-        columns: 2
-        square: false
-        cards:
-          - type: history-graph
-            title: House demand
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_simulated_house_load_power
-                name: House load
-          - type: history-graph
-            title: Grid import
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_simulated_grid_import_power
-                name: Grid import
-          - type: history-graph
-            title: Grid export
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_simulated_grid_export_power
-                name: Grid export
-          - type: history-graph
-            title: Solar
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_simulated_solar_power
-                name: Solar
-          - type: history-graph
-            title: Battery power
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_simulated_battery_power
-                name: Battery power
-          - type: history-graph
-            title: Battery SOC
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_simulated_battery_state_of_charge
-                name: Battery SOC
-          - type: history-graph
-            title: Energy cost
-            hours_to_show: 24
-            entities:
-              - entity: sensor.kems_simulated_kems_cost_today
-                name: Electricity
-              - entity: sensor.kems_gas_cost_today
-                name: Gas
+      - type: history-graph
+        title: House demand
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_simulated_house_load_power
+            name: House load
+      - type: history-graph
+        title: Grid import
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_simulated_grid_import_power
+            name: Grid import
+      - type: history-graph
+        title: Grid export
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_simulated_grid_export_power
+            name: Grid export
+      - type: history-graph
+        title: Solar
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_simulated_solar_power
+            name: Solar
+      - type: history-graph
+        title: Battery power
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_simulated_battery_power
+            name: Battery power
+      - type: history-graph
+        title: Battery SOC
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_simulated_battery_state_of_charge
+            name: Battery SOC
+      - type: history-graph
+        title: Energy cost
+        hours_to_show: 24
+        entities:
+          - entity: sensor.kems_simulated_kems_cost_today
+            name: Electricity
+          - entity: sensor.kems_gas_cost_today
+            name: Gas
 
-      - type: grid
-        columns: 3
-        square: false
-        cards:
-          - type: entity
-            entity: sensor.kems_forecast_solar_tomorrow
+      - type: entities
+        title: Forecast and battery targets
+        show_header_toggle: false
+        entities:
+          - entity: sensor.kems_forecast_solar_tomorrow
             name: Solar tomorrow
-          - type: entity
-            entity: sensor.kems_forecast_house_demand_tomorrow
+          - entity: sensor.kems_forecast_house_demand_tomorrow
             name: House demand tomorrow
-          - type: entity
-            entity: sensor.kems_forecast_required_morning_soc
+          - entity: sensor.kems_forecast_required_morning_soc
             name: Required morning SOC
-          - type: entity
-            entity: sensor.kems_hours_until_next_cheap_period
+          - entity: sensor.kems_hours_until_next_cheap_period
             name: Hours until cheap
-          - type: entity
-            entity: sensor.kems_exportable_battery_energy_remaining
+          - entity: sensor.kems_exportable_battery_energy_remaining
             name: Exportable battery
-          - type: entity
-            entity: sensor.kems_target_battery_export_power
+          - entity: sensor.kems_target_battery_export_power
             name: Battery export target
 
       - type: markdown
@@ -739,18 +725,45 @@ views:
   - title: Compare
     path: compare
     icon: mdi:compare-horizontal
-    cards:
-      - type: markdown
-        content: |
-          # Compare
-          Two views of the same property: **Without KEMS** estimates the counterfactual cost if the solar/battery/KEMS system had never been installed; **Live** shows measured costs after the estimated, unsettled Happy Hour refund, supported EV-only discounts and additional Power Down bonus value. Gross import and export remain separate. ROI is a separate accrued accounting ledger.
-
+    type: sections
+    max_columns: 2
+    sections:
       - type: grid
-        columns: 2
-        square: false
+        column_span: 2
         cards:
           - type: markdown
-            title: Without KEMS
+            grid_options:
+              columns: full
+            content: |
+              # Live vs No KEMS
+              **Live** includes the estimated, unsettled Happy Hour refund, supported EV discounts and Power Down rewards. **No KEMS** is a counterfactual estimate for the same household without solar, battery or KEMS control. ROI is a separate accrued accounting ledger.
+
+      - type: grid
+        cards:
+          - type: markdown
+            title: Live
+            content: |
+              {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('today', {}) or {}) %}
+              {% set live = p.get('live_data', {}) or {} %}
+              **Today total energy cost**<br>
+              # {{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}
+
+              Electricity: {{ ('£%.2f' | format((live.get('electricity_effective_total_cost_pence') | float) / 100)) if live.get('electricity_effective_total_cost_pence') is not none else '—' }}<br>
+              Gas: {{ ('£%.2f' | format((live.get('gas_total_cost_pence') | float) / 100)) if live.get('gas_total_cost_pence') is not none else '—' }}<br>
+              Grid import: {{ ('%.2f kWh' | format(live.grid_import_kwh)) if live.get('grid_import_kwh') is not none else '—' }}<br>
+              Grid export: {{ ('%.2f kWh' | format(live.grid_export_kwh)) if live.get('grid_export_kwh') is not none else '—' }}
+
+              Est. Happy Hour refund (pending): {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }}<br>
+
+              Est. extra EV slot discount: {{ ('−£%.2f' | format((live.get('ev_estimated_discount_pence') | float) / 100)) if live.get('ev_estimated_discount_pence') is not none else '—' }}<br>
+              Power Down bonus (awarded and estimated): {{ ('−£%.2f' | format((live.get('power_down_reward_pence') | float) / 100)) if live.get('power_down_reward_pence') is not none else '—' }}<br>
+
+              _Measured property data after estimated, unsettled Octopus adjustments and additional Power Down bonus value. Gross billing remains separately recorded._
+
+      - type: grid
+        cards:
+          - type: markdown
+            title: No KEMS
             content: |
               {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('today', {}) or {}) %}
               {% set live = p.get('live_data', {}) or {} %}
@@ -763,13 +776,13 @@ views:
               {% endif %}
               {% set total = (base_p + (gas | float(0))) if base_p is not none and gas is not none else none %}
               {% set s = states.sensor.kems_compare_no_system_cost_today %}
-              **Today total energy cost**  
+              **Today total energy cost**<br>
               # {{ ('£%.2f' | format(total / 100)) if total is not none else '—' }}
 
-              Electricity: {{ ('£%.2f' | format(base_p / 100)) if base_p is not none else '—' }}  
-              Gas: {{ ('£%.2f' | format((gas | float) / 100)) if gas is not none else '—' }}  
-              Grid import: {{ (s.attributes.grid_import_kwh ~ ' kWh') if s and s.attributes.grid_import_kwh is not none else '—' }}  
-              Grid export: {{ (s.attributes.grid_export_kwh ~ ' kWh') if s and s.attributes.grid_export_kwh is not none else '0 kWh' }}
+              Electricity: {{ ('£%.2f' | format(base_p / 100)) if base_p is not none else '—' }}<br>
+              Gas: {{ ('£%.2f' | format((gas | float) / 100)) if gas is not none else '—' }}<br>
+              Grid import: {{ ('%.2f kWh' | format(s.attributes.grid_import_kwh)) if s and s.attributes.grid_import_kwh is number else '—' }}<br>
+              Grid export: {{ ('%.2f kWh' | format(s.attributes.grid_export_kwh)) if s and s.attributes.grid_export_kwh is number else '—' }}
 
               {% set basis = state_attr('sensor.kems_compare_no_system_cost_today', 'comparison_cost_basis') %}
               {% if basis == 'roi_meter_sampled_baseline' %}
@@ -778,76 +791,61 @@ views:
               _Separate no-system scenario replay: ROI's meter-sampled baseline could not yet be reconciled. This difference is disclosed, not treated as an additional reward._
               {% endif %}
 
+      - type: grid
+        cards:
           - type: markdown
-            title: Live
+            title: Today — side by side
             content: |
               {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('today', {}) or {}) %}
               {% set live = p.get('live_data', {}) or {} %}
-              **Today total energy cost**  
-              # {{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}
+              {% set gas = live.get('gas_total_cost_pence') %}
+              {% set base_state = states('sensor.kems_compare_no_system_cost_today') %}
+              {% set base_e = (base_state | float(0)) if base_state not in ['unknown','unavailable','none',''] else none %}
+              {% set basis = state_attr('sensor.kems_compare_no_system_cost_today', 'comparison_cost_basis') %}
+              {% if basis == 'roi_meter_sampled_baseline' and base_e is not none %}
+              {% set base_e = base_e - (live.get('ev_matched_no_system_discount_pence') | float(0)) %}
+              {% endif %}
+              {% set base_total = (base_e + (gas | float(0))) if base_e is not none and gas is not none else none %}
+              {% set live_total = live.get('total_energy_effective_cost_pence') %}
+              {% set live_e = live.get('electricity_effective_total_cost_pence') %}
+              {% set credit = live.get('happy_hour_estimated_credit_pence') %}
+              {% set roi_state = states('sensor.kems_actual_system_value_today') %}
+              {% set roi_today = (roi_state | float(0)) if roi_state not in ['unknown','unavailable','none',''] else none %}
+              | Metric | Live | No KEMS |
+              |---|---:|---:|
+              | Total energy cost | {{ ('£%.2f' | format(live_total / 100)) if live_total is not none else '—' }} | {{ ('£%.2f' | format(base_total / 100)) if base_total is not none else '—' }} |
+              | Est. Happy Hour refund (pending) | {{ ('−£%.2f' | format(credit / 100)) if credit is not none else '—' }} | — |
+              | EV discount | {{ ('−£%.2f' | format((live.get('ev_estimated_discount_pence') | float) / 100)) if live.get('ev_estimated_discount_pence') is not none else '—' }} | — |
+              | Power Down | {{ ('−£%.2f' | format((live.get('power_down_reward_pence') | float) / 100)) if live.get('power_down_reward_pence') is not none else '—' }} | — |
+              | Electricity | {{ ('£%.2f' | format(live_e / 100)) if live_e is not none else '—' }} | {{ ('£%.2f' | format(base_e / 100)) if base_e is not none else '—' }} |
+              | Gas | {{ ('£%.2f' | format(gas / 100)) if gas is not none else '—' }} | {{ ('£%.2f' | format(gas / 100)) if gas is not none else '—' }} |
+              | Import (kWh) | {{ ('%.2f' | format(live.grid_import_kwh)) if live.get('grid_import_kwh') is number else '—' }} | {{ ('%.2f' | format(state_attr('sensor.kems_compare_no_system_cost_today', 'grid_import_kwh'))) if state_attr('sensor.kems_compare_no_system_cost_today', 'grid_import_kwh') is number else '—' }} |
+              | Export (kWh) | {{ ('%.2f' | format(live.grid_export_kwh)) if live.get('grid_export_kwh') is number else '—' }} | {{ ('%.2f' | format(state_attr('sensor.kems_compare_no_system_cost_today', 'grid_export_kwh'))) if state_attr('sensor.kems_compare_no_system_cost_today', 'grid_export_kwh') is number else '—' }} |
 
-              Electricity: {{ ('£%.2f' | format((live.get('electricity_effective_total_cost_pence') | float) / 100)) if live.get('electricity_effective_total_cost_pence') is not none else '—' }}  
-              Gas: {{ ('£%.2f' | format((live.get('gas_total_cost_pence') | float) / 100)) if live.get('gas_total_cost_pence') is not none else '—' }}  
-              Grid import: {{ (live.get('grid_import_kwh') ~ ' kWh') if live.get('grid_import_kwh') is not none else '—' }}  
-              Grid export: {{ (live.get('grid_export_kwh') ~ ' kWh') if live.get('grid_export_kwh') is not none else '—' }}
+              {% if base_total is not none and live_total is not none %}
+              **Total KEMS savings** £{{ '%.2f' | format((base_total - live_total) / 100) }}
+              {% endif %}
+              {% if roi_today is not none and base_total is not none and live_total is not none %}
+              **ROI ledger value today:** £{{ '%.2f' | format(roi_today) }} (separate ledger measure)
+              {% set difference = roi_today - ((base_total - live_total) / 100) %}
+              {% if difference | abs > 0.01 %}
+              _ROI and bill-equivalent comparison currently differ by £{{ '%.2f' | format(difference | abs) }}. These use different accounting bases or update times; the difference is under review and is not an extra supplier reward._
+              {% endif %}
+              {% endif %}
 
-              Est. Happy Hour refund (pending): {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }}  
+              _An independently matched EV-only discount is applied equally to the measured-history no-system baseline and Live bill, never as extra ROI. Unmatched EV baseline evidence remains provisional. Live uses supported estimated EV discounts, Happy Hour refunds and distinct Power Down bonuses; gross electricity import remains recorded normally. No KEMS uses the same measured-history baseline as ROI when source evidence matches (or an explicitly labelled scenario replay fallback). Gas and standing charges are shown on both sides. An EV tariff discount is not automatically additional KEMS-created ROI; the counterfactual tariff basis must also match._
 
-              Est. extra EV slot discount: {{ ('−£%.2f' | format((live.get('ev_estimated_discount_pence') | float) / 100)) if live.get('ev_estimated_discount_pence') is not none else '—' }}  
-              Power Down bonus (awarded and estimated): {{ ('−£%.2f' | format((live.get('power_down_reward_pence') | float) / 100)) if live.get('power_down_reward_pence') is not none else '—' }}  
 
-              _Measured property data after estimated, unsettled Octopus adjustments and additional Power Down bonus value. Gross billing remains separately recorded._
-
-      - type: markdown
-        title: Today — side by side
-        content: |
-          {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('today', {}) or {}) %}
-          {% set live = p.get('live_data', {}) or {} %}
-          {% set gas = live.get('gas_total_cost_pence') %}
-          {% set base_state = states('sensor.kems_compare_no_system_cost_today') %}
-          {% set base_e = (base_state | float(0)) if base_state not in ['unknown','unavailable','none',''] else none %}
-          {% set basis = state_attr('sensor.kems_compare_no_system_cost_today', 'comparison_cost_basis') %}
-          {% if basis == 'roi_meter_sampled_baseline' and base_e is not none %}
-          {% set base_e = base_e - (live.get('ev_matched_no_system_discount_pence') | float(0)) %}
-          {% endif %}
-          {% set base_total = (base_e + (gas | float(0))) if base_e is not none and gas is not none else none %}
-          {% set live_total = live.get('total_energy_effective_cost_pence') %}
-          {% set live_e = live.get('electricity_effective_total_cost_pence') %}
-          {% set credit = live.get('happy_hour_estimated_credit_pence') %}
-          {% set roi_state = states('sensor.kems_actual_system_value_today') %}
-          {% set roi_today = (roi_state | float(0)) if roi_state not in ['unknown','unavailable','none',''] else none %}
-          | Metric | Without KEMS | Live |
-          |---|---:|---:|
-          | Total energy cost | {{ ('£%.2f' | format(base_total / 100)) if base_total is not none else '—' }} | {{ ('£%.2f' | format(live_total / 100)) if live_total is not none else '—' }} |
-          | Est. Happy Hour refund (pending) | — | {{ ('−£%.2f' | format(credit / 100)) if credit is not none else '—' }} |
-          | Est. extra EV slot discount | — | {{ ('−£%.2f' | format((live.get('ev_estimated_discount_pence') | float) / 100)) if live.get('ev_estimated_discount_pence') is not none else '—' }} |
-          | Power Down bonus (awarded and estimated) | — | {{ ('−£%.2f' | format((live.get('power_down_reward_pence') | float) / 100)) if live.get('power_down_reward_pence') is not none else '—' }} |
-          | Electricity (Live after adjustments) | {{ ('£%.2f' | format(base_e / 100)) if base_e is not none else '—' }} | {{ ('£%.2f' | format(live_e / 100)) if live_e is not none else '—' }} |
-          | Gas | {{ ('£%.2f' | format(gas / 100)) if gas is not none else '—' }} | {{ ('£%.2f' | format(gas / 100)) if gas is not none else '—' }} |
-          | Grid import | {{ state_attr('sensor.kems_compare_no_system_cost_today', 'grid_import_kwh') if state_attr('sensor.kems_compare_no_system_cost_today', 'grid_import_kwh') is not none else '—' }} | {{ live.get('grid_import_kwh', '—') }} |
-          | Grid export | {{ state_attr('sensor.kems_compare_no_system_cost_today', 'grid_export_kwh') if state_attr('sensor.kems_compare_no_system_cost_today', 'grid_export_kwh') is not none else '—' }} | {{ live.get('grid_export_kwh', '—') }} |
-
-          {% if base_total is not none and live_total is not none %}
-          **Live system value vs no system:** £{{ '%.2f' | format((base_total - live_total) / 100) }}
-          {% endif %}
-          {% if roi_today is not none and base_total is not none and live_total is not none %}
-          **ROI ledger value today:** £{{ '%.2f' | format(roi_today) }} (separate ledger measure)
-          {% set difference = roi_today - ((base_total - live_total) / 100) %}
-          {% if difference | abs > 0.01 %}
-          _ROI and bill-equivalent comparison currently differ by £{{ '%.2f' | format(difference | abs) }}. These use different accounting bases or update times; the difference is under review and is not an extra supplier reward._
-          {% endif %}
-          {% endif %}
-
-          _An independently matched EV-only discount is applied equally to the measured-history no-system baseline and Live bill, never as extra ROI. Unmatched EV baseline evidence remains provisional. Live uses supported estimated EV discounts, Happy Hour refunds and distinct Power Down bonuses; gross electricity import remains recorded normally. Without KEMS uses the same measured-history baseline as ROI when source evidence matches (or an explicitly labelled scenario replay fallback). Gas and standing charges are shown on both sides. An EV tariff discount is not automatically additional KEMS-created ROI; the counterfactual tariff basis must also match._
-
-      - type: history-graph
-        title: Electricity net cost — Live vs Without KEMS (before standing and HH)
-        hours_to_show: 168
-        entities:
-          - entity: sensor.kems_observed_cost_today
-            name: Live (gross before HH refund)
-          - entity: sensor.kems_compare_no_system_net_electricity_cost_today
-            name: Without KEMS
+      - type: grid
+        cards:
+          - type: history-graph
+            title: Electricity before standing charges and refunds
+            hours_to_show: 168
+            entities:
+              - entity: sensor.kems_observed_cost_today
+                name: Live (gross before HH refund)
+              - entity: sensor.kems_compare_no_system_net_electricity_cost_today
+                name: No KEMS
 
   - title: Tomorrow
     path: tomorrow
@@ -858,27 +856,21 @@ views:
           # Tomorrow
           A forward-looking KEMS overview using the currently published tariff slots, forecast solar and forecast house demand. It is **simulated planning**, not Live Data. The modelled overnight ceiling assumes the forecast starting SOC and can be lower than the actual SOC reached in a completed cheap window; compare it with the real FoxESS SOC on Home, not with an observed charge limit.
 
-      - type: grid
-        columns: 3
-        square: false
-        cards:
-          - type: entity
-            entity: sensor.kems_forecast_solar_tomorrow
+      - type: entities
+        title: Forecast and battery targets
+        show_header_toggle: false
+        entities:
+          - entity: sensor.kems_forecast_solar_tomorrow
             name: Forecast solar
-          - type: entity
-            entity: sensor.kems_forecast_house_demand_tomorrow
+          - entity: sensor.kems_forecast_house_demand_tomorrow
             name: Forecast house demand
-          - type: entity
-            entity: sensor.kems_forecast_required_morning_soc
+          - entity: sensor.kems_forecast_required_morning_soc
             name: Required morning SOC
-          - type: entity
-            entity: sensor.kems_forecast_maximum_overnight_soc
+          - entity: sensor.kems_forecast_maximum_overnight_soc
             name: Next cheap-window model ceiling
-          - type: entity
-            entity: sensor.kems_forecast_additional_cheap_time_required
+          - entity: sensor.kems_forecast_additional_cheap_time_required
             name: Extra cheap time needed
-          - type: entity
-            entity: sensor.kems_forecast_solar_recovery_target
+          - entity: sensor.kems_forecast_solar_recovery_target
             name: Solar recovery target
 
       - type: markdown
@@ -962,157 +954,275 @@ views:
   - title: History
     path: history
     icon: mdi:history
-    cards:
-      - type: markdown
-        content: |
-          # History
-          **Live Data vs KEMS** bill-equivalent history: gross costs and gross comparison savings alongside refund-adjusted net costs and estimated **unsettled** Happy Hour savings. Actual import, gas and Agile export are never rewritten; missing comparisons remain unknown.
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 3
+        cards:
+          - type: markdown
+            grid_options:
+              columns: full
+            content: |
+              # Live vs No KEMS
+              **Live** uses recorded costs. **No KEMS** prices the same household demand without solar or battery, including the same gas and standing charges.
+              Total savings include estimated Happy Hour refunds, EV discounts and Power Down rewards. Credits await settlement. A dash means the comparison lacks matching data.
 
       - type: grid
-        columns: 2
-        square: false
         cards:
           - type: markdown
             title: Yesterday
             content: |
-              {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('yesterday', {}) or {}) %}
-              {% set live = p.get('live_data', {}) or {} %}{% set k = p.get('kems', {}) or {} %}
-              {% set credit = live.get('happy_hour_estimated_credit_pence') %}
-              {% set saved = p.get('saving_pence') %}
-              **Previous calendar day — gross billing and estimated credits**
+              {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('yesterday') or {} %}
+              {% set live = p.get('live_data') or {} %}
+              {% set base = p.get('no_kems') or {} %}
+              {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
+              {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
+              **Total KEMS savings**
+              ## {{ money(base.get('total_saving_pence')) }}
 
-              | Cost | Live | KEMS comparison |
-              |---|---:|---:|
-              | Electricity import (gross) | {{ ('£%.2f' | format((live.get('electricity_import_cost_pence') | float) / 100)) if live.get('electricity_import_cost_pence') is not none else '—' }} | — |
-              | Standing charge | {{ ('£%.2f' | format((live.get('electricity_standing_charge_pence') | float) / 100)) if live.get('electricity_standing_charge_pence') is not none else '—' }} | — |
-              | Agile export income | {{ ('−£%.2f' | format((live.get('electricity_export_income_pence') | float) / 100)) if live.get('electricity_export_income_pence') is not none else '—' }} | — |
-              | Gas | {{ ('£%.2f' | format((live.get('gas_total_cost_pence') | float) / 100)) if live.get('gas_total_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((k.get('gas_total_cost_pence') | float) / 100)) if k.get('gas_total_cost_pence') is not none else '—' }} |
-              | Happy Hour eligible import | {{ ('%.3f kWh' | format(live.get('happy_hour_credited_import_kwh') | float)) if live.get('happy_hour_credited_import_kwh') is not none else '—' }} | — |
-              | **Total cost (gross)** | **{{ ('£%.2f' | format((live.get('total_energy_cost_pence') | float) / 100)) if live.get('total_energy_cost_pence') is not none else '—' }}** | **{{ ('£%.2f' | format((k.get('total_energy_cost_pence') | float) / 100)) if k.get('total_energy_cost_pence') is not none else '—' }}** |
-              | Est. Happy Hour refund (unsettled) | {{ ('−£%.2f' | format((credit | float) / 100)) if credit is not none else '—' }} | — |
-              | **Total after estimated refund** | **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** | — |
-              | Grid import | {{ live.get('grid_import_kwh', '—') }} kWh | {{ k.get('grid_import_kwh', '—') }} kWh |
-              | Grid export | {{ live.get('grid_export_kwh', '—') }} kWh | {{ k.get('grid_export_kwh', '—') }} kWh |
+              | Cost | Live | No KEMS |
+              |:---|---:|---:|
+              | Gross | {{ money(live.get('total_energy_cost_pence')) }} | {{ money(base.get('gross_pence')) }} |
+              | **Net** | **{{ money(live.get('total_energy_effective_cost_pence')) }}** | **{{ money(base.get('effective_pence')) }}** |
+              | In (kWh) | {{ qty(live.get('grid_import_kwh')) }} | {{ qty(base.get('grid_import_kwh')) }} |
+              | Out (kWh) | {{ qty(live.get('grid_export_kwh')) }} | {{ qty(base.get('grid_export_kwh')) }} |
 
-              **Gross comparison saving:** {{ ('£%.2f' | format((saved | float) / 100)) if saved is not none else '—' }}
+              KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
 
-              **Saving incl. estimated Happy Hour refund:** {{ ('£%.2f' | format(((saved | float) + (credit | float(0))) / 100)) if saved is not none else '—' }}
+              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
+              Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
+              Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
 
-              _Comparison coverage: {{ 'complete for this comparison' if p.get('data_complete') is sameas true else 'partial or unverified for this comparison' }}. A partial simulation does not erase recorded actual totals; missing intervals are not assumed zero. Independent meter completeness is unverified. Happy Hour refunds await Octopus settlement._
+              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+
+      - type: grid
+        cards:
           - type: markdown
             title: This Week
             content: |
-              {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('this_week', {}) or {}) %}
-              {% set live = p.get('live_data', {}) or {} %}{% set k = p.get('kems', {}) or {} %}
-              | | Live | KEMS |
-              |---|---:|---:|
-              | Total cost (gross) | {{ ('£%.2f' | format((live.get('total_energy_cost_pence') | float) / 100)) if live.get('total_energy_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((k.get('total_energy_cost_pence') | float) / 100)) if k.get('total_energy_cost_pence') is not none else '—' }} |
-              | Est. Happy Hour refund | {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }} | — |
-              | **Effective Live cost** | **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** | — |
-              | Grid import | {{ live.get('grid_import_kwh', '—') }} kWh | {{ k.get('grid_import_kwh', '—') }} kWh |
-              | Grid export | {{ live.get('grid_export_kwh', '—') }} kWh | {{ k.get('grid_export_kwh', '—') }} kWh |
-              **Gross comparison saving:** {{ ('£%.2f' | format((p.get('saving_pence') | float) / 100)) if p.get('saving_pence') is not none else '—' }}
+              {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('this_week') or {} %}
+              {% set live = p.get('live_data') or {} %}
+              {% set base = p.get('no_kems') or {} %}
+              {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
+              {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
+              **Total KEMS savings**
+              ## {{ money(base.get('total_saving_pence')) }}
 
-              **Saving incl. est. Happy Hour refund (unsettled):** {{ ('£%.2f' | format(((p.get('saving_pence') | float) + (live.get('happy_hour_estimated_credit_pence') | float(0))) / 100)) if p.get('saving_pence') is not none else '—' }}
+              | Cost | Live | No KEMS |
+              |:---|---:|---:|
+              | Gross | {{ money(live.get('total_energy_cost_pence')) }} | {{ money(base.get('gross_pence')) }} |
+              | **Net** | **{{ money(live.get('total_energy_effective_cost_pence')) }}** | **{{ money(base.get('effective_pence')) }}** |
+              | In (kWh) | {{ qty(live.get('grid_import_kwh')) }} | {{ qty(base.get('grid_import_kwh')) }} |
+              | Out (kWh) | {{ qty(live.get('grid_export_kwh')) }} | {{ qty(base.get('grid_export_kwh')) }} |
 
+              KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
+
+              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
+              Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
+              Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
+
+              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+
+      - type: grid
+        cards:
           - type: markdown
             title: Last Week
             content: |
-              {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('last_week', {}) or {}) %}
-              {% set live = p.get('live_data', {}) or {} %}{% set k = p.get('kems', {}) or {} %}
-              | | Live | KEMS |
-              |---|---:|---:|
-              | Total cost (gross) | {{ ('£%.2f' | format((live.get('total_energy_cost_pence') | float) / 100)) if live.get('total_energy_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((k.get('total_energy_cost_pence') | float) / 100)) if k.get('total_energy_cost_pence') is not none else '—' }} |
-              | Est. Happy Hour refund | {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }} | — |
-              | **Effective Live cost** | **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** | — |
-              | Grid import | {{ live.get('grid_import_kwh', '—') }} kWh | {{ k.get('grid_import_kwh', '—') }} kWh |
-              | Grid export | {{ live.get('grid_export_kwh', '—') }} kWh | {{ k.get('grid_export_kwh', '—') }} kWh |
-              **Gross comparison saving:** {{ ('£%.2f' | format((p.get('saving_pence') | float) / 100)) if p.get('saving_pence') is not none else '—' }}
+              {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('last_week') or {} %}
+              {% set live = p.get('live_data') or {} %}
+              {% set base = p.get('no_kems') or {} %}
+              {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
+              {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
+              **Total KEMS savings**
+              ## {{ money(base.get('total_saving_pence')) }}
 
-              **Saving incl. est. Happy Hour refund (unsettled):** {{ ('£%.2f' | format(((p.get('saving_pence') | float) + (live.get('happy_hour_estimated_credit_pence') | float(0))) / 100)) if p.get('saving_pence') is not none else '—' }}
+              | Cost | Live | No KEMS |
+              |:---|---:|---:|
+              | Gross | {{ money(live.get('total_energy_cost_pence')) }} | {{ money(base.get('gross_pence')) }} |
+              | **Net** | **{{ money(live.get('total_energy_effective_cost_pence')) }}** | **{{ money(base.get('effective_pence')) }}** |
+              | In (kWh) | {{ qty(live.get('grid_import_kwh')) }} | {{ qty(base.get('grid_import_kwh')) }} |
+              | Out (kWh) | {{ qty(live.get('grid_export_kwh')) }} | {{ qty(base.get('grid_export_kwh')) }} |
 
+              KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
+
+              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
+              Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
+              Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
+
+              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+
+      - type: grid
+        cards:
           - type: markdown
             title: This Month
             content: |
-              {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('this_month', {}) or {}) %}
-              {% set live = p.get('live_data', {}) or {} %}{% set k = p.get('kems', {}) or {} %}
-              | | Live | KEMS |
-              |---|---:|---:|
-              | Total cost (gross) | {{ ('£%.2f' | format((live.get('total_energy_cost_pence') | float) / 100)) if live.get('total_energy_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((k.get('total_energy_cost_pence') | float) / 100)) if k.get('total_energy_cost_pence') is not none else '—' }} |
-              | Est. Happy Hour refund | {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }} | — |
-              | **Effective Live cost** | **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** | — |
-              | Grid import | {{ live.get('grid_import_kwh', '—') }} kWh | {{ k.get('grid_import_kwh', '—') }} kWh |
-              | Grid export | {{ live.get('grid_export_kwh', '—') }} kWh | {{ k.get('grid_export_kwh', '—') }} kWh |
-              **Gross comparison saving:** {{ ('£%.2f' | format((p.get('saving_pence') | float) / 100)) if p.get('saving_pence') is not none else '—' }}
+              {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('this_month') or {} %}
+              {% set live = p.get('live_data') or {} %}
+              {% set base = p.get('no_kems') or {} %}
+              {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
+              {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
+              **Total KEMS savings**
+              ## {{ money(base.get('total_saving_pence')) }}
 
-              **Saving incl. est. Happy Hour refund (unsettled):** {{ ('£%.2f' | format(((p.get('saving_pence') | float) + (live.get('happy_hour_estimated_credit_pence') | float(0))) / 100)) if p.get('saving_pence') is not none else '—' }}
+              | Cost | Live | No KEMS |
+              |:---|---:|---:|
+              | Gross | {{ money(live.get('total_energy_cost_pence')) }} | {{ money(base.get('gross_pence')) }} |
+              | **Net** | **{{ money(live.get('total_energy_effective_cost_pence')) }}** | **{{ money(base.get('effective_pence')) }}** |
+              | In (kWh) | {{ qty(live.get('grid_import_kwh')) }} | {{ qty(base.get('grid_import_kwh')) }} |
+              | Out (kWh) | {{ qty(live.get('grid_export_kwh')) }} | {{ qty(base.get('grid_export_kwh')) }} |
 
+              KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
+
+              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
+              Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
+              Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
+
+              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+
+      - type: grid
+        cards:
           - type: markdown
             title: Last Month
             content: |
-              {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('last_month', {}) or {}) %}
-              {% set live = p.get('live_data', {}) or {} %}{% set k = p.get('kems', {}) or {} %}
-              | | Live | KEMS |
-              |---|---:|---:|
-              | Total cost (gross) | {{ ('£%.2f' | format((live.get('total_energy_cost_pence') | float) / 100)) if live.get('total_energy_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((k.get('total_energy_cost_pence') | float) / 100)) if k.get('total_energy_cost_pence') is not none else '—' }} |
-              | Est. Happy Hour refund | {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }} | — |
-              | **Effective Live cost** | **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** | — |
-              | Grid import | {{ live.get('grid_import_kwh', '—') }} kWh | {{ k.get('grid_import_kwh', '—') }} kWh |
-              | Grid export | {{ live.get('grid_export_kwh', '—') }} kWh | {{ k.get('grid_export_kwh', '—') }} kWh |
-              **Gross comparison saving:** {{ ('£%.2f' | format((p.get('saving_pence') | float) / 100)) if p.get('saving_pence') is not none else '—' }}
+              {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('last_month') or {} %}
+              {% set live = p.get('live_data') or {} %}
+              {% set base = p.get('no_kems') or {} %}
+              {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
+              {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
+              **Total KEMS savings**
+              ## {{ money(base.get('total_saving_pence')) }}
 
-              **Saving incl. est. Happy Hour refund (unsettled):** {{ ('£%.2f' | format(((p.get('saving_pence') | float) + (live.get('happy_hour_estimated_credit_pence') | float(0))) / 100)) if p.get('saving_pence') is not none else '—' }}
+              | Cost | Live | No KEMS |
+              |:---|---:|---:|
+              | Gross | {{ money(live.get('total_energy_cost_pence')) }} | {{ money(base.get('gross_pence')) }} |
+              | **Net** | **{{ money(live.get('total_energy_effective_cost_pence')) }}** | **{{ money(base.get('effective_pence')) }}** |
+              | In (kWh) | {{ qty(live.get('grid_import_kwh')) }} | {{ qty(base.get('grid_import_kwh')) }} |
+              | Out (kWh) | {{ qty(live.get('grid_export_kwh')) }} | {{ qty(base.get('grid_export_kwh')) }} |
 
+              KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
+
+              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
+              Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
+              Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
+
+              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+
+      - type: grid
+        cards:
           - type: markdown
             title: This Year
             content: |
-              {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('year', {}) or {}) %}
-              {% set live = p.get('live_data', {}) or {} %}{% set k = p.get('kems', {}) or {} %}
-              | | Live | KEMS |
-              |---|---:|---:|
-              | Total cost (gross) | {{ ('£%.2f' | format((live.get('total_energy_cost_pence') | float) / 100)) if live.get('total_energy_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((k.get('total_energy_cost_pence') | float) / 100)) if k.get('total_energy_cost_pence') is not none else '—' }} |
-              | Est. Happy Hour refund | {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }} | — |
-              | **Effective Live cost** | **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** | — |
-              | Grid import | {{ live.get('grid_import_kwh', '—') }} kWh | {{ k.get('grid_import_kwh', '—') }} kWh |
-              | Grid export | {{ live.get('grid_export_kwh', '—') }} kWh | {{ k.get('grid_export_kwh', '—') }} kWh |
-              **Gross comparison saving:** {{ ('£%.2f' | format((p.get('saving_pence') | float) / 100)) if p.get('saving_pence') is not none else '—' }}
+              {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('year') or {} %}
+              {% set live = p.get('live_data') or {} %}
+              {% set base = p.get('no_kems') or {} %}
+              {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
+              {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
+              **Total KEMS savings**
+              ## {{ money(base.get('total_saving_pence')) }}
 
-              **Saving incl. est. Happy Hour refund (unsettled):** {{ ('£%.2f' | format(((p.get('saving_pence') | float) + (live.get('happy_hour_estimated_credit_pence') | float(0))) / 100)) if p.get('saving_pence') is not none else '—' }}
+              | Cost | Live | No KEMS |
+              |:---|---:|---:|
+              | Gross | {{ money(live.get('total_energy_cost_pence')) }} | {{ money(base.get('gross_pence')) }} |
+              | **Net** | **{{ money(live.get('total_energy_effective_cost_pence')) }}** | **{{ money(base.get('effective_pence')) }}** |
+              | In (kWh) | {{ qty(live.get('grid_import_kwh')) }} | {{ qty(base.get('grid_import_kwh')) }} |
+              | Out (kWh) | {{ qty(live.get('grid_export_kwh')) }} | {{ qty(base.get('grid_export_kwh')) }} |
 
+              KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
+
+              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
+              Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
+              Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
+
+              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+
+      - type: grid
+        cards:
           - type: markdown
             title: All time
             content: |
-              {% set p = ((state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('all_time', {}) or {}) %}
-              {% set live = p.get('live_data', {}) or {} %}{% set k = p.get('kems', {}) or {} %}
-              | | Live | KEMS |
-              |---|---:|---:|
-              | Total cost (gross) | {{ ('£%.2f' | format((live.get('total_energy_cost_pence') | float) / 100)) if live.get('total_energy_cost_pence') is not none else '—' }} | {{ ('£%.2f' | format((k.get('total_energy_cost_pence') | float) / 100)) if k.get('total_energy_cost_pence') is not none else '—' }} |
-              | Est. Happy Hour refund | {{ ('−£%.2f' | format((live.get('happy_hour_estimated_credit_pence') | float) / 100)) if live.get('happy_hour_estimated_credit_pence') is not none else '—' }} | — |
-              | **Effective Live cost** | **{{ ('£%.2f' | format((live.get('total_energy_effective_cost_pence') | float) / 100)) if live.get('total_energy_effective_cost_pence') is not none else '—' }}** | — |
-              | Grid import | {{ live.get('grid_import_kwh', '—') }} kWh | {{ k.get('grid_import_kwh', '—') }} kWh |
-              | Grid export | {{ live.get('grid_export_kwh', '—') }} kWh | {{ k.get('grid_export_kwh', '—') }} kWh |
-              **Gross comparison saving:** {{ ('£%.2f' | format((p.get('saving_pence') | float) / 100)) if p.get('saving_pence') is not none else '—' }}
+              {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('all_time') or {} %}
+              {% set live = p.get('live_data') or {} %}
+              {% set base = p.get('no_kems') or {} %}
+              {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
+              {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
+              **Total KEMS savings**
+              ## {{ money(base.get('total_saving_pence')) }}
 
-              **Saving incl. est. Happy Hour refund (unsettled):** {{ ('£%.2f' | format(((p.get('saving_pence') | float) + (live.get('happy_hour_estimated_credit_pence') | float(0))) / 100)) if p.get('saving_pence') is not none else '—' }}
+              | Cost | Live | No KEMS |
+              |:---|---:|---:|
+              | Gross | {{ money(live.get('total_energy_cost_pence')) }} | {{ money(base.get('gross_pence')) }} |
+              | **Net** | **{{ money(live.get('total_energy_effective_cost_pence')) }}** | **{{ money(base.get('effective_pence')) }}** |
+              | In (kWh) | {{ qty(live.get('grid_import_kwh')) }} | {{ qty(base.get('grid_import_kwh')) }} |
+              | Out (kWh) | {{ qty(live.get('grid_export_kwh')) }} | {{ qty(base.get('grid_export_kwh')) }} |
 
-      - type: entities
-        title: Lifetime physical totals
-        show_header_toggle: false
-        entities:
-          - entity: sensor.kems_lifetime_grid_import
-            name: Grid import
-          - entity: sensor.kems_lifetime_grid_export
-            name: Grid export
-          - entity: sensor.kems_lifetime_solar_generation
-            name: Solar generation
-          - entity: sensor.kems_lifetime_battery_charge
-            name: Battery charged
-          - entity: sensor.kems_lifetime_battery_discharge
-            name: Battery discharged
-          - entity: sensor.kems_lifetime_gas_consumption
-            name: Gas usage
-          - entity: sensor.kems_lifetime_net_energy_cost
-            name: Total energy cost
+              KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
+
+              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
+              Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
+              Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
+
+              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+
+      - type: grid
+        cards:
+          - type: markdown
+            title: Yesterday · Live breakdown
+            content: |
+              {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('yesterday') or {} %}
+              {% set live = p.get('live_data') or {} %}
+              {% set base = p.get('no_kems') or {} %}
+              {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
+              {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
+              | Item | Recorded |
+              |:---|---:|
+              | Electricity import (gross) | {{ money(live.get('electricity_import_cost_pence')) }} |
+              | Standing charge | {{ money(live.get('electricity_standing_charge_pence')) }} |
+              | Export income | {{ money(live.get('electricity_export_income_pence')) }} |
+              | Gas | {{ money(live.get('gas_total_cost_pence')) }} |
+              | Happy Hour eligible import | {{ ('%.3f kWh' | format(live.happy_hour_credited_import_kwh)) if live.get('happy_hour_credited_import_kwh') is number else '—' }} |
+              | **Net cost** | **{{ money(live.get('total_energy_effective_cost_pence')) }}** |
+
+              _Export income and credits are already included in net cost. Independent meter completeness is unverified._
+
+      - type: grid
+        cards:
+          - type: entities
+            title: Lifetime physical totals
+            show_header_toggle: false
+            entities:
+              - entity: sensor.kems_lifetime_grid_import
+                name: Grid import
+              - entity: sensor.kems_lifetime_grid_export
+                name: Grid export
+              - entity: sensor.kems_lifetime_solar_generation
+                name: Solar generation
+              - entity: sensor.kems_lifetime_battery_charge
+                name: Battery charged
+              - entity: sensor.kems_lifetime_battery_discharge
+                name: Battery discharged
+              - entity: sensor.kems_lifetime_gas_consumption
+                name: Gas usage
+              - entity: sensor.kems_lifetime_net_energy_cost
+                name: Total energy cost
+
+          - type: entities
+            title: Return on investment
+            show_header_toggle: false
+            entities:
+              - entity: sensor.kems_actual_roi
+                name: Recovered
+              - entity: sensor.kems_actual_payback_remaining
+                name: Left to recover
+              - entity: sensor.kems_profit_after_payback
+                name: Profit after payback
 
   - title: System
     path: system
@@ -1124,7 +1234,7 @@ views:
           Configuration, updates and safety in a compact operator view. Physical control remains locked until commissioning and the existing safety gates permit it.
 
       - type: grid
-        columns: 3
+        columns: 1
         square: false
         cards:
           - type: markdown
@@ -1165,7 +1275,7 @@ views:
               {% endif %}
 
       - type: grid
-        columns: 2
+        columns: 1
         square: false
         cards:
           - type: entities
@@ -1231,7 +1341,7 @@ views:
           _These are **ESPHome panel display controls only**. Keep Product = **KEMS** and Mode = **Control** to allow KEMS to manage FoxESS. Display **Live Data** reads physical power/SOC; display **KEMS** shows the KEMS Agile export comparison. The automatic window defaults to 06:00–22:00 (Europe/London, including BST); equal on/off times mean always on, and overnight windows are supported. If panel time is unavailable the LEDs stay on. Changing these settings does **not** restart KEMS or change inverter control._
 
       - type: grid
-        columns: 2
+        columns: 1
         square: false
         cards:
           - type: entities

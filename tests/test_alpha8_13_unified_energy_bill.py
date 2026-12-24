@@ -380,3 +380,48 @@ def test_ev_discount_is_matched_on_both_sides_without_creating_roi():
     )
     assert baseline == {}
     assert round(applied[NOW.date()], 2) == 29.4
+
+
+def test_history_uses_matched_house_demand_and_credits_exactly_once():
+    args = _bill_inputs()
+    row = args[0][0]
+    row.update(
+        __data_complete=1,
+        actual_avoided_import_value_pence=202,
+        actual_system_value_pence=245,
+        house_consumption_kwh=31,
+        grid_import_kwh=28,
+        grid_export_kwh=3,
+    )
+    live = energy_bill._live(
+        *args,
+        power_down_awarded_pence=80,
+        power_down_estimated_pence=25,
+        ev_discount_pence=60,
+    )
+    live["ev_matched_no_system_discount_pence"] = 60
+    result = energy_bill._history_comparison([row], 1, live, ongoing=False)
+    assert result == dict(
+        status="matched",
+        gross_pence=955,
+        effective_pence=895,
+        grid_import_kwh=31,
+        grid_export_kwh=0,
+        gross_saving_pence=245,
+        total_saving_pence=390,
+    )
+    assert energy_bill._history_comparison([row], 2, live, ongoing=False) == {
+        "status": "partial"
+    }
+    for bad in (
+        {"__data_complete": 0},
+        {"actual_system_value_pence": 0},
+        {"import_cost_pence": float("nan")},
+    ):
+        assert "total_saving_pence" not in energy_bill._history_comparison(
+            [row | bad], 1, live, ongoing=False
+        )
+    live["ev_unmatched_baseline_discount_pence"] = 20
+    assert energy_bill._history_comparison([row], 1, live, ongoing=True) == {
+        "status": "unverified"
+    }

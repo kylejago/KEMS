@@ -1,3 +1,7 @@
+## 0.9.0-alpha9.330
+
+- History and Compare use responsive sections with Live first. History now uses the matched household no-system baseline and separates gross and adjusted savings. Missing coverage withholds savings. Preserve strategy data for existing consumers and keep control, bookings and settlement unchanged.
+
 ## 0.9.0-alpha9.329
 
 - Allow up to four independently confirmed one-hour Christmas Day rewards on 25 December 2026. Compare split schedules using forecast battery headroom and export rates. Require two explicit tokens per new hour and keep normal weekend limits, physical preparation and per-hour accounting unchanged.

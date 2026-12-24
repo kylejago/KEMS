@@ -1,5 +1,11 @@
 # Development handover
 
+Alpha9.330 on alpha9330-live-history updates managed History and Compare.
+The 24 December 09:11 diagnostic confirmed Alpha9.329 running. After update,
+check the new sections and the energy cost comparison periods.no_kems
+fields. Partial periods keep Live totals and withhold savings. The existing
+strategy fields remain available for other consumers. No dispatch changes.
+
 Alpha9.329 on alpha9329-christmas covers 25 December 2026 only. Check
 christmas_confirmed_hours, confirmed_booked_windows and the next physical
 headroom calculation after each block. Forecast blocks assume overnight
