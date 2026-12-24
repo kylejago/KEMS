@@ -25,20 +25,18 @@ def _view(payload: str) -> dict:
 
 def _assert_two_views(payload: str) -> None:
     view = _view(payload)
-    grid = next(card for card in view["cards"] if card.get("type") == "grid")
-    assert grid["columns"] == 2
-    assert [card["title"] for card in grid["cards"]] == ["Without KEMS", "Live"]
-    side = next(
-        card for card in view["cards"] if card.get("title") == "Today — side by side"
-    )
-    assert "| Metric | Without KEMS | Live |" in side["content"]
+    assert view["type"] == "sections" and view["max_columns"] == 2
+    cards = [c for section in view["sections"] for c in section["cards"]]
+    assert [c["title"] for c in cards[1:3]] == ["Live", "No KEMS"]
+    side = next(card for card in cards if card.get("title") == "Today — side by side")
+    assert "| Metric | Live | No KEMS |" in side["content"]
     assert "| Live | KEMS |" not in side["content"]
     assert "total_energy_effective_cost_pence" in side["content"]
     assert "ROI ledger value today:" in side["content"]
-    graph = next(card for card in view["cards"] if card.get("type") == "history-graph")
+    graph = next(card for card in cards if card.get("type") == "history-graph")
     assert [entry["name"] for entry in graph["entities"]] == [
         "Live (gross before HH refund)",
-        "Without KEMS",
+        "No KEMS",
     ]
 
 
@@ -74,7 +72,8 @@ def test_15_nov_roi_ledger_and_bill_comparison_are_not_misrepresented() -> None:
 
     side = next(
         card["content"]
-        for card in _view(SOURCES[0].read_text())["cards"]
+        for section in _view(SOURCES[0].read_text())["sections"]
+        for card in section["cards"]
         if card.get("title") == "Today — side by side"
     )
     payload = {
@@ -106,7 +105,4 @@ def test_15_nov_roi_ledger_and_bill_comparison_are_not_misrepresented() -> None:
     assert "ROI ledger value today:** £13.31" in rendered
     assert "differ by £0.04" in rendered
     assert "Est. Happy Hour refund (pending)" in rendered
-    assert (
-        "£13.31"
-        not in rendered.split("**Live system value vs no system:**")[1].split("\n")[0]
-    )
+    assert "£13.31" not in rendered.split("**Total KEMS savings**")[1].split("\n")[0]

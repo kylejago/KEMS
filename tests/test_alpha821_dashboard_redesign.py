@@ -102,11 +102,11 @@ def test_compare_is_two_column_no_system_live_view() -> None:
     compare = _view("Compare")
     content = yaml.safe_dump(compare, sort_keys=False)
     literal = str(compare)
-    assert "columns: 2" in content
-    for title in ("Without KEMS", "Live"):
+    assert compare["type"] == "sections" and compare["max_columns"] == 2
+    for title in ("No KEMS", "Live"):
         assert f"title: {title}" in content
     assert "sensor.kems_compare_no_system_cost_today" in content
-    assert "Live system value vs no system" in literal
+    assert "Total KEMS savings" in literal
     assert "KEMS potential value vs no system" not in literal
 
 

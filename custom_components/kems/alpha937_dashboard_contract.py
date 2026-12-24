@@ -52,7 +52,7 @@ _LIVE_ENERGY_TODAY = """      - type: markdown
 """
 
 _LIVE_PARITY_BLOCK = """      - type: grid
-        columns: 2
+        columns: 1
         square: false
         cards:
           - type: markdown
@@ -103,7 +103,7 @@ _LIVE_PARITY_BLOCK = """      - type: grid
 """
 
 _KEMS_PARITY_BLOCK = """      - type: grid
-        columns: 2
+        columns: 1
         square: false
         cards:
           - type: markdown
@@ -258,6 +258,14 @@ def _repair_compare_view(content: str) -> str:
     live_marker = "          - type: markdown\n            title: Live\n"
     kems_marker = "          - type: markdown\n            title: KEMS\n"
     side_marker = "      - type: markdown\n        title: Today — side by side\n"
+    if "    type: sections\n" in compare:
+        # Each comparison is a separate native section. A legacy overlay
+        # must never consume the following No KEMS section.
+        if "sensor.kems_whole_home_observed_cost_today" in compare:
+            compare = _replace_between(
+                compare, live_marker, "      - type: grid\n", _COMPARE_LIVE
+            )
+        return content[:start] + compare + content[end:]
     if kems_marker in compare:
         compare = _replace_between(compare, live_marker, kems_marker, _COMPARE_LIVE)
         compare = _replace_between(compare, kems_marker, side_marker, "")
@@ -315,7 +323,7 @@ def _repair_live_kems_view_parity(content: str) -> str:
     live = content[live_start:kems_start]
     live = _replace_between(
         live,
-        "      - type: grid\n        columns: 2\n        square: false\n        cards:\n          - type: markdown\n            title: Live now\n",
+        "      - type: grid\n        columns: 1\n        square: false\n        cards:\n          - type: markdown\n            title: Live now\n",
         "      - type: markdown\n        title: Power history — today\n",
         _LIVE_PARITY_BLOCK,
     )
@@ -336,7 +344,7 @@ def _repair_live_kems_view_parity(content: str) -> str:
     )
     kems = _replace_between(
         kems,
-        "      - type: grid\n        columns: 2\n        square: false\n        cards:\n          - type: markdown\n            title: KEMS now\n",
+        "      - type: grid\n        columns: 1\n        square: false\n        cards:\n          - type: markdown\n            title: KEMS now\n",
         kems_end_marker,
         _KEMS_PARITY_BLOCK,
     )

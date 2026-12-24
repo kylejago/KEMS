@@ -112,26 +112,33 @@ def test_yesterday_dashboard_separates_gross_and_estimated_refund():
     assert content == SOURCE.read_text(encoding="utf-8")
     parsed = yaml.safe_load(content)
     history = next(view for view in parsed["views"] if view["path"] == "history")
-    yesterday_cards = [
-        card
-        for wrapper in history["cards"]
-        if wrapper.get("type") == "grid"
-        for card in wrapper.get("cards", [])
-        if card.get("title") == "Yesterday"
-    ]
-    assert len(yesterday_cards) == 1
-    card = yesterday_cards[0]["content"]
-    assert "Electricity import (gross)" in card
-    assert "Agile export income" in card
-    assert "Happy Hour eligible import" in card
-    assert "Total after estimated refund" in card
-    assert "Gross comparison saving" in card
-    assert "Saving incl. estimated Happy Hour refund" in card
-    assert "saved is not none" in card
-    assert "partial or unverified for this comparison" in card
-    assert "Independent meter completeness is unverified" in card
-    assert content.count("Gross comparison saving:") == 7
-    assert content.count("Saving incl. est. Happy Hour refund (unsettled):") == 6
+    assert history["type"] == "sections"
+    assert history["max_columns"] == 3
+    cards = {
+        c.get("title"): c.get("content", "")
+        for section in history["sections"]
+        for c in section["cards"]
+    }
+    detail = cards["Yesterday · Live breakdown"]
+    assert "Electricity import (gross)" in detail
+    assert "Export income" in detail
+    assert "Happy Hour eligible import" in detail
+    assert "Independent meter completeness is unverified" in detail
+    for label in (
+        "Yesterday",
+        "This Week",
+        "Last Week",
+        "This Month",
+        "Last Month",
+        "This Year",
+        "All time",
+    ):
+        card = cards[label]
+        assert "| Cost | Live | No KEMS |" in card
+        assert "KEMS savings (gross)" in card and "Total KEMS savings" in card
+        assert "total_energy_effective_cost_pence" in card
+        assert "Partial or unverified" in card
+        assert "p.get('kems'" not in card
 
 
 def test_roi_dashboard_displays_incremental_rewards_without_double_agile_export():
@@ -163,3 +170,32 @@ def test_reward_reconciliation_from_real_november_diagnostic_avoids_duplicate_cr
         round((gross_pence + happy_pence + power_down_bonus_pence + 17845.42) / 100, 2)
         != actual
     )
+
+
+def test_history_renders_live_first_and_preserves_unknowns():
+    from jinja2 import Environment
+
+    history = next(
+        v for v in yaml.safe_load(MASTER.read_text())["views"] if v["path"] == "history"
+    )
+    template = Environment().from_string(history["sections"][1]["cards"][0]["content"])
+    period = {
+        "live_data": {"total_energy_effective_cost_pence": -120},
+        "kems": {"total_energy_cost_pence": 99000},
+        "saving_pence": 8100,
+    }
+
+    def render():
+        return template.render(state_attr=lambda *_: {"yesterday": period})
+
+    partial = render()
+    assert "Savings withheld" in partial and "£990" not in partial
+    assert "£81" not in partial and "−£1.20" in partial
+    period["no_kems"] = {
+        "status": "matched",
+        "effective_pence": 800,
+        "total_saving_pence": 920,
+    }
+    result = render()
+    assert "**−£1.20** | **£8.00**" in result
+    assert "## £9.20" in result and "Savings withheld" not in result

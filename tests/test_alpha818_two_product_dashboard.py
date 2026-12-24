@@ -45,7 +45,7 @@ def test_compare_page_preserves_two_products_and_adds_no_system_counterfactual()
     views = {view["path"]: str(view) for view in parsed["views"]}
     compare = views["compare"]
 
-    assert "Without KEMS" in compare
+    assert "No KEMS" in compare
     assert "Live" in compare
     assert "KEMS" in compare
     assert "counterfactual" in compare.lower()

@@ -679,6 +679,72 @@ def _strategy(
     }
 
 
+def _history_comparison(rows, expected, live, *, ongoing):
+    """Reconstruct the ROI no-system counterfactual from matching native days.
+
+    Native import plus avoided import is household load at the original
+    interval rates. Supplier repricing changes Live only. The matched EV
+    adjustment already includes the whole-home baseline correction.
+    """
+    if not rows or len(rows) != expected:
+        return {"status": "partial"}
+    fields = (
+        "house_consumption_kwh",
+        "import_cost_pence",
+        "export_income_pence",
+        "actual_avoided_import_value_pence",
+        "actual_system_value_pence",
+        "gas_cost_pence",
+        "grid_import_kwh",
+        "grid_export_kwh",
+    )
+    for row in rows:
+        if row.get("__data_complete") != 1 or any(
+            row.get(k) is None or not isfinite(row[k]) for k in fields
+        ):
+            return {"status": "partial"}
+        if (
+            abs(
+                row["actual_system_value_pence"]
+                - row["actual_avoided_import_value_pence"]
+                - row["export_income_pence"]
+            )
+            > 0.025
+        ):
+            return {"status": "unverified"}
+    gross = live.get("total_energy_cost_pence")
+    net = live.get("total_energy_effective_cost_pence")
+    if (
+        gross is None
+        or net is None
+        or not isfinite(gross)
+        or not isfinite(net)
+        or live.get("ev_unmatched_baseline_discount_pence", 0) > 0.01
+    ):
+        return {"status": "unverified"}
+    baseline = round(
+        sum(
+            r["import_cost_pence"] + r["actual_avoided_import_value_pence"]
+            for r in rows
+        )
+        + live["electricity_standing_charge_pence"]
+        + live["gas_total_cost_pence"],
+        2,
+    )
+    adjusted = round(baseline - live["ev_matched_no_system_discount_pence"], 2)
+    if not isfinite(adjusted):
+        return {"status": "unverified"}
+    return {
+        "status": "to_date" if ongoing else "matched",
+        "gross_pence": baseline,
+        "effective_pence": adjusted,
+        "grid_import_kwh": round(sum(r["house_consumption_kwh"] for r in rows), 3),
+        "grid_export_kwh": 0.0,
+        "gross_saving_pence": round(baseline - gross, 2),
+        "total_saving_pence": round(adjusted - net, 2),
+    }
+
+
 def build_energy_cost_comparison(
     *,
     data: KEMSData,
@@ -887,6 +953,12 @@ def build_energy_cost_comparison(
             "end_date": end.isoformat(),
             "days_included": len(dates),
             **_period_evidence(actual, start, end, now.date()),
+            "no_kems": _history_comparison(
+                [native_actual[day] for day in dates],
+                (end - start).days + 1,
+                live,
+                ongoing=end == now.date(),
+            ),
             "live_data": live,
             "kems": kems,
             "saving_pence": saving,
