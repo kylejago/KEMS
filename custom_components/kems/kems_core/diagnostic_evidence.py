@@ -755,7 +755,20 @@ def reward_settlement_evidence(audit: Mapping[str, Any]) -> dict[str, Any]:
     """Separate ROI-included estimates from supplier-confirmed receipts."""
     settled = audit.get("supplier_settlement_available") is True
     return {
-        "status": "supplier_verified" if settled else "estimates_awaiting_supplier",
+        "status": (
+            "partially_settled"
+            if settled and (_finite(audit.get("unsettled_total_pence")) or 0) > 0
+            else "supplier_verified" if settled else "estimates_awaiting_supplier"
+        ),
+        "pending_power_down_ids": [
+            entry.get("reward_key")
+            for entry in (audit.get("entries") or [])
+            if isinstance(entry, Mapping)
+            and entry.get("type") == "power_down"
+            and entry.get("estimated_reward_pence") is None
+            and not entry.get("supplier_settled")
+        ],
+        "unsettled_total_pence": _finite(audit.get("unsettled_total_pence")),
         "roi_included_estimate_pence": _finite(
             audit.get("included_estimate_pence", audit.get("included_total_pence"))
         ),

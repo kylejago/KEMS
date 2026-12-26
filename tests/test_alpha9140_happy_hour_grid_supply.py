@@ -1049,3 +1049,29 @@ def test_alpha9307_two_hour_lifecycle_and_bounded_recheck():
     }
     assert active(second, second_context)
     assert not active(second + timedelta(hours=1), second_context)
+
+
+def test_retained_physical_tariffs_can_recover_only_complete_unmixed_hour():
+    start = datetime(2026, 12, 25, 10, tzinfo=UTC)
+    end = start + timedelta(hours=1)
+    samples = [
+        types.SimpleNamespace(
+            timestamp=start + timedelta(minutes=i * 5),
+            grid_import_kw=6,
+            import_rate_pence=35,
+        )
+        for i in range(13)
+    ]
+
+    def recover(readings):
+        return _budget.restore_completed_financial_reward_receipts(
+            confirmed_windows=[{"start": start.isoformat(), "end": end.isoformat()}],
+            physical_samples=readings,
+            historical_snapshots=[],
+            now=end + timedelta(hours=1),
+        )
+
+    assert recover(samples)[0]["credit_pence"] == 210
+    assert not recover(samples[1:])
+    samples[5].import_rate_pence = 8
+    assert not recover(samples)

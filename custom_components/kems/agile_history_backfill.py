@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
+from math import isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -172,10 +173,18 @@ class AgileHistoryBackfill:
         records: list[Snapshot] = []
         backfilled_days: set[date] = set()
         insufficient_days: set[date] = set()
+        # Index once per refresh instead of repeatedly scanning a year of
+        # every entity for each missing day. Keep UTC keys across DST folds.
+        by_day = defaultdict(lambda: defaultdict(dict))
+        for field, readings in rows.items():
+            for at, value in readings.items():
+                local_day = at.astimezone(LONDON).date()
+                if local_day in missing_days:
+                    by_day[local_day][field][at] = value
         for day in sorted(missing_days):
             day_records = _build_day(
                 day,
-                rows=rows,
+                rows=by_day.get(day, {}),
                 tariff=tariff,
                 config=config,
                 source_entities=source_entities,
@@ -248,6 +257,13 @@ class AgileHistoryBackfill:
             "covered_days": len(covered),
             "coverage_percent": coverage_percent,
             "insufficient_days": len(insufficient_days),
+            "earliest_missing_day": (
+                min(insufficient_days).isoformat() if insufficient_days else None
+            ),
+            "latest_missing_day": (
+                max(insufficient_days).isoformat() if insufficient_days else None
+            ),
+            "minimum_day_coverage_percent": MIN_DAY_COVERAGE * 100,
             "earliest_backfilled_day": (
                 min(backfilled_days).isoformat() if backfilled_days else None
             ),
@@ -322,9 +338,20 @@ def _normalise_statistics(
             if value is None:
                 continue
             try:
-                timestamp = datetime.fromisoformat(str(row["start"])).astimezone(UTC)
+                raw = row["start"]
+                if isinstance(raw, (float, int)) and not isinstance(raw, bool):
+                    timestamp = datetime.fromtimestamp(
+                        raw / 1000 if raw > 1e11 else raw, UTC
+                    )
+                else:
+                    parsed = datetime.fromisoformat(str(raw))
+                    if parsed.tzinfo is None:
+                        continue
+                    timestamp = parsed.astimezone(UTC)
                 number = float(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError, OSError):
+                continue
+            if not isfinite(number):
                 continue
             if field.endswith("_kw"):
                 number = _power_kw(number, units.get(str(entity_id)))

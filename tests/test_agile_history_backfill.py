@@ -75,3 +75,38 @@ def test_backfill_quality_is_visible_in_dashboard_and_diagnostics() -> None:
         '"agile_history_backfill": coordinator.agile_history_backfill_state'
         in diagnostics
     )
+
+
+def test_recorder_time_formats_and_invalid_means():
+    import ast
+    from collections import defaultdict
+    from datetime import UTC, datetime
+    from math import isfinite
+    from typing import Any
+
+    module = ast.parse(BACKFILL.read_text())
+    module.body = [
+        node
+        for node in module.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in {"_normalise_statistics", "_power_kw"}
+    ]
+    ns = dict(
+        defaultdict=defaultdict, UTC=UTC, datetime=datetime, isfinite=isfinite, Any=Any
+    )
+    exec(compile(module, str(BACKFILL), "exec"), ns)
+    rows = ns["_normalise_statistics"](
+        {
+            "load": [
+                {"start": 1792886400, "mean": 1000},
+                {"start": 1792890000000, "mean": 2000},
+                {"start": "2026-10-25T02:00:00+00:00", "mean": 3000},
+                {"start": "2026-10-25T03:00:00+00:00", "mean": "nan"},
+            ]
+        },
+        source_entities={"house_load_kw": "load"},
+        units={"load": "W"},
+    )
+    assert rows["house_load_kw"] == {
+        datetime(2026, 10, 25, i, tzinfo=UTC): i + 1 for i in range(3)
+    }

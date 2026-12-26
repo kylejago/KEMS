@@ -425,3 +425,40 @@ def test_history_uses_matched_house_demand_and_credits_exactly_once():
     assert energy_bill._history_comparison([row], 1, live, ongoing=True) == {
         "status": "unverified"
     }
+
+
+def test_history_subset_keeps_full_live_and_compares_identical_days():
+    rows, _, _, _, data, _ = _bill_inputs()
+    data.gas.available = True
+    data.last_power_down = SimpleNamespace(available=False)
+    data.scenarios = SimpleNamespace(period=lambda key: None)
+    row = rows[0] | dict(
+        actual_avoided_import_value_pence=202,
+        actual_system_value_pence=245,
+        house_consumption_kwh=31,
+        grid_import_kwh=28,
+        grid_export_kwh=3,
+    )
+    days = {
+        (NOW.date() - timedelta(days=n)).isoformat(): row
+        | {"__data_complete": int(n == 1)}
+        for n in (1, 2)
+    }
+    p = energy_bill.build_energy_cost_comparison(
+        data=data,
+        agile_state={},
+        agile_daily={},
+        daily_records=days,
+        tracking_date=None,
+        tracking_values=None,
+        history_records=[],
+        export_tariff_type=EXPORT_TARIFF_TYPE_NONE,
+        now=NOW,
+    )["periods"]["7_days"]
+    assert p["live_data"]["grid_import_kwh"] == 56
+    assert "total_saving_pence" not in p["no_kems"]
+    subset = p["no_kems"]["matched_subset"]
+    assert subset["days"] == 1
+    assert subset["live"]["grid_import_kwh"] == 28
+    assert subset["no_kems"]["grid_import_kwh"] == 31
+    assert subset["no_kems"]["total_saving_pence"] == 285

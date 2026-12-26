@@ -317,3 +317,4 @@ def test_weekday_weekend_candidate_is_prior_only_and_evidence_gated():
     result = _qualified_holdout(days)["house_non_ev"]
     assert result["weekday_weekend_training_counts"] == {"weekday": 10, "weekend": 4}
     assert result["weekday_weekend_candidate_mae_kwh"] == 0.0
+    assert result["selected_model"] == "weekday_weekend_candidate"
