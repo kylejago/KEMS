@@ -1,10 +1,21 @@
 {
   "schema": 1,
-  "scope": "Live vs No KEMS dashboard",
-  "branch": "alpha9330-live-history",
-  "implemented": ["responsive_history", "live_first_compare", "matched_baseline_savings"],
+  "scope": "Matched history and evidence recovery",
+  "branch": "alpha9331-evidence",
+  "implemented": [
+    "matched_subset",
+    "retained_tariff_recovery",
+    "mixed_settlement",
+    "forecast_selection",
+    "indexed_replay"
+  ],
   "installation": "unverified",
   "publication_evidence": "Publish KEMS release automatically / Verify published tag and both downloaded assets",
   "backlog": "docs/development-handover.md",
-  "next": ["Verify running version after safe update", "Verify each joined Christmas hour", "Review concurrent EV charging", "Compare holdout, import coverage, rewards and planner time"]
+  "next": [
+    "Verify running version after safe update",
+    "Verify each joined Christmas hour",
+    "Review concurrent EV charging",
+    "Compare holdout, import coverage, rewards and planner time"
+  ]
 }

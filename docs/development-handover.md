@@ -1,5 +1,12 @@
 # Development handover
 
+Alpha9.331 on alpha9331-evidence follows PR #623 (21e855b). The 26 December
+diagnostic confirmed Alpha9.330 installed. Check matched subset days and
+full Live net, mixed settlement, Christmas 10:00 coverage, Power Down
+9547/9448/9415/9118, replay coverage against 104/365, and selected_model.
+Forecast selection remains reporting only. Check exact release assets on
+main and verify installation separately. Use the linked PR for check SHAs.
+
 Alpha9.330 on alpha9330-live-history updates managed History and Compare.
 The 24 December 09:11 diagnostic confirmed Alpha9.329 running. After update,
 check the new sections and the energy cost comparison periods.no_kems

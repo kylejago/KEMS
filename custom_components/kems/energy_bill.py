@@ -699,8 +699,10 @@ def _history_comparison(rows, expected, live, *, ongoing):
         "grid_export_kwh",
     )
     for row in rows:
-        if row.get("__data_complete") != 1 or any(
-            row.get(k) is None or not isfinite(row[k]) for k in fields
+        if (
+            row.get("__data_complete", 1) != 1
+            or not (0 < row.get("__data_coverage_percent", 100) <= 100)
+            or any(row.get(k) is None or not isfinite(row[k]) for k in fields)
         ):
             return {"status": "partial"}
         if (
@@ -822,9 +824,8 @@ def build_energy_cost_comparison(
 
         actual = project_bill_rows(native_actual, review)
     periods: dict[str, Any] = {}
-    for key, (_, label) in PERIODS.items():
-        start, end = _bounds(key, now.date(), actual_days)
-        dates = {day for day in actual_days if start <= day <= end}
+
+    def live_for(dates):
         rows = [actual[day] for day in sorted(dates)]
         live = _live(
             rows,
@@ -885,6 +886,45 @@ def build_energy_cost_comparison(
                 ),
                 2,
             )
+        return live
+
+    # Build the same live bill (including tariff corrections and rewards)
+    # for both sides of a subset. Never subtract it from the full period.
+    eligible = {}
+
+    def matched_day(day):
+        if day not in eligible:
+            eligible[day] = "gross_pence" in _history_comparison(
+                [native_actual[day]], 1, live_for({day}), ongoing=False
+            )
+        return eligible[day]
+
+    for key, (_, label) in PERIODS.items():
+        start, end = _bounds(key, now.date(), actual_days)
+        dates = {day for day in actual_days if start <= day <= end}
+        live = live_for(dates)
+        comparison = _history_comparison(
+            [native_actual[day] for day in sorted(dates)],
+            (end - start).days + 1,
+            live,
+            ongoing=end == now.date(),
+        )
+        if "gross_pence" not in comparison:
+            matched = {day for day in dates if matched_day(day)}
+            if matched:
+                subset = live_for(matched)
+                values = _history_comparison(
+                    [native_actual[day] for day in sorted(matched)],
+                    len(matched),
+                    subset,
+                    ongoing=now.date() in matched,
+                )
+                if "gross_pence" in values:
+                    comparison["matched_subset"] = {
+                        "days": len(matched),
+                        "live": subset,
+                        "no_kems": values,
+                    }
         gas = {name: value for name, value in live.items() if name.startswith("gas_")}
         settled_reward = _settled_power_down_reward(data, start, end, now)
 
@@ -953,12 +993,7 @@ def build_energy_cost_comparison(
             "end_date": end.isoformat(),
             "days_included": len(dates),
             **_period_evidence(actual, start, end, now.date()),
-            "no_kems": _history_comparison(
-                [native_actual[day] for day in dates],
-                (end - start).days + 1,
-                live,
-                ongoing=end == now.date(),
-            ),
+            "no_kems": comparison,
             "live_data": live,
             "kems": kems,
             "saving_pence": saving,

@@ -823,7 +823,7 @@ views:
               | Export (kWh) | {{ ('%.2f' | format(live.grid_export_kwh)) if live.get('grid_export_kwh') is number else '—' }} | {{ ('%.2f' | format(state_attr('sensor.kems_compare_no_system_cost_today', 'grid_export_kwh'))) if state_attr('sensor.kems_compare_no_system_cost_today', 'grid_export_kwh') is number else '—' }} |
 
               {% if base_total is not none and live_total is not none %}
-              **Total KEMS savings** £{{ '%.2f' | format((base_total - live_total) / 100) }}
+              {% if subset %}**Savings on matched days**{% else %}**Total KEMS savings**{% endif %} £{{ '%.2f' | format((base_total - live_total) / 100) }}
               {% endif %}
               {% if roi_today is not none and base_total is not none and live_total is not none %}
               **ROI ledger value today:** £{{ '%.2f' | format(roi_today) }} (separate ledger measure)
@@ -976,9 +976,16 @@ views:
               {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('yesterday') or {} %}
               {% set live = p.get('live_data') or {} %}
               {% set base = p.get('no_kems') or {} %}
+              {% set subset = base.get('matched_subset') or {} %}
+              {% set full = live %}
+              {% if subset %}
+              {% set live = subset.live %}
+              {% set base = subset.no_kems %}
+              **Matched days only · {{ subset.days }}/{{ p.get('days_expected', '—') }}**
+              {% endif %}
               {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
               {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
-              **Total KEMS savings**
+              {% if subset %}**Savings on matched days**{% else %}**Total KEMS savings**{% endif %}
               ## {{ money(base.get('total_saving_pence')) }}
 
               | Cost | Live | No KEMS |
@@ -990,12 +997,12 @@ views:
 
               KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
 
-              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              Happy Hour estimate · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
               EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
               Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
               Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
 
-              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+              {% if subset %}Full recorded Live net **{{ money(full.get('total_energy_effective_cost_pence')) }}** · Full-period savings withheld.{% elif base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
 
       - type: grid
         cards:
@@ -1005,9 +1012,16 @@ views:
               {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('this_week') or {} %}
               {% set live = p.get('live_data') or {} %}
               {% set base = p.get('no_kems') or {} %}
+              {% set subset = base.get('matched_subset') or {} %}
+              {% set full = live %}
+              {% if subset %}
+              {% set live = subset.live %}
+              {% set base = subset.no_kems %}
+              **Matched days only · {{ subset.days }}/{{ p.get('days_expected', '—') }}**
+              {% endif %}
               {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
               {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
-              **Total KEMS savings**
+              {% if subset %}**Savings on matched days**{% else %}**Total KEMS savings**{% endif %}
               ## {{ money(base.get('total_saving_pence')) }}
 
               | Cost | Live | No KEMS |
@@ -1019,12 +1033,12 @@ views:
 
               KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
 
-              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              Happy Hour estimate · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
               EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
               Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
               Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
 
-              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+              {% if subset %}Full recorded Live net **{{ money(full.get('total_energy_effective_cost_pence')) }}** · Full-period savings withheld.{% elif base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
 
       - type: grid
         cards:
@@ -1034,9 +1048,16 @@ views:
               {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('last_week') or {} %}
               {% set live = p.get('live_data') or {} %}
               {% set base = p.get('no_kems') or {} %}
+              {% set subset = base.get('matched_subset') or {} %}
+              {% set full = live %}
+              {% if subset %}
+              {% set live = subset.live %}
+              {% set base = subset.no_kems %}
+              **Matched days only · {{ subset.days }}/{{ p.get('days_expected', '—') }}**
+              {% endif %}
               {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
               {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
-              **Total KEMS savings**
+              {% if subset %}**Savings on matched days**{% else %}**Total KEMS savings**{% endif %}
               ## {{ money(base.get('total_saving_pence')) }}
 
               | Cost | Live | No KEMS |
@@ -1048,12 +1069,12 @@ views:
 
               KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
 
-              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              Happy Hour estimate · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
               EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
               Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
               Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
 
-              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+              {% if subset %}Full recorded Live net **{{ money(full.get('total_energy_effective_cost_pence')) }}** · Full-period savings withheld.{% elif base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
 
       - type: grid
         cards:
@@ -1063,9 +1084,16 @@ views:
               {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('this_month') or {} %}
               {% set live = p.get('live_data') or {} %}
               {% set base = p.get('no_kems') or {} %}
+              {% set subset = base.get('matched_subset') or {} %}
+              {% set full = live %}
+              {% if subset %}
+              {% set live = subset.live %}
+              {% set base = subset.no_kems %}
+              **Matched days only · {{ subset.days }}/{{ p.get('days_expected', '—') }}**
+              {% endif %}
               {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
               {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
-              **Total KEMS savings**
+              {% if subset %}**Savings on matched days**{% else %}**Total KEMS savings**{% endif %}
               ## {{ money(base.get('total_saving_pence')) }}
 
               | Cost | Live | No KEMS |
@@ -1077,12 +1105,12 @@ views:
 
               KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
 
-              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              Happy Hour estimate · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
               EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
               Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
               Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
 
-              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+              {% if subset %}Full recorded Live net **{{ money(full.get('total_energy_effective_cost_pence')) }}** · Full-period savings withheld.{% elif base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
 
       - type: grid
         cards:
@@ -1092,9 +1120,16 @@ views:
               {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('last_month') or {} %}
               {% set live = p.get('live_data') or {} %}
               {% set base = p.get('no_kems') or {} %}
+              {% set subset = base.get('matched_subset') or {} %}
+              {% set full = live %}
+              {% if subset %}
+              {% set live = subset.live %}
+              {% set base = subset.no_kems %}
+              **Matched days only · {{ subset.days }}/{{ p.get('days_expected', '—') }}**
+              {% endif %}
               {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
               {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
-              **Total KEMS savings**
+              {% if subset %}**Savings on matched days**{% else %}**Total KEMS savings**{% endif %}
               ## {{ money(base.get('total_saving_pence')) }}
 
               | Cost | Live | No KEMS |
@@ -1106,12 +1141,12 @@ views:
 
               KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
 
-              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              Happy Hour estimate · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
               EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
               Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
               Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
 
-              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+              {% if subset %}Full recorded Live net **{{ money(full.get('total_energy_effective_cost_pence')) }}** · Full-period savings withheld.{% elif base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
 
       - type: grid
         cards:
@@ -1121,9 +1156,16 @@ views:
               {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('year') or {} %}
               {% set live = p.get('live_data') or {} %}
               {% set base = p.get('no_kems') or {} %}
+              {% set subset = base.get('matched_subset') or {} %}
+              {% set full = live %}
+              {% if subset %}
+              {% set live = subset.live %}
+              {% set base = subset.no_kems %}
+              **Matched days only · {{ subset.days }}/{{ p.get('days_expected', '—') }}**
+              {% endif %}
               {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
               {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
-              **Total KEMS savings**
+              {% if subset %}**Savings on matched days**{% else %}**Total KEMS savings**{% endif %}
               ## {{ money(base.get('total_saving_pence')) }}
 
               | Cost | Live | No KEMS |
@@ -1135,12 +1177,12 @@ views:
 
               KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
 
-              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              Happy Hour estimate · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
               EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
               Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
               Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
 
-              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+              {% if subset %}Full recorded Live net **{{ money(full.get('total_energy_effective_cost_pence')) }}** · Full-period savings withheld.{% elif base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
 
       - type: grid
         cards:
@@ -1150,9 +1192,16 @@ views:
               {% set p = (state_attr('sensor.kems_energy_cost_comparison', 'periods') or {}).get('all_time') or {} %}
               {% set live = p.get('live_data') or {} %}
               {% set base = p.get('no_kems') or {} %}
+              {% set subset = base.get('matched_subset') or {} %}
+              {% set full = live %}
+              {% if subset %}
+              {% set live = subset.live %}
+              {% set base = subset.no_kems %}
+              **Matched days only · {{ subset.days }}/{{ p.get('days_expected', '—') }}**
+              {% endif %}
               {% macro money(v) -%}{{ ('−' if v < 0 else '') ~ ('£%.2f' | format((v | abs) / 100)) if v is number else '—' }}{%- endmacro %}
               {% macro qty(v) -%}{{ ('%.2f' | format(v)) if v is number else '—' }}{%- endmacro %}
-              **Total KEMS savings**
+              {% if subset %}**Savings on matched days**{% else %}**Total KEMS savings**{% endif %}
               ## {{ money(base.get('total_saving_pence')) }}
 
               | Cost | Live | No KEMS |
@@ -1164,12 +1213,12 @@ views:
 
               KEMS savings (gross) **{{ money(base.get('gross_saving_pence')) }}**
 
-              Happy Hour refund · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
+              Happy Hour estimate · {{ money(live.get('happy_hour_estimated_credit_pence')) }}<br>
               EV discount · {{ money(live.get('ev_estimated_discount_pence')) }}<br>
               Power Down awarded · {{ money(live.get('power_down_awarded_pence')) }}<br>
               Power Down estimated · {{ money(live.get('power_down_estimated_pence')) }}
 
-              {% if base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
+              {% if subset %}Full recorded Live net **{{ money(full.get('total_energy_effective_cost_pence')) }}** · Full-period savings withheld.{% elif base.get('status') == 'matched' %}_Matched days · {{ p.get('days_included') }}_{% elif base.get('status') == 'to_date' %}_To date · today is still in progress_{% else %}**Partial or unverified** · {{ p.get('complete_days', 0) }}/{{ p.get('days_expected', '—') }} days complete. Savings withheld.{% endif %}
 
       - type: grid
         cards:

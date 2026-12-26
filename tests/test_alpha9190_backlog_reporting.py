@@ -199,3 +199,17 @@ def test_history_renders_live_first_and_preserves_unknowns():
     result = render()
     assert "**−£1.20** | **£8.00**" in result
     assert "## £9.20" in result and "Savings withheld" not in result
+
+    period["days_expected"] = 7
+    period["no_kems"] = {
+        "status": "partial",
+        "matched_subset": {
+            "days": 4,
+            "live": {"total_energy_effective_cost_pence": 800},
+            "no_kems": {"effective_pence": 900, "total_saving_pence": 100},
+        },
+    }
+    result = render()
+    assert "4/7" in result and "## £1.00" in result
+    assert "**£8.00** | **£9.00**" in result
+    assert "Full recorded Live net **−£1.20**" in result

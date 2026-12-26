@@ -230,6 +230,12 @@ def restore_completed_financial_reward_receipts(
     samples = list(physical_samples)
     history = list(historical_snapshots)
     receipts: dict[tuple[datetime, datetime], dict[str, Any]] = {}
+    witnessed = {
+        _dt(getattr(item, "timestamp", None)): _number(
+            getattr(item, "import_rate_pence", None)
+        )
+        for item in samples
+    }
     for raw in list(confirmed_windows)[:64]:
         if not isinstance(raw, dict):
             continue
@@ -258,6 +264,18 @@ def restore_completed_financial_reward_receipts(
             rate = _number(getattr(item, "current_import_rate", None))
             if rate is not None and rate >= 0:
                 historical_rates.append(rate)
+        # Persisted, fresh physical samples retain their own observed rate
+        # even when the longer-term snapshot history has rolled off.
+        rates = [
+            rate
+            for at, rate in witnessed.items()
+            if at is not None
+            and start <= at < end
+            and rate is not None
+            and 0 <= rate <= 200
+        ]
+        if len(rates) >= 2 or len(historical_rates) >= 2:
+            historical_rates.extend(rates)
         # A single stale observation or mixed Intelligent dispatch tariff is
         # insufficient to infer a completed hour's financial credit.
         if (

@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.331
+
+- Show matched Live and No KEMS days alongside the full recorded Live net. Keep incomplete savings separate.
+- Recover missing tariff evidence from retained Happy Hour meter samples. Separate mixed settlement and identify pending Power Down events.
+- Rank household forecasts on independent validation days for reporting. Index Agile historical statistics by local day and support numeric timestamps. Dispatch and hardware limits unchanged.
+
 ## 0.9.0-alpha9.330
 
 - History and Compare use responsive sections with Live first. History now uses the matched household no-system baseline and separates gross and adjusted savings. Missing coverage withholds savings. Preserve strategy data for existing consumers and keep control, bookings and settlement unchanged.

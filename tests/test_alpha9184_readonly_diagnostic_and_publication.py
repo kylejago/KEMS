@@ -179,3 +179,16 @@ def test_initial_comparison_fails_open_on_lookup_error():
     manager._set("sensor.kems_agile_export_rate_now", 18.13, {"unit": "p/kWh"})
     assert states.writes == 1
     assert manager._kems_base_publication_stats["written"] == 1
+
+
+def test_mixed_settlement_keeps_outstanding_events_visible():
+    result = _evidence_module().reward_settlement_evidence(
+        {
+            "supplier_settlement_available": True,
+            "unsettled_total_pence": 27,
+            "supplier_settled_pence": 15,
+            "entries": [{"type": "power_down", "reward_key": "9547"}],
+        }
+    )
+    assert result["status"] == "partially_settled"
+    assert result["pending_power_down_ids"] == ["9547"]

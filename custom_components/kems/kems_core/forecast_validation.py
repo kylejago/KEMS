@@ -322,6 +322,21 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
                 ),
                 open_meteo_mae_kwh=_holdout_mae(holdout, "open_meteo_kwh", actual_key),
             )
+        if name in ("house", "house_non_ev"):
+            # Compare like-for-like errors on the same unseen days. Ties
+            # retain the baseline. This selection has no dispatch authority.
+            candidates = {
+                key.removesuffix("_mae_kwh"): value
+                for key, value in report.items()
+                if key.endswith("_mae_kwh") and value is not None
+            }
+            winner = min(candidates, key=candidates.get)
+            report["selected_model"] = winner
+            report["selected_mae_kwh"] = candidates[winner]
+            report["selected_factor"] = {
+                "baseline": 1.0,
+                "corrected": report["training_correction_factor"],
+            }.get(winner)
         result[name] = report
     return result
 
