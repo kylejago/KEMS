@@ -2591,13 +2591,18 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         if callable(cancel):
             cancel()
             self._critical_refresh_retry_cancel = None
-        self._schedule_ev_boundary(None)
-        for cancel in (self._reward_boundary_cancel, self._cheap_exit_refresh_cancel):
+        self._ev_boundary_at = None
+        for cancel in (
+            self._reward_boundary_cancel,
+            self._cheap_exit_refresh_cancel,
+            getattr(self, "_ev_boundary_cancel", None),
+        ):
             if callable(cancel):
                 cancel()
         self._reward_boundary_cancel = None
         self._reward_boundary_at = None
         self._cheap_exit_refresh_cancel = None
+        self._ev_boundary_cancel = None
         export_cancel = self._export_commissioning_timeout_cancel
         if callable(export_cancel):
             export_cancel()

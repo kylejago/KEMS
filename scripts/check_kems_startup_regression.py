@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from custom_components.kems import alpha946_solar_actual as solar
 from custom_components.kems.coordinator import KEMSCoordinator
@@ -67,10 +67,12 @@ async def check_failed_refresh_shutdown():
         backend._async_restore.assert_not_awaited()
         backend._ohme_idle_bridge.async_restore_if_safe.assert_not_awaited()
 
+    cancel_boundary = Mock()
     coordinator = SimpleNamespace(
         data=None,
         _critical_refresh_retry_cancel=None,
         _reward_boundary_cancel=None,
+        _ev_boundary_cancel=cancel_boundary,
         _cheap_exit_refresh_cancel=None,
         _export_commissioning_timeout_cancel=None,
         _scenario_report_task=None,
@@ -100,6 +102,10 @@ async def check_failed_refresh_shutdown():
         setattr(coordinator, name, SimpleNamespace(async_save=AsyncMock()))
 
     await KEMSCoordinator.async_shutdown(coordinator)
+    cancel_boundary.assert_called_once_with()
+    assert (
+        coordinator._ev_boundary_at is None and coordinator._ev_boundary_cancel is None
+    )
     coordinator._happy_hour_ohme.async_shutdown.assert_awaited_once_with(
         external_pause_guard=True
     )
