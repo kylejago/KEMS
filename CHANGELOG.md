@@ -1,3 +1,9 @@
+## 0.9.0-alpha9.332
+
+- Compare recent non-EV median demand on unseen days. Use qualified short-horizon profiles with live demand and uncertainty protection. Speed up price-ranked Agile allocation.
+- Refresh at the confirmed EV tariff deadline and distinguish fresh post-window power from older readings.
+- Show matched Live and No KEMS dates, exclusions and recovery sources in diagnostics. Reuse complete supplier days and recover missing native financial components on a copy. Group pending rewards by missing evidence without changing settlement.
+
 ## 0.9.0-alpha9.331
 
 - Show matched Live and No KEMS days alongside the full recorded Live net. Keep incomplete savings separate.

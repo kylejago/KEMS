@@ -17,6 +17,7 @@ def test_overnight_stops_distinguish_full_hold_and_measured_delivery():
         "_finite_number",
         "_ev_connection_scope",
         "_charge_stop",
+        "_regular_exit_evidence",
         "_overnight_charge_summary",
     }
     tree.body = [
@@ -78,3 +79,28 @@ def test_review_preserves_off_and_missing_evidence():
     assert result["roi_reward_audit.unsettled_total_pence"] is None
     assert result["recent_household_import_review.eligible_bracketed_seconds"] == 0
     assert result["overnight.zero_delivery_unknown_samples"] is None
+
+
+def test_pending_reward_review_requires_unique_archived_window():
+    from kems_core.diagnostic_evidence import pending_reward_review
+
+    event = dict(
+        type="happy_hour",
+        start="2026-11-01T12:00:00+00:00",
+        end="2026-11-01T13:00:00+00:00",
+        event_id="8067",
+    )
+    archived = dict(
+        start=event["start"],
+        end=event["end"],
+        saved_credit_pence=261.729,
+        status="verified_archived_receipt",
+    )
+    audit = dict(completed_event_recovery=dict(unresolved_events=[event]))
+
+    def check(rows):
+        return pending_reward_review(audit, {}, dict(hour_evidence=rows))["events"][0]
+
+    assert check([archived])["estimate_pence"] == 261.729
+    assert check([archived, archived])["estimate_pence"] is None
+    assert check([dict(archived, event_id="other")])["estimate_pence"] is None

@@ -715,7 +715,7 @@ class SupplierIntervalLedger:
             "automatic_gas_financially_usable": False,
         }
 
-    def summary(self) -> dict[str, Any]:
+    def summary(self, *, complete_totals=None) -> dict[str, Any]:
         """Count missing half-hours without inventing zero usage or full days."""
         kinds = {}
         for kind in KINDS:
@@ -741,6 +741,8 @@ class SupplierIntervalLedger:
                     daily_totals[day.isoformat()] = round(
                         sum(row["kwh"] for row in day_rows), 6
                     )
+            if complete_totals is not None:
+                complete_totals[kind] = daily_totals
             expected_internal = (
                 int((starts[-1] - starts[0]) / _HALF_HOUR) + 1 if starts else 0
             )

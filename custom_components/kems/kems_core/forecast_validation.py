@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from math import isfinite
-from statistics import fmean
+from statistics import fmean, median
 
 from .cheap_grid_policy import physical_source_age
 from .models import Snapshot
@@ -277,6 +277,17 @@ def _qualified_holdout(days: list[ForecastValidationDay]) -> dict[str, object]:
             # Independent constant-demand candidate trained ONLY on the prior
             # qualified EV-separated observations. The existing forecast may
             # include EV load, so scaling it is not the only useful comparator.
+            recent = median(float(day.actual_non_ev_house_kwh) for day in train[-7:])
+            errors = [float(day.actual_non_ev_house_kwh) - recent for day in holdout]
+            report.update(
+                recent_median_training_kwh=round(recent, 3),
+                recent_median_mae_kwh=round(fmean(map(abs, errors)), 3),
+                recent_median_max_shortfall_kwh=round(max(0.0, max(errors)), 3),
+                recent_median_next_kwh=round(
+                    median(float(day.actual_non_ev_house_kwh) for day in eligible[-7:]),
+                    3,
+                ),
+            )
             independent_mean = actual_train / len(train)
             report["independent_daily_mean_kwh"] = round(independent_mean, 3)
             report["independent_daily_mean_mae_kwh"] = round(

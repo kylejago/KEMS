@@ -679,6 +679,65 @@ def _strategy(
     }
 
 
+_MATCH_FIELDS = (
+    "house_consumption_kwh",
+    "import_cost_pence",
+    "export_income_pence",
+    "actual_avoided_import_value_pence",
+    "actual_system_value_pence",
+    "gas_cost_pence",
+    "grid_import_kwh",
+    "grid_export_kwh",
+)
+
+
+def _recover_history(actual, meters, today):
+    """Fill only missing evidence on closed days in the private bill copy."""
+    recovered = {}
+    for day, row in actual.items():
+        if (
+            day >= today
+            or row.get("__data_complete", 1) != 1
+            or not 0 < row.get("__data_coverage_percent", 100) <= 100
+        ):
+            continue
+        label = day.isoformat()
+        evidence = {}
+        for kind in ("import", "export"):
+            field = f"grid_{kind}_kwh"
+            amount = meters.get(f"electricity_{kind}", {}).get(label)
+            if (
+                field not in row
+                and amount is not None
+                and isfinite(amount)
+                and amount >= 0
+            ):
+                row[field] = amount
+                evidence[field] = "complete_supplier_intervals"
+        # Native system value excludes rewards. Never use a repriced bill
+        # or a supplier reward to infer a missing native component.
+        total = "actual_system_value_pence"
+        avoided = "actual_avoided_import_value_pence"
+        export = "export_income_pence"
+        for field, left, right, sign in (
+            (total, avoided, export, 1),
+            (avoided, total, export, -1),
+            (export, total, avoided, -1),
+        ):
+            if field not in row and left in row and right in row:
+                value = row[left] + sign * row[right]
+                if (
+                    isfinite(value)
+                    and value >= 0
+                    and (field != export or row.get("grid_export_kwh", 0) > 0)
+                ):
+                    row[field] = value
+                    evidence[field] = "native_value_identity"
+        if evidence:
+            recovered[label] = evidence
+    return recovered
+
+
 def _history_comparison(rows, expected, live, *, ongoing):
     """Reconstruct the ROI no-system counterfactual from matching native days.
 
@@ -688,16 +747,7 @@ def _history_comparison(rows, expected, live, *, ongoing):
     """
     if not rows or len(rows) != expected:
         return {"status": "partial"}
-    fields = (
-        "house_consumption_kwh",
-        "import_cost_pence",
-        "export_income_pence",
-        "actual_avoided_import_value_pence",
-        "actual_system_value_pence",
-        "gas_cost_pence",
-        "grid_import_kwh",
-        "grid_export_kwh",
-    )
+    fields = _MATCH_FIELDS
     for row in rows:
         if (
             row.get("__data_complete", 1) != 1
@@ -761,9 +811,22 @@ def build_energy_cost_comparison(
     power_down_receipts: Mapping[str, Any] | None = None,
     ev_cost_buckets: Mapping[str, Any] | None = None,
     happy_hour_receipts=(),
+    complete_meter_days=None,
+    history_audit=None,
 ) -> dict[str, Any]:
     """Return the one financial payload used by Home Assistant and KEMS Web."""
     actual = _daily(daily_records, tracking_date, tracking_values)
+    recovered = _recover_history(actual, complete_meter_days or {}, now.date())
+    if history_audit is not None:
+        history_audit.update(
+            recovered_fields=recovered,
+            periods={},
+            basis=(
+                "Savings compare matched dates. Effective costs include EV and "
+                "Happy Hour estimates and Power Down awards or estimates. "
+                "Estimates are not settlement."
+            ),
+        )
     actual_days = set(actual)
     elec_standing, gas_standing = _standing_maps(history_records)
     gas_available = bool(
@@ -909,6 +972,7 @@ def build_energy_cost_comparison(
             live,
             ongoing=end == now.date(),
         )
+        matched = dates
         if "gross_pence" not in comparison:
             matched = {day for day in dates if matched_day(day)}
             if matched:
@@ -925,6 +989,61 @@ def build_energy_cost_comparison(
                         "live": subset,
                         "no_kems": values,
                     }
+        if history_audit is not None:
+            excluded = {}
+            for offset in range((end - start).days + 1):
+                day = start + timedelta(days=offset)
+                if day in matched:
+                    continue
+                row = native_actual.get(day)
+                if row is None:
+                    reason = "missing_day"
+                elif (
+                    row.get("__data_complete", 1) != 1
+                    or not 0 < row.get("__data_coverage_percent", 100) <= 100
+                ):
+                    reason = "incomplete_coverage"
+                else:
+                    missing = [
+                        field
+                        for field in _MATCH_FIELDS
+                        if field not in row or not isfinite(row[field])
+                    ]
+                    reason = (
+                        "missing_or_invalid_" + ",".join(missing)
+                        if missing
+                        else "unverified_value_or_ev_baseline"
+                    )
+                excluded[day.isoformat()] = reason
+            missing_live = sorted(
+                {
+                    field
+                    for day in dates
+                    for field in (
+                        "import_cost_pence",
+                        "export_income_pence",
+                        "gas_cost_pence",
+                        "grid_import_kwh",
+                        "grid_export_kwh",
+                    )
+                    if actual[day].get(field) is None
+                    or not isfinite(actual[day][field])
+                }
+            )
+            history_audit["periods"][key] = dict(
+                coverage=_period_evidence(actual, start, end, now.date()),
+                missing_live_fields=missing_live,
+                start=start.isoformat(),
+                end=end.isoformat(),
+                matched_dates=sorted(d.isoformat() for d in matched),
+                excluded_dates=excluded,
+                live=(
+                    live
+                    if not missing_live
+                    else {"ready": False, "status": "missing_live_fields"}
+                ),
+                no_kems=comparison,
+            )
         gas = {name: value for name, value in live.items() if name.startswith("gas_")}
         settled_reward = _settled_power_down_reward(data, start, end, now)
 

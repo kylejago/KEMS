@@ -1,5 +1,12 @@
 # Development handover
 
+Alpha9.332 on alpha9332-planner follows Alpha9.331 (9930364). The 31 December
+15:21 diagnostic had five qualifying non-EV days. Keep median validation
+advisory. Check reserve against observed house demand and the physical cap,
+exit_timing at the next EV window, live_vs_no_kems dates and recovered_fields,
+and pending_reward_review for 20 Happy Hours and four Power Downs. Check
+installation independently after the exact-tag release workflow succeeds.
+
 Alpha9.331 on alpha9331-evidence follows PR #623 (21e855b). The 26 December
 diagnostic confirmed Alpha9.330 installed. Check matched subset days and
 full Live net, mixed settlement, Christmas 10:00 coverage, Power Down

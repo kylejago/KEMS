@@ -523,6 +523,21 @@ def review_supplier_bill_days(
     bad = set()
     # No eligible supplier day means no independent baseline replay is needed.
     replay = ordered if rates_by_day else []
+    # Only bridge missing native tariff readings inside a single UTC
+    # half-hour. Require fresh agreement on both sides and independent cost.
+    proofs = {}
+    recovered_tariff = defaultdict(set)
+    for sample in replay:
+        at = _utc(sample.timestamp)
+        if at is None or at.astimezone(_LONDON).date().isoformat() not in rates_by_day:
+            continue
+        key = _slot(at).isoformat()
+        price = _finite(sample.current_import_rate)
+        if price is None or "current_import_rate" in sample.tariff_stale_fields:
+            continue
+        first, last, prices = proofs.setdefault(key, (at, at, set()))
+        prices.add(price)
+        proofs[key] = (first, at, prices)
     for left, right in zip(replay, replay[1:], strict=False):
         a, b = _utc(left.timestamp), _utc(right.timestamp)
         if a is None or b is None or b <= a:
@@ -598,6 +613,30 @@ def review_supplier_bill_days(
                     and native_rate >= 0
                     and "current_import_rate" not in left.tariff_stale_fields
                 )
+                if (
+                    not tariff_valid
+                    and key in proofs
+                    and key not in wanted[day]
+                    and rate is not None
+                    and a >= slot
+                ):
+                    first, last, prices = proofs[key]
+                    kwh, charge = charges_by_day[day][key]
+                    if (
+                        first < a < last
+                        and stop <= last
+                        and len(prices) == 1
+                        and kwh > 0
+                    ):
+                        price = next(iter(prices))
+                        if (
+                            price >= 0
+                            and abs(charge - price * kwh) <= 0.011
+                            and (native_rate is None or native_rate == price)
+                        ):
+                            native_rate = price
+                            tariff_valid = True
+                            recovered_tariff[day].add(key)
                 applied_rate = native_rate if rate is None else rate
                 if not tariff_valid:
                     reasons.append("native_tariff_unverified")
@@ -687,6 +726,7 @@ def review_supplier_bill_days(
                 ),
                 3,
             ),
+            "supplier_corroborated_tariff_slots": sorted(recovered_tariff[day]),
             "recovered_house_seconds": round(recovered_seconds[day], 3),
             "external_house_bracketed_long_gap_seconds_reporting_only": round(
                 external_long_gap_seconds[day], 3

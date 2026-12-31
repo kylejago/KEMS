@@ -87,6 +87,7 @@ class SupplierIntervalRecorder:
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         self._hass = hass
+        self.complete_meter_days = {}
         self._ledger = SupplierIntervalLedger()
         self._charges = SupplierChargeEvidence()
         self._whole_home_rates = WholeHomeRateEvidence()
@@ -122,6 +123,12 @@ class SupplierIntervalRecorder:
         self._house_history_status: dict[str, Any] = {"status": "not_supplied"}
         self._physical_calibration: dict[str, Any] = {"status": "not_supplied"}
         self._reward_bill_reference: dict[str, Any] = {}
+
+    def _refresh_meter_summary(self):
+        totals = {}
+        status = self._ledger.summary(complete_totals=totals)
+        self.complete_meter_days = totals
+        return status
 
     @property
     def status(self) -> dict[str, Any]:
@@ -570,7 +577,9 @@ class SupplierIntervalRecorder:
             if self._dirty:
                 await self._store.async_save(self._dump())
                 self._dirty = False
-            self._status = await self._hass.async_add_executor_job(self._ledger.summary)
+            self._status = await self._hass.async_add_executor_job(
+                self._refresh_meter_summary
+            )
         except Exception:
             _LOGGER.exception("KEMS supplier interval recovery unavailable")
             self._status = {"status": "load_failed"}
@@ -1315,7 +1324,7 @@ class SupplierIntervalRecorder:
                 await self._store.async_save(self._dump())
                 self._dirty = False
                 self._status = await self._hass.async_add_executor_job(
-                    self._ledger.summary
+                    self._refresh_meter_summary
                 )
             self._status["automatic_source_status"] = availability
             self._status["automatic_charge_source_status"] = charge_availability

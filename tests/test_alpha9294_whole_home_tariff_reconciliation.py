@@ -284,6 +284,16 @@ def test_supplier_rounding_does_not_invalidate_low_import_baseline():
             commissioning_date=date(2026, 10, 1),
         )["supplier_bill"]
 
+    from dataclasses import replace
+
+    original = history[2]
+    history[2] = replace(original, current_import_rate=None)
+    rebuilt = review()
+    assert rebuilt["baseline_coverage"]["2026-12-05"][
+        "supplier_corroborated_tariff_slots"
+    ] == [midnight.isoformat()]
+    assert rebuilt["baseline_rebuilt"]["2026-12-05"]["rebuilt_baseline_pence"] == 18
+    history[2] = original
     valid = review()
     assert valid["baseline_rebuilt"]["2026-12-05"]["rebuilt_baseline_pence"] == 18
     coverage = valid["baseline_coverage"]["2026-12-05"]

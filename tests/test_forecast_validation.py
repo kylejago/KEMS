@@ -292,6 +292,9 @@ def test_independent_household_candidate_uses_only_prior_qualified_days():
     ]
     report = _qualified_holdout(days)["house_non_ev"]
     assert report["independent_daily_mean_kwh"] == 24.0
+    assert report["recent_median_training_kwh"] == 24
+    assert report["recent_median_next_kwh"] == 30
+    assert report["recent_median_max_shortfall_kwh"] == 6
     assert report["independent_daily_mean_mae_kwh"] == 6.0
     assert report["baseline_mae_kwh"] == 10.0
     assert report["holdout_start"] == "2026-11-15"
