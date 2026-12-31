@@ -444,7 +444,9 @@ def test_history_subset_keeps_full_live_and_compares_identical_days():
         | {"__data_complete": int(n == 1)}
         for n in (1, 2)
     }
+    audit = {}
     p = energy_bill.build_energy_cost_comparison(
+        history_audit=audit,
         data=data,
         agile_state={},
         agile_daily={},
@@ -455,6 +457,10 @@ def test_history_subset_keeps_full_live_and_compares_identical_days():
         export_tariff_type=EXPORT_TARIFF_TYPE_NONE,
         now=NOW,
     )["periods"]["7_days"]
+    details = audit["periods"]["7_days"]
+    assert details["matched_dates"] == [(NOW.date() - timedelta(days=1)).isoformat()]
+    assert len(details["excluded_dates"]) == 6
+    assert details["no_kems"] == p["no_kems"]
     assert p["live_data"]["grid_import_kwh"] == 56
     assert "total_saving_pence" not in p["no_kems"]
     subset = p["no_kems"]["matched_subset"]
@@ -462,3 +468,27 @@ def test_history_subset_keeps_full_live_and_compares_identical_days():
     assert subset["live"]["grid_import_kwh"] == 28
     assert subset["no_kems"]["grid_import_kwh"] == 31
     assert subset["no_kems"]["total_saving_pence"] == 285
+
+
+def test_closed_bill_recovery_preserves_sources_and_unknowns():
+    day = NOW.date() - timedelta(days=1)
+    meters = {
+        "electricity_import": {day.isoformat(): 5},
+        "electricity_export": {day.isoformat(): 8},
+    }
+    native = dict(
+        grid_export_kwh=2, actual_system_value_pence=25, export_income_pence=4
+    )
+    rows = {day: native.copy(), NOW.date(): native.copy()}
+    recovered = energy_bill._recover_history(rows, meters, NOW.date())
+    assert set(recovered[day.isoformat()]) == {
+        "grid_import_kwh",
+        "actual_avoided_import_value_pence",
+    }
+    assert rows[day]["actual_avoided_import_value_pence"] == 21
+    assert rows[day]["grid_export_kwh"] == 2
+    assert rows[NOW.date()] == native
+    assert not energy_bill._recover_history(rows, meters, NOW.date())
+    assert not energy_bill._recover_history(
+        {day: {"__data_complete": 0}}, meters, NOW.date()
+    )

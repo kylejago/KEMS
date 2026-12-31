@@ -271,3 +271,32 @@ def test_long_horizon_uses_complete_date_bound_profile_and_keeps_live_floor():
             house_forecast_to_cheap_deadline(12.0, **dict(args, learned=invalid))[0]
             == 12.0
         )
+
+
+def test_short_profile_keeps_measured_load_and_uncertainty():
+    from types import SimpleNamespace
+
+    now = NOW.replace(hour=21, minute=30, second=0, microsecond=0)
+    profile = SimpleNamespace(
+        ready=True,
+        confidence=90,
+        data_coverage=90,
+        days_observed=30,
+        today_house_profile_date=now.date().isoformat(),
+        today_house_profile_kw=[1] * 94 + [6, 6],
+    )
+    args = dict(
+        now=now,
+        deadline=now + timedelta(hours=2),
+        house_load_kw=1,
+        house_age_seconds=5,
+        learned=profile,
+    )
+    result, _ = house_forecast_to_cheap_deadline(5, **args)
+    assert result == pytest.approx(2.2)
+    assert house_forecast_to_cheap_deadline(5, **dict(args, house_load_kw=2.5))[0] == 5
+    assert (
+        house_forecast_to_cheap_deadline(5, **dict(args, house_age_seconds=95))[0] == 5
+    )
+    profile.confidence = 80
+    assert house_forecast_to_cheap_deadline(5, **args)[0] == 4

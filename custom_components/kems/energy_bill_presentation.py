@@ -245,7 +245,7 @@ def install_energy_bill_dashboard_patch() -> None:
         )
 
 
-def _payload(coordinator: Any) -> dict[str, Any] | None:
+def _payload(coordinator: Any, *, history_audit=None) -> dict[str, Any] | None:
     data = coordinator.data
     if data is None:
         return None
@@ -253,6 +253,10 @@ def _payload(coordinator: Any) -> dict[str, Any] | None:
     agile = coordinator._agile_smart_export
     return build_energy_cost_comparison(
         data=data,
+        complete_meter_days=getattr(
+            getattr(coordinator, "_supplier_intervals", None), "complete_meter_days", {}
+        ),
+        history_audit=history_audit,
         agile_state=coordinator.agile_smart_export_state,
         agile_daily=dict(agile._daily),
         daily_records=dict(lifetime._daily_records),

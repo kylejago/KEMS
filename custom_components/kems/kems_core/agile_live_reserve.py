@@ -305,7 +305,11 @@ def house_forecast_to_cheap_deadline(
 
     # Use only a short near-cheap horizon. Over longer windows, a linear
     # daily mean is not reliable enough to reduce the physical reserve.
-    if deadline_hours > 4.0:
+    short = deadline_hours <= 4
+    linear = min(
+        expected, max(expected * deadline_hours / full_hours, observed * deadline_hours)
+    )
+    if not short or learned is not None:
         # A complete date-bound quarter-hour profile supports a longer horizon.
         # Calibrate its pre-cheap share to the existing calendar-day forecast;
         # also retain the absolute profile and measured-load floors. Never
@@ -330,6 +334,8 @@ def house_forecast_to_cheap_deadline(
             and days is not None
             and days >= 14
         ):
+            if short:
+                return linear, "verified_earlier_cheap_deadline_with_live_house_floor"
             return expected, "full_calendar_day_cheap_window_too_far_away"
         full_profile = precheap_profile = 0.0
         for index in range(96):
@@ -357,14 +363,16 @@ def house_forecast_to_cheap_deadline(
                 observed * deadline_hours,
             ),
         )
+        if short:
+            # Retain the less certain share of any apparent surplus, in
+            # addition to the downstream stored-energy and loss buffers.
+            quality = min(confidence, coverage) / 100
+            bounded += max(0.0, linear - bounded) * (1 - quality)
         return bounded, "verified_earlier_cheap_deadline_with_learned_profile"
 
     # Maintain the fresh measured house load as a physical short-horizon
     # floor, even when the learned calendar-day forecast is smaller.
-    proportional = expected * (deadline_hours / full_hours)
-    live_floor = observed * deadline_hours
-    bounded = min(expected, max(proportional, live_floor))
-    return bounded, "verified_earlier_cheap_deadline_with_live_house_floor"
+    return linear, "verified_earlier_cheap_deadline_with_live_house_floor"
 
 
 # Cloud Ohme periodically reports unavailable for ~40 seconds. This is an

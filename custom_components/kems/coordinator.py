@@ -314,6 +314,8 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         self._last_critical_refresh_event: dict[str, str] | None = None
         self._critical_refresh_retry_cancel: object | None = None
         self._export_commissioning_timeout_cancel: object | None = None
+        self._ev_boundary_cancel = None
+        self._ev_boundary_at = None
         self._reward_boundary_cancel: object | None = None
         self._reward_boundary_at: datetime | None = None
         self._cheap_exit_refresh_cancel: object | None = None
@@ -479,6 +481,30 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         self._reward_boundary_cancel = async_call_later(
             self.hass, max(0.0, (end - dt_util.now()).total_seconds()), _refresh
         )
+
+    def _schedule_ev_boundary(self, end):
+        """Wake the ordinary controller at tariff expiry, with no new authority."""
+        end = end.astimezone(UTC) if end and end.utcoffset() is not None else None
+        if end == self._ev_boundary_at:
+            return
+        if callable(self._ev_boundary_cancel):
+            self._ev_boundary_cancel()
+        self._ev_boundary_cancel = self._ev_boundary_at = None
+        if end is None:
+            return
+        delay = (end - dt_util.now().astimezone(UTC)).total_seconds()
+        if delay <= 0:
+            return
+        self._ev_boundary_at = end
+
+        @callback
+        def refresh(_now):
+            if self._ev_boundary_at != end:
+                return
+            self._ev_boundary_cancel = self._ev_boundary_at = None
+            self.hass.async_create_task(self.async_request_refresh())
+
+        self._ev_boundary_cancel = async_call_later(self.hass, delay, refresh)
 
     def _schedule_cheap_exit_refresh(self) -> None:
         """Keep the stop-only phase; request a distinct verification scan."""
@@ -880,6 +906,12 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
                     LOGGER.exception("Ohme outage pause could not be processed")
             # Capture mode and tariff evidence alongside the physical snapshot,
             # before the asynchronous control and reporting stages.
+            self._schedule_ev_boundary(
+                snapshot.offpeak_end
+                if snapshot.cheap_period_confirmed
+                and (snapshot.ev_connected or snapshot.ev_charging)
+                else None
+            )
             if snapshot.ev_charging is True:
                 try:
                     if extra_slot_policy is None:
@@ -2559,12 +2591,18 @@ class KEMSCoordinator(DataUpdateCoordinator[KEMSData]):
         if callable(cancel):
             cancel()
             self._critical_refresh_retry_cancel = None
-        for cancel in (self._reward_boundary_cancel, self._cheap_exit_refresh_cancel):
+        self._ev_boundary_at = None
+        for cancel in (
+            self._reward_boundary_cancel,
+            self._cheap_exit_refresh_cancel,
+            getattr(self, "_ev_boundary_cancel", None),
+        ):
             if callable(cancel):
                 cancel()
         self._reward_boundary_cancel = None
         self._reward_boundary_at = None
         self._cheap_exit_refresh_cancel = None
+        self._ev_boundary_cancel = None
         export_cancel = self._export_commissioning_timeout_cancel
         if callable(export_cancel):
             export_cancel()

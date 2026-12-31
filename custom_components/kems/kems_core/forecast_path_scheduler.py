@@ -484,11 +484,24 @@ def allocate_forecast_path_exports(
     for candidate in ranked:
         low = allocations[candidate["valid_from"]]
         high = candidate["export_capacity_kwh"]
+        key = candidate["valid_from"]
+        # Take an exactly feasible high-price slot before lower bids. When
+        # even the smallest searchable increment fails, no midpoint can fit.
+        allocations[key] = high
+        if trial_feasible(allocations):
+            # Match legacy midpoint rounding even at a floor boundary.
+            for _ in range(_BINARY_SEARCH_STEPS):
+                low = (low + high) / 2
+            allocations[key] = low
+            continue
+        allocations[key] = low + (high - low) / (1 << _BINARY_SEARCH_STEPS)
+        if not trial_feasible(allocations):
+            allocations[key] = low
+            continue
         for _ in range(_BINARY_SEARCH_STEPS):
             midpoint = (low + high) / 2.0
-            trial = dict(allocations)
-            trial[candidate["valid_from"]] = midpoint
-            if trial_feasible(trial):
+            allocations[key] = midpoint
+            if trial_feasible(allocations):
                 low = midpoint
             else:
                 high = midpoint

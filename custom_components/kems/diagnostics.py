@@ -36,6 +36,7 @@ from .kems_core.diagnostic_evidence import (
     agile_current_export_execution_observation,
     agile_export_interval_audit,
     corroborated_unchanged_sources,
+    pending_reward_review,
     recent_household_import_review,
     reward_settlement_evidence,
 )
@@ -616,4 +617,14 @@ async def async_get_config_entry_diagnostics(
             else None
         ),
     }
+    from .energy_bill_presentation import _payload
+
+    history = {}
+    _payload(coordinator, history_audit=history)
+    report["live_vs_no_kems"] = history
+    report["pending_reward_review"] = pending_reward_review(
+        data.roi.reward_audit,
+        report["late_power_down_supplier_evidence"],
+        report["happy_hour_accounting_audit"],
+    )
     return {"compact_summary": summary(report), **report}

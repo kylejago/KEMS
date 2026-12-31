@@ -869,3 +869,90 @@ def recent_household_import_review(records, *, now):
         "hardware_fault_proven": False,
         "control_authorised": False,
     }
+
+
+def pending_reward_review(audit, supplier, hours):
+    """Join each open receipt once, including events beyond the recent entries."""
+    index = {}
+    for kind, rows in (
+        ("happy_hour", hours.get("hour_evidence", [])),
+        ("power_down", supplier.get("events", [])),
+    ):
+        for row in rows:
+            key = (
+                kind,
+                str(row.get("event_id", row.get("session_id"))),
+                row.get("start", row.get("session_start")),
+                row.get("end", row.get("session_end")),
+            )
+            index[key] = row if key not in index else None
+    events = []
+    counts = {}
+    seen = set()
+    pending = (audit.get("completed_event_recovery") or {}).get("unresolved_events", [])
+    from collections import Counter
+
+    windows = Counter(
+        (item.get("start"), item.get("end"))
+        for item in pending
+        if item.get("type") == "happy_hour"
+    )
+    source_windows = Counter(
+        (item.get("start"), item.get("end")) for item in hours.get("hour_evidence", [])
+    )
+    for item in pending:
+        kind = item.get("type")
+        key = (kind, str(item.get("event_id")), item.get("start"), item.get("end"))
+        if key in seen:
+            continue
+        seen.add(key)
+        evidence = index.get(key) or {}
+        if (
+            kind == "happy_hour"
+            and all(key[2:])
+            and windows[key[2:]] == source_windows[key[2:]] == 1
+        ):
+            archived = index.get((kind, "None", *key[2:])) or {}
+            if archived.get("status") == "verified_archived_receipt":
+                evidence = archived
+        if kind == "power_down":
+            reason = (
+                "baseline_or_award"
+                if evidence.get("estimated_bonus_pence") is None
+                else "check_estimate_against_award"
+            )
+        elif not evidence:
+            reason = "missing_unique_hour"
+        elif (
+            evidence.get("status")
+            in ("verified_archived_receipt", "verified_saved_receipt")
+            and _finite(evidence.get("saved_credit_pence")) is not None
+        ):
+            reason = "supplier_confirmation"
+        elif evidence.get("roi_estimated_credit_pence") is None:
+            reason = "missing_meter_or_tariff"
+        elif (_finite(evidence.get("roi_coverage_percent")) or 0) < 100:
+            reason = "partial_meter_or_tariff"
+        else:
+            reason = "supplier_confirmation"
+        counts[reason] = counts.get(reason, 0) + 1
+        events.append(
+            dict(
+                type=kind,
+                event_id=key[1],
+                start=key[2],
+                end=key[3],
+                reason=reason,
+                source_status=evidence.get("status"),
+                missing_minutes=evidence.get("missing_unverified_minutes"),
+                estimate_pence=evidence.get(
+                    (
+                        "saved_credit_pence"
+                        if evidence.get("saved_credit_pence") is not None
+                        else "roi_estimated_credit_pence"
+                    ),
+                    evidence.get("estimated_bonus_pence"),
+                ),
+            )
+        )
+    return dict(count=len(events), by_reason=counts, events=events, reporting_only=True)

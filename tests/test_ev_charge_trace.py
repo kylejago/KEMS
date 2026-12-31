@@ -862,3 +862,37 @@ def test_legacy_unknown_or_reward_rows_cannot_rearm_regular_exit():
     ):
         assert module._regular_capture_anchor([row], NOW) is None
         assert module._ev_connection_scope(row) == "unknown_or_conflicting"
+
+
+def test_ev_exit_uses_fresh_power_only_after_measured_deadline():
+    trace, _ = _load_trace_module()
+    rows = [
+        dict(
+            timestamp=(NOW - timedelta(seconds=25)).isoformat(),
+            capture_scope="regular",
+            cheap_trace_scope="regular",
+            cheap_period_confirmed=True,
+            off_peak=True,
+            offpeak_end=NOW.isoformat(),
+        )
+    ]
+
+    def exit_sample(seconds, age, power):
+        rows.append(
+            dict(
+                timestamp=(NOW + timedelta(seconds=seconds)).isoformat(),
+                capture_scope="regular_exit",
+                cheap_period_confirmed=False,
+                ev_power_age_seconds=age,
+                ev_power_kw=power,
+            )
+        )
+        return trace._regular_exit_evidence(rows)
+
+    assert exit_sample(1, 10, 3.038)["status"] == "awaiting_fresh_exit"
+    assert exit_sample(27, 5, 1.438)["last_active_seconds"] == 22
+    assert exit_sample(81, 5, 0)["status"] == "tail_ended"
+    rows.pop()
+    assert exit_sample(125, 4, 1)["status"] == "extended_activity"
+    rows[0].pop("offpeak_end")
+    assert exit_sample(130, 1, 0)["status"] == "no_verified_boundary"

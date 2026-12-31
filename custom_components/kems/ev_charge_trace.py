@@ -709,6 +709,77 @@ def _charge_stop(row, audit, reason):
     }
 
 
+def _regular_exit_evidence(records):
+    """Time fresh readings against a recorded deadline, never an assumed clock hour."""
+    result = {"status": "no_verified_boundary", "reporting_only": True}
+    end = None
+    for row in records:
+        try:
+            at = datetime.fromisoformat(row["timestamp"])
+            if at.utcoffset() is None:
+                continue
+            at = at.astimezone(UTC)
+            if row.get("capture_scope") == "regular":
+                end = None
+                result = {"status": "no_verified_boundary", "reporting_only": True}
+                candidate = datetime.fromisoformat(row.get("offpeak_end"))
+                if (
+                    candidate.utcoffset() is not None
+                    and 0 < (candidate.astimezone(UTC) - at).total_seconds() <= 120
+                    and _cheap_trace_scope(row) == "regular"
+                ):
+                    end = candidate.astimezone(UTC)
+                    result.update(
+                        status="awaiting_fresh_exit", deadline=end.isoformat()
+                    )
+                continue
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if (
+            row.get("capture_scope") != "regular_exit"
+            or row.get("cheap_period_confirmed") is not False
+            or row.get("reward_event_active")
+            or row.get("saving_session_active")
+        ):
+            end = None
+            continue
+        if end is None:
+            continue
+        age = row.get("ev_power_age_seconds")
+        power = row.get("ev_power_kw")
+        elapsed = (at - end).total_seconds()
+        if not (
+            _finite_number(age)
+            and 0 <= age <= min(elapsed, 35)
+            and elapsed <= 300
+            and _finite_number(power)
+            and power >= 0
+        ):
+            continue
+        if power <= 0.1:
+            result.update(
+                first_idle_observed_seconds=round(elapsed, 1),
+                status=(
+                    "idle_observed"
+                    if "last_active_seconds" not in result
+                    else (
+                        "tail_ended"
+                        if result["last_active_seconds"] <= 90
+                        else "extended_then_idle"
+                    )
+                ),
+            )
+            end = None
+        else:
+            result.update(
+                last_active_seconds=round(elapsed - age, 1),
+                status=(
+                    "extended_activity" if elapsed - age > 90 else "active_after_exit"
+                ),
+            )
+    return result
+
+
 def _overnight_charge_summary(records):
     """Bounded sampled target/delivery evidence, not integrated energy."""
     slots = defaultdict(list)
@@ -820,6 +891,7 @@ def _overnight_charge_summary(records):
     return {
         "scope": "retained_regular_cheap_sampled_targets_and_physical_observations",
         "half_hours": result,
+        "exit_timing": _regular_exit_evidence(records),
         "post_window_samples": [
             row
             for row in records
@@ -1329,6 +1401,10 @@ class EVChargeTraceRecorder:
             capture_scope is not None
             and (
                 not self._overnight_records
+                or (
+                    capture_scope == "regular_exit"
+                    and self._overnight_records[-1].get("capture_scope") == "regular"
+                )
                 or now
                 - datetime.fromisoformat(self._overnight_records[-1]["timestamp"])
                 >= timedelta(seconds=MIN_INTERVAL_SECONDS)
@@ -1353,6 +1429,7 @@ class EVChargeTraceRecorder:
                         "off_peak",
                         "cheap_period_confirmed",
                         "capture_scope",
+                        "offpeak_end",
                         "ev_connected",
                         "ev_charging",
                         "ev_power_kw",
